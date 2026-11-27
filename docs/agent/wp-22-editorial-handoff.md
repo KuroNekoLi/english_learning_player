@@ -50,6 +50,8 @@
 - flutter test --no-pub test/features/player/player_page_test.dart --plain-name 'editorial golden'
 - flutter test --no-pub --reporter expanded
 
+2026-11-27 功能回歸補充：Library 子資料夾現可直接匯入媒體並歸類到目前資料夾；macOS 「匯入資料夾」有授權後結果/錯誤回饋。此修正沿用 Editorial 元件及 ThemeData，沒有改變品牌 Token。回歸案例位於 `test/features/library/web_library_import_progress_test.dart` 與 `test/widget_test.dart`；驗收狀態以目前修正交棒摘要為準。
+
 不可用 --update-goldens 直接消除未審查的差異。必要時固定相同 SDK、DPR 與內嵌字型驗證跨 OS 渲染差異。改品牌色同步 Dart、JSON 與對比測試；改元件狀態同步規範及 Widget Tests。新畫面重用既有元件而非複製。
 
 ## 5. 尚未關閉的發布條件

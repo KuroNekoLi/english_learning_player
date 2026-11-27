@@ -47,6 +47,8 @@ WP-11 實作由 `MethodChannelFolderAccessGateway` 對應 Swift `FolderAccessPlu
 
 WP-12 本機 reconciliation：完整 inventory 成功返回後才將舊來源目錄標為缺席；available 音訊複製到帳號私有媒體並經 WP-02 importer 建立 material/outbox；本機 playlist entry 與來源目錄在 account DB 保存。`匯入資料夾` 同時將所選資料夾建立為教材庫分類資料夾，並依來源相對路徑建立子資料夾、把音訊教材放入對應分類。分類 ID 由帳號資料夾 binding 與相對目錄穩定計算，重掃會重用既有分類；根資料夾標題沿用選取資料夾名稱。新增音訊複製時沿用單檔匯入的進度卡，掃描/匯入完成後清除暫存進度。空資料夾不會出現在 inventory，因此不建立空的巢狀分類。pendingDownload 視為仍存在，不推導刪除。來源相對路徑只留在本機資料庫，不進雲端 payload。rename 只在同 binding 下找到唯一「本次未見的舊來源 + 相同 SHA-256」時沿用 material；多個候選保留為獨立教材，避免違反 ADR-020。字幕候選由 WP-03 matcher 精確 stem 比對，歧義不自動選；手動選取優先，字幕晚到的下一次 reconcile 會匯入，重複 bytes 不重複建立 track。來源缺席只標記 source catalog，不刪教材、playlist entry、bookmark 或 progress。
 
+使用者也可在任一教材分類（包含巢狀子資料夾）直接執行「匯入媒體至此資料夾」；選取後匯入的音訊會加入目前分類，並沿用單檔匯入進度及結果提示。這是手動選檔匯入，不會建立或更改 iCloud 來源授權。教材庫頂端的「匯入資料夾」只在 macOS 啟用；每次成功授權/掃描後都顯示來源名稱與 inventory 數量，拒權或掃描失敗時顯示可辨識錯誤。Android、iOS、Web 明確標示此功能僅 macOS，點擊會說明平台限制與「匯入媒體」替代方式；Web 仍使用手動多檔選取。
+
 限制：本機 `sync_outbox` 與 `CloudSyncCoordinator` 目前只領取／發布 material 操作，故 playlist/folder binding 遠端 metadata 尚未建立傳輸契約；WP-12 不把此限制包裝成已同步。需要獨立核准 playlist metadata schema 和雲端 adapter 後再做遠端驗證。
 
 ## 6. macOS 常駐 Agent

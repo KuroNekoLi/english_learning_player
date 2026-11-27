@@ -1,7 +1,9 @@
 import 'dart:async';
 
 import 'package:english_learning_player/app/web_library_page.dart';
+import 'package:english_learning_player/app/library_folder_page.dart';
 import 'package:english_learning_player/features/library/library_folder_view_model.dart';
+import 'package:english_learning_player/features/library/library_folder_repository.dart';
 import 'package:english_learning_player/features/library/library_view_model.dart';
 import 'package:english_learning_player/features/library/services/media_selection_import_service.dart';
 import 'package:english_learning_player/features/library/material_repository.dart';
@@ -73,6 +75,69 @@ void main() {
     expect(find.textContaining('音訊 0 個、字幕 0 條'), findsOneWidget);
   });
 
+  testWidgets('media imported from a child folder is placed in that folder', (
+    tester,
+  ) async {
+    final repository = FakeLibraryFolderRepository();
+    await repository.createFolder('課程');
+    await repository.createFolder('第一章', parentId: 'folder-0');
+    final child = LibraryFolder(
+      id: 'folder-1',
+      title: '第一章',
+      parentId: 'folder-0',
+      materialCount: 0,
+    );
+    final materials = <LearningMaterial>[];
+    final imported = LearningMaterial(
+      id: 'new-lesson',
+      ownerId: 'local-default',
+      title: 'New lesson',
+      audioAssetId: 'asset-1',
+      status: MaterialStatus.localReady,
+      createdAt: DateTime.utc(2026),
+    );
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          libraryViewModelProvider.overrideWith((ref) async => materials),
+          libraryFolderRepositoryProvider.overrideWith(
+            (ref) async => repository,
+          ),
+          libraryImportProvider.overrideWith((ref) {
+            return ({onProgress}) async {
+              onProgress?.call([
+                const MediaFileImportProgress(
+                  sourceName: 'new-lesson.m4a',
+                  bytesCopied: 100,
+                  totalBytes: 100,
+                  status: MediaFileImportStatus.completed,
+                ),
+              ]);
+              materials.add(imported);
+              return MediaSelectionImportResult(
+                importedMaterials: [imported],
+                subtitlesImported: 0,
+                ambiguousSubtitles: 0,
+                audioFailures: 0,
+                subtitleFailures: 0,
+                unmatchedSubtitles: 0,
+              );
+            };
+          }),
+        ],
+        child: MaterialApp(home: LibraryFolderPage(folder: child)),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byTooltip('匯入媒體至此資料夾'));
+    await tester.pumpAndSettle();
+
+    expect(await repository.materialIds('folder-1'), {'new-lesson'});
+    expect(find.text('New lesson'), findsOneWidget);
+    expect(find.textContaining('已匯入 1 個教材至「第一章」'), findsOneWidget);
+  });
+
   testWidgets('library plus menu links subtitles and creates usable folders', (
     tester,
   ) async {
@@ -135,7 +200,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('此資料夾尚無教材'), findsOneWidget);
 
-    await tester.tap(find.byTooltip('加入教材'));
+    await tester.tap(find.byTooltip('從教材庫加入教材'));
     await tester.pumpAndSettle();
     await tester.tap(
       find.descendant(

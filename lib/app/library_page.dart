@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../features/dictionary/widgets/word_bank_page.dart';
 import '../features/bookmarks/bookmarks_page.dart';
+import '../core/platform/folder_access_gateway.dart';
 import '../features/library/library_view_model.dart';
 import '../features/library/folder_source_view_model.dart';
 import '../features/library/library_folder_view_model.dart';
@@ -17,8 +18,8 @@ import '../features/library/widgets/library_material_list.dart';
 import '../features/library/widgets/source_management_page.dart';
 import '../features/player/player_page.dart';
 import '../features/player/widgets/playback_history_page.dart';
-import '../features/library/widgets/library_subtitle_grouping_menu.dart';
 import '../features/player/widgets/recent_playback_mini_player.dart';
+import '../features/library/widgets/library_subtitle_grouping_menu.dart';
 import '../features/sync/firebase_sync_view_model.dart';
 import 'library_folder_page.dart';
 
@@ -35,6 +36,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
   bool _gridMode = false;
   bool _groupBySubtitles = false;
   bool _importing = false;
+  bool _connectingFolder = false;
   List<MediaFileImportProgress> _importProgress = const [];
 
   @override
@@ -103,6 +105,32 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
     );
   }
 
+  Future<void> _connectFolderSource() async {
+    if (_connectingFolder) return;
+    setState(() => _connectingFolder = true);
+    try {
+      await ref.read(folderSourceViewModelProvider.notifier).connect();
+      if (!mounted) return;
+      final result = ref.read(folderSourceViewModelProvider);
+      final message = result.error;
+      if (message != null) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(message)));
+      } else if (result.grantStatus == GrantStatus.valid) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              '已連結「${result.displayLabel ?? '資料夾'}」，'
+              '找到 ${result.availableCount + result.pendingCount} 個檔案。',
+            ),
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _connectingFolder = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final library = ref.watch(libraryViewModelProvider);
@@ -161,8 +189,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
             onImportMedia: library.isLoading || _importing
                 ? null
                 : () => _importAudio(context),
-            onImportFolder: () =>
-                ref.read(folderSourceViewModelProvider.notifier).connect(),
+            onImportFolder: _connectingFolder ? null : _connectFolderSource,
           ),
           LibrarySubtitleGroupingMenu(
             grouped: _groupBySubtitles,

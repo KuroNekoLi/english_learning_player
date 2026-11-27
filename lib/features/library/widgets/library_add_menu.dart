@@ -20,6 +20,9 @@ final class LibraryAddMenu extends StatelessWidget {
       (defaultTargetPlatform == TargetPlatform.android ||
           defaultTargetPlatform == TargetPlatform.iOS);
 
+  bool get _supportsFolderImport =>
+      !kIsWeb && defaultTargetPlatform == TargetPlatform.macOS;
+
   @override
   Widget build(BuildContext context) => MenuAnchor(
     menuChildren: [
@@ -36,8 +39,20 @@ final class LibraryAddMenu extends StatelessWidget {
         ),
       MenuItemButton(
         leadingIcon: const Icon(Icons.drive_folder_upload_outlined),
-        onPressed: onImportFolder,
-        child: Text(onImportFolder == null ? '匯入資料夾（此平台尚未提供）' : '匯入資料夾'),
+        onPressed: _supportsFolderImport
+            ? onImportFolder
+            : () => ScaffoldMessenger.of(context).showSnackBar(
+                const SnackBar(
+                  content: Text('資料夾匯入目前僅支援 macOS；此平台可使用「匯入媒體」選取檔案。'),
+                ),
+              ),
+        child: Text(
+          !_supportsFolderImport
+              ? '匯入資料夾（僅 macOS）'
+              : onImportFolder == null
+              ? '匯入資料夾（暫不可用）'
+              : '匯入資料夾',
+        ),
       ),
       MenuItemButton(
         leadingIcon: const Icon(Icons.subtitles_outlined),

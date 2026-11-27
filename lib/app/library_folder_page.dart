@@ -8,6 +8,7 @@ import '../features/library/widgets/library_material_list.dart';
 import '../features/library/widgets/library_subtitle_grouping_menu.dart';
 import '../features/library/widgets/library_material_picker.dart';
 import '../features/library/widgets/library_item_actions.dart';
+import '../features/library/services/media_selection_import_service.dart';
 import '../features/player/player_page.dart';
 
 void openLibraryFolder(BuildContext context, LibraryFolder folder) {
@@ -27,7 +28,9 @@ final class LibraryFolderPage extends ConsumerStatefulWidget {
 
 final class _LibraryFolderPageState extends ConsumerState<LibraryFolderPage> {
   bool _adding = false;
+  bool _importing = false;
   bool _groupBySubtitles = false;
+  List<MediaFileImportProgress> _importProgress = const [];
 
   Future<void> _addMaterial() async {
     setState(() => _adding = true);
@@ -57,6 +60,52 @@ final class _LibraryFolderPageState extends ConsumerState<LibraryFolderPage> {
     }
   }
 
+  Future<void> _importMediaIntoFolder() async {
+    if (_importing) return;
+    setState(() {
+      _importing = true;
+      _importProgress = const [];
+    });
+    try {
+      final result = await ref.read(libraryImportProvider)(
+        onProgress: (progress) {
+          if (mounted) setState(() => _importProgress = progress);
+        },
+      );
+      if (result == null || !mounted) return;
+      for (final material in result.importedMaterials) {
+        await ref
+            .read(libraryFoldersProvider.notifier)
+            .add(widget.folder.id, material);
+      }
+      if (!mounted) return;
+      final failures = result.audioFailures + result.subtitleFailures;
+      final message = result.importedMaterials.isNotEmpty
+          ? '已匯入 ${result.importedMaterials.length} 個教材至「${widget.folder.title}」'
+                '${failures > 0 ? '；另有 $failures 個檔案失敗' : '。'}'
+          : result.subtitlesImported > 0
+          ? '已匯入 ${result.subtitlesImported} 條字幕軌。'
+          : failures > 0
+          ? '匯入失敗 $failures 個檔案，請重試。'
+          : '沒有新增教材。';
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(message)));
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('無法匯入媒體至此資料夾，請確認檔案格式後重試。')),
+        );
+      }
+    } finally {
+      if (mounted) {
+        setState(() {
+          _importing = false;
+          _importProgress = const [];
+        });
+      }
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final provider = folderMaterialsProvider(widget.folder.id);
@@ -76,7 +125,12 @@ final class _LibraryFolderPageState extends ConsumerState<LibraryFolderPage> {
         title: Text(current?.title ?? widget.folder.title),
         actions: [
           IconButton(
-            tooltip: '加入教材',
+            tooltip: '匯入媒體至此資料夾',
+            onPressed: _importing ? null : _importMediaIntoFolder,
+            icon: const Icon(Icons.file_download_outlined),
+          ),
+          IconButton(
+            tooltip: '從教材庫加入教材',
             onPressed: _adding || !materials.hasValue ? null : _addMaterial,
             icon: const Icon(Icons.playlist_add),
           ),
@@ -91,6 +145,7 @@ final class _LibraryFolderPageState extends ConsumerState<LibraryFolderPage> {
         materials: materials.value ?? const [],
         gridMode: false,
         groupBySubtitles: _groupBySubtitles,
+        importProgress: _importProgress,
         folders: (folders.value ?? const [])
             .where((item) => item.parentId == widget.folder.id)
             .toList(),

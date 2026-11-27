@@ -1,4 +1,7 @@
 import 'package:english_learning_player/features/library/library_dependencies.dart';
+import 'package:english_learning_player/core/platform/folder_access_gateway_provider.dart';
+import 'package:english_learning_player/core/platform/folder_access_gateway.dart';
+import 'package:english_learning_player/features/library/folder_source_view_model.dart';
 import 'package:english_learning_player/features/library/library_folder_view_model.dart';
 import 'package:english_learning_player/features/library/material_repository.dart';
 import 'package:english_learning_player/features/subtitles/domain/subtitle_models.dart';
@@ -8,6 +11,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'support/fake_library_folder_repository.dart';
+import 'fakes/fake_folder_access_gateway.dart';
 
 void main() {
   final material = LearningMaterial(
@@ -78,18 +82,63 @@ void main() {
     await tester.tap(find.byTooltip('新增'));
     await tester.pumpAndSettle();
     expect(find.text('匯入媒體'), findsOneWidget);
-    expect(find.text('匯入資料夾'), findsOneWidget);
+    expect(find.text('匯入資料夾（僅 macOS）'), findsOneWidget);
     expect(find.text('從相簿匯入（尚未提供）'), findsOneWidget);
 
     await tester.tap(find.text('從相簿匯入（尚未提供）'));
     await tester.pumpAndSettle();
     expect(find.text('合成教材'), findsOneWidget);
+    await tester.tap(find.text('匯入資料夾（僅 macOS）'));
+    await tester.pumpAndSettle();
+    expect(find.text('資料夾匯入目前僅支援 macOS；此平台可使用「匯入媒體」選取檔案。'), findsOneWidget);
     await tester.tap(find.byTooltip('搜尋'));
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField), 'missing');
     await tester.pumpAndSettle();
     expect(find.text('目前沒有教材'), findsOneWidget);
   });
+
+  testWidgets(
+    'macOS folder import reports the selected source and inventory count',
+    (tester) async {
+      final gateway = FakeFolderAccessGateway([
+        (
+          relativePath: 'lesson.m4a',
+          status: FolderEntryStatus.available,
+          byteLength: 10,
+          modifiedAt: null,
+        ),
+      ]);
+      addTearDown(gateway.dispose);
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            libraryFolderRepositoryProvider.overrideWith(
+              (ref) async => FakeLibraryFolderRepository(),
+            ),
+            materialRepositoryProvider.overrideWith(
+              (ref) async => _FakeMaterialRepository([]),
+            ),
+            folderAccessGatewayProvider.overrideWithValue(gateway),
+            reconcileFolderInventoryProvider.overrideWithValue(
+              ignoreFolderImport,
+            ),
+          ],
+          child: const EnglishLearningPlayer(),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byTooltip('新增'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('匯入資料夾'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('已連結「Test source」，找到 1 個檔案。'), findsOneWidget);
+      expect(gateway.scanCount, 1);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+  );
 
   testWidgets('a read failure can be retried through the same repository', (
     tester,

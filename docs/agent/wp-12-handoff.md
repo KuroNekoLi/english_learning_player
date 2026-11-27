@@ -50,6 +50,14 @@
 - `docs/12-decisions-and-risks.md`
 - `docs/README.md`
 
+## 2026-11-27 使用者回報修正
+
+- 教材庫子資料夾頁面新增「匯入媒體至此資料夾」；透過既有 `libraryImportProvider` 執行媒體與 SRT 匯入，回報複製進度，完成後把新教材加入目前資料夾。原有「從教材庫加入教材」仍可選取已存在的教材。
+- macOS 教材庫「＋ → 匯入資料夾」在授權及初次 inventory 完成後顯示資料夾名稱與檔案數；授權/掃描錯誤使用現有錯誤訊息顯示。避免使用者點擊後沒有可見回應。
+- 資料夾來源選取只在 macOS 啟用；Android、iOS、Web 顯示「匯入資料夾（僅 macOS）」，點擊會提示限制及可用的「匯入媒體」方式。Web 維持 WP-17 手動檔案匯入契約。
+- Widget Tests：新增子資料夾直接匯入後的歸類驗證及 macOS 「＋ → 匯入資料夾」成功回饋測試；相關 widget tests 9 項通過。
+- 驗收：本次 5 個 Dart 檔 `dart format --output=none --set-exit-if-changed <files>` PASS；全專案格式檢查 FAIL，Dart formatter 指出另有 `sqlite_material_repository.dart` 與 `library_material_list.dart` 需要格式整理（這兩個檔案於工作期間由其他修改變更，未碰觸）。本次 5 個檔案 `dart analyze <files>` PASS；全專案 `flutter analyze` FAIL，只有 `playback_history_provider.dart:5` 的未使用 import 警告（非本次修改）。相關 widget tests PASS（9 tests）；全量 `flutter test` FAIL（245 passed、4 skipped、既有 T-FOLDER-08 1 failed）。T-FOLDER-08 的 busy transition mismatch 已在 WP-22 交棒記錄及先前基線重現，不屬本次兩項 UI/匯入修正。
+
 ## Stage 3 重驗
 
 - 啟動還原授權、重新掃描、FSEvents 防抖通知及 App 執行期間每五分鐘的補掃，均以完整 inventory 執行本機 reconcile。同一畫面的請求依序執行，解除授權會取消排隊的掃描並等待當輪結束。非預設帳號使用各自的授權鍵。
