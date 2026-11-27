@@ -100,6 +100,51 @@ void main() {
   );
 
   test(
+    'recent playback returns distinct materials in last-played order',
+    () async {
+      final secondMaterialId = await _importMaterial(
+        storage,
+        scope,
+        materials,
+        sourceKey: 'progress-fixture-2',
+        name: 'progress-2.mp3',
+      );
+      await progress.recordCheckpoint(
+        stream: stream(),
+        positionMs: 1000,
+        state: CheckpointState.paused,
+        nowMs: now.millisecondsSinceEpoch,
+      );
+      await progress.recordCheckpoint(
+        stream: (
+          ownerId: scope.ownerId,
+          materialId: secondMaterialId,
+          deviceId: 'mac',
+          sessionId: 'session-2',
+        ),
+        positionMs: 2000,
+        state: CheckpointState.paused,
+        nowMs: now.add(const Duration(seconds: 1)).millisecondsSinceEpoch,
+      );
+      await progress.recordCheckpoint(
+        stream: stream(),
+        positionMs: 3000,
+        state: CheckpointState.paused,
+        nowMs: now.add(const Duration(seconds: 2)).millisecondsSinceEpoch,
+      );
+
+      final history = await progress.recentlyPlayed(limit: 1);
+      expect(history, hasLength(1));
+      expect(history.single.materialId, materialId);
+      expect(history.single.positionMs, 3000);
+      expect((await progress.recentlyPlayed()).map((item) => item.materialId), [
+        materialId,
+        secondMaterialId,
+      ]);
+    },
+  );
+
+  test(
     'coordinator commits canonical progress and sequence advances',
     () async {
       await progress.recordCheckpoint(
@@ -836,16 +881,18 @@ void main() {
 Future<String> _importMaterial(
   AccountDatabaseService storage,
   AccountScope scope,
-  SqliteMaterialRepository materials,
-) async {
+  SqliteMaterialRepository materials, {
+  String sourceKey = 'progress-fixture',
+  String name = 'progress.mp3',
+}) async {
   final importer = AudioImportService(
     repository: materials,
     mediaStore: AppMediaStore(storage: storage, scope: scope),
   );
   final result = await importer.importAudio(
     AudioImportSource(
-      sourceKey: 'progress-fixture',
-      name: 'progress.mp3',
+      sourceKey: sourceKey,
+      name: name,
       openRead: () async* {
         yield [1, 2, 3, 4];
       },

@@ -104,6 +104,27 @@ final class SqliteMaterialRepository
         )
         .get();
 
+    final subtitleRows = await _database
+        .customSelect(
+          '''SELECT material_id, language_tag, source_name, is_selected
+             FROM subtitle_tracks WHERE owner_id = ?
+             ORDER BY material_id, language_tag, is_selected DESC, source_name''',
+          variables: [Variable.withString(_scope.ownerId)],
+        )
+        .get();
+    final tracksByMaterial = <String, List<MaterialSubtitleTrackSummary>>{};
+    for (final row in subtitleRows) {
+      tracksByMaterial
+          .putIfAbsent(row.read<String>('material_id'), () => [])
+          .add(
+            MaterialSubtitleTrackSummary(
+              languageTag: row.read<String>('language_tag'),
+              sourceName: row.read<String>('source_name'),
+              isSelected: row.read<int>('is_selected') == 1,
+            ),
+          );
+    }
+
     return List.unmodifiable(
       rows.map(
         (row) => LearningMaterial(
@@ -117,6 +138,9 @@ final class SqliteMaterialRepository
             isUtc: true,
           ),
           durationMs: null,
+          subtitleTracks: List.unmodifiable(
+            tracksByMaterial[row.read<String>('id')] ?? const [],
+          ),
         ),
       ),
     );

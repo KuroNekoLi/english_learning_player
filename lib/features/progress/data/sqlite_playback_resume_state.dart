@@ -47,6 +47,32 @@ final class SqlitePlaybackResumeState {
     );
   }
 
+  Future<List<LocalPlaybackPosition>> recentlyPlayed({int limit = 100}) async {
+    if (limit < 1) throw ArgumentError.value(limit, 'limit');
+    final rows = await _db
+        .customSelect(
+          '''SELECT material_id, position_ms, last_played_at_ms
+             FROM playback_resume_state
+             WHERE owner_id = ? AND last_played_at_ms > 0
+             ORDER BY last_played_at_ms DESC, updated_at_ms DESC, material_id
+             LIMIT ?''',
+          variables: [
+            Variable.withString(_scope.ownerId),
+            Variable.withInt(limit),
+          ],
+        )
+        .get();
+    return List.unmodifiable(
+      rows.map(
+        (row) => LocalPlaybackPosition(
+          materialId: row.read<String>('material_id'),
+          positionMs: row.read<int>('position_ms'),
+          lastPlayedAtMs: row.read<int>('last_played_at_ms'),
+        ),
+      ),
+    );
+  }
+
   Future<void> recordLocal(ProgressCheckpoint checkpoint, int nowMs) async {
     final previous = await _db
         .customSelect(

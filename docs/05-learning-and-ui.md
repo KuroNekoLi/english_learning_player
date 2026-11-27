@@ -75,3 +75,10 @@ bilingualShown
 - 定位順序：相同 track/revision/cue identity；再用正規化文字匹配並以區間重疊、中心距離排序；文字改寫時以至少覆蓋較短區間 50% 的唯一時間重疊 cue 作 fallback。候選同分或沒有候選時標示 ambiguous/missing，收藏資料不刪除，也不自動 seek。
 - Favorites 的有效項目開啟 Player 並從定位後 cue 播放；無法定位的項目可保留及移除，不能猜測相近序號。WP-07 不同步雲端；同步墓碑/outbox 屬 WP-08 之後。
 - 詳細決策與測試證據見 ADR-025 及 [WP-07 交棒](agent/wp-07-handoff.md)。
+
+## 10. WP-23 教材庫歷史與字幕可見性
+- 原生及 Web 教材庫提供「播放紀錄」入口。播放紀錄列出目前本機帳號中曾播放教材的最近 checkpoint，每份教材一筆、按 `last_played_at_ms` 新到舊排序；選取後直接開啟 Player 並自動從該教材已保存位置播放。已刪除或不在目前帳號教材庫的教材不顯示。
+- 現有 `playback_resume_state` 是每個 owner/material 一筆，因此此頁是「最近播放過的教材」清單，不是每次播放 session 的事件稽核紀錄。無需 schema migration；遠端同步沿用 WP-21 progress checkpoint 契約。
+- 教材列直接顯示字幕語言與來源檔名，並保留下載/同步狀態；摘要由 `MaterialRepository.listMaterials()` 批次讀取，不載入 cue 文字，也不逐列查詢。
+- 使用者可切換「全部教材」和「依字幕分類」。後者依是否有任何字幕軌切成「有字幕」及「無字幕」兩組；資料夾、匯入進度和雲端下載進度仍顯示。分組時以清單呈現以保留分組標題與順序。
+- 視覺沿用 Editorial Theme、`EditorialListRow` 與 `EditorialPageHeading`；保留系統字體縮放和鍵盤/觸控語意。測試與驗收紀錄見 [WP-23 交棒](agent/wp-23-handoff.md) 及 ADR-038。

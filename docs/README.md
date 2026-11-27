@@ -50,3 +50,4 @@
 - [WP-20 實作交接](agent/wp-20-handoff.md) 記錄完成項目、測試結果與平台驗收限制。
 - [WP-22 Editorial Reader 交棒](agent/wp-22-editorial-handoff.md) 記錄已實作模組、使用者人工驗收、自動化證據、既有缺陷與發布前剩餘項目。
 - [Editorial Tokens](design-system/editorial-tokens.json) 為設計系統機器可讀對照基線；Flutter 色彩契約測試須與其一致。
+- [WP-23 交棒](agent/wp-23-handoff.md) 記錄播放紀錄、教材卡字幕軌摘要及字幕分類行為與驗收。

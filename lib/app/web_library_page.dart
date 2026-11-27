@@ -12,8 +12,10 @@ import '../features/library/services/media_selection_import_service.dart';
 import '../features/library/widgets/library_actions_menu.dart';
 import '../features/library/widgets/library_item_actions.dart';
 import '../features/library/widgets/library_material_list.dart';
+import '../features/library/widgets/library_subtitle_grouping_menu.dart';
 import '../features/auth/web/web_account_page.dart';
 import '../features/player/player_page.dart';
+import '../features/player/widgets/playback_history_page.dart';
 import '../features/player/widgets/recent_playback_mini_player.dart';
 import '../features/sync/firebase_sync_view_model.dart';
 import 'library_folder_page.dart';
@@ -27,6 +29,7 @@ final class WebLibraryPage extends ConsumerStatefulWidget {
 
 final class _WebLibraryPageState extends ConsumerState<WebLibraryPage> {
   bool _importing = false;
+  bool _groupBySubtitles = false;
   List<MediaFileImportProgress> _importProgress = const [];
 
   Future<void> _importMedia() async {
@@ -89,7 +92,19 @@ final class _WebLibraryPageState extends ConsumerState<WebLibraryPage> {
               MaterialPageRoute<void>(builder: (_) => const BookmarksPage()),
             ),
           ),
-
+          IconButton(
+            tooltip: '播放紀錄',
+            icon: const Icon(Icons.history),
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute<void>(
+                builder: (_) => const PlaybackHistoryPage(),
+              ),
+            ),
+          ),
+          LibrarySubtitleGroupingMenu(
+            grouped: _groupBySubtitles,
+            onChanged: (value) => setState(() => _groupBySubtitles = value),
+          ),
           LibraryActionsMenu(onImportMedia: _importing ? null : _importMedia),
           IconButton(
             tooltip: '帳號與同步',
@@ -113,6 +128,7 @@ final class _WebLibraryPageState extends ConsumerState<WebLibraryPage> {
                 .where((item) => !assigned.contains(item.id))
                 .toList(),
             gridMode: false,
+            groupBySubtitles: _groupBySubtitles,
             importProgress: _importProgress,
             downloadProgress: downloadProgress,
             folders: (folders.value ?? const [])

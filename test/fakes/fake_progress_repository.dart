@@ -54,6 +54,13 @@ final class FakeProgressRepository implements ProgressRepository {
         );
 
   @override
+  Future<List<LocalPlaybackPosition>> recentlyPlayed({int limit = 100}) async {
+    final positions = localPositions.values.toList()
+      ..sort((a, b) => b.lastPlayedAtMs.compareTo(a.lastPlayedAtMs));
+    return positions.take(limit).toList(growable: false);
+  }
+
+  @override
   Future<void> mergeRemoteCanonical({
     required ProgressCheckpoint checkpoint,
     required int revision,

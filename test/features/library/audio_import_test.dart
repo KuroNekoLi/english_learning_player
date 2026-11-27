@@ -123,6 +123,15 @@ void main() {
         'Hello\n',
         '你好\n',
       ]);
+      final libraryMaterial = (await repositoryA.listMaterials()).single;
+      expect(libraryMaterial.subtitleTracks.map((track) => track.languageTag), [
+        'en',
+        'zh-TW',
+      ]);
+      expect(libraryMaterial.subtitleTracks.map((track) => track.sourceName), [
+        'lesson.en.srt',
+        'lesson.zh-TW.srt',
+      ]);
     },
   );
 

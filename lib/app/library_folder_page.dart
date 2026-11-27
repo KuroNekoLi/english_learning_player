@@ -5,6 +5,7 @@ import '../features/library/library_folder_repository.dart';
 import '../features/library/library_folder_view_model.dart';
 import '../features/library/library_view_model.dart';
 import '../features/library/widgets/library_material_list.dart';
+import '../features/library/widgets/library_subtitle_grouping_menu.dart';
 import '../features/library/widgets/library_material_picker.dart';
 import '../features/library/widgets/library_item_actions.dart';
 import '../features/player/player_page.dart';
@@ -26,6 +27,7 @@ final class LibraryFolderPage extends ConsumerStatefulWidget {
 
 final class _LibraryFolderPageState extends ConsumerState<LibraryFolderPage> {
   bool _adding = false;
+  bool _groupBySubtitles = false;
 
   Future<void> _addMaterial() async {
     setState(() => _adding = true);
@@ -78,12 +80,17 @@ final class _LibraryFolderPageState extends ConsumerState<LibraryFolderPage> {
             onPressed: _adding || !materials.hasValue ? null : _addMaterial,
             icon: const Icon(Icons.playlist_add),
           ),
+          LibrarySubtitleGroupingMenu(
+            grouped: _groupBySubtitles,
+            onChanged: (value) => setState(() => _groupBySubtitles = value),
+          ),
         ],
       ),
       body: LibraryMaterialList(
         library: materials,
         materials: materials.value ?? const [],
         gridMode: false,
+        groupBySubtitles: _groupBySubtitles,
         folders: (folders.value ?? const [])
             .where((item) => item.parentId == widget.folder.id)
             .toList(),

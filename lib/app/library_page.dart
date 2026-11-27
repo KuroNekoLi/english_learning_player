@@ -16,6 +16,8 @@ import '../features/library/widgets/library_item_actions.dart';
 import '../features/library/widgets/library_material_list.dart';
 import '../features/library/widgets/source_management_page.dart';
 import '../features/player/player_page.dart';
+import '../features/player/widgets/playback_history_page.dart';
+import '../features/library/widgets/library_subtitle_grouping_menu.dart';
 import '../features/player/widgets/recent_playback_mini_player.dart';
 import '../features/sync/firebase_sync_view_model.dart';
 import 'library_folder_page.dart';
@@ -31,6 +33,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
   final _searchController = TextEditingController();
   bool _searching = false;
   bool _gridMode = false;
+  bool _groupBySubtitles = false;
   bool _importing = false;
   List<MediaFileImportProgress> _importProgress = const [];
 
@@ -138,8 +141,12 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
         actions: [
           const OpenWordBankButton(),
           IconButton(
-            tooltip: '播放紀錄（尚未提供）',
-            onPressed: null,
+            tooltip: '播放紀錄',
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute<void>(
+                builder: (_) => const PlaybackHistoryPage(),
+              ),
+            ),
             icon: const Icon(Icons.history),
           ),
           IconButton(
@@ -157,10 +164,14 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
             onImportFolder: () =>
                 ref.read(folderSourceViewModelProvider.notifier).connect(),
           ),
-          IconButton(
-            tooltip: _gridMode ? '切換為清單' : '切換為網格',
-            onPressed: () => setState(() => _gridMode = !_gridMode),
-            icon: Icon(_gridMode ? Icons.view_list : Icons.grid_view),
+          LibrarySubtitleGroupingMenu(
+            grouped: _groupBySubtitles,
+            onChanged: (value) => setState(() {
+              _groupBySubtitles = value;
+              if (value) _gridMode = false;
+            }),
+            gridMode: _gridMode,
+            onGridModeChanged: (value) => setState(() => _gridMode = value),
           ),
           IconButton(
             tooltip: '設定與來源管理',
@@ -182,6 +193,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                   ),
                   materials: visibleMaterials,
                   gridMode: _gridMode,
+                  groupBySubtitles: _groupBySubtitles,
                   importProgress: [
                     ..._importProgress,
                     ...folderSource.importProgress,

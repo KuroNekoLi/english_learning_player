@@ -18,6 +18,7 @@ final class LearningMaterial {
     required this.status,
     required this.createdAt,
     this.durationMs,
+    this.subtitleTracks = const [],
   });
 
   final String id;
@@ -27,6 +28,21 @@ final class LearningMaterial {
   final MaterialStatus status;
   final DateTime createdAt;
   final int? durationMs;
+  final List<MaterialSubtitleTrackSummary> subtitleTracks;
+}
+
+/// Lightweight track metadata for library rows; cue bodies remain in the
+/// subtitle repository and are not loaded just to render the library.
+final class MaterialSubtitleTrackSummary {
+  const MaterialSubtitleTrackSummary({
+    required this.languageTag,
+    required this.sourceName,
+    required this.isSelected,
+  });
+
+  final String languageTag;
+  final String sourceName;
+  final bool isSelected;
 }
 
 /// Local read boundary. Each instance is scoped to one local profile or UID.

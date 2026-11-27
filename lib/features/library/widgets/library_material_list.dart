@@ -18,6 +18,7 @@ final class LibraryMaterialList extends StatefulWidget {
     required this.library,
     required this.materials,
     required this.gridMode,
+    this.groupBySubtitles = false,
     this.importProgress = const [],
     this.downloadProgress = const [],
     this.folders = const [],
@@ -34,6 +35,7 @@ final class LibraryMaterialList extends StatefulWidget {
   final AsyncValue<List<LearningMaterial>> library;
   final List<LearningMaterial> materials;
   final bool gridMode;
+  final bool groupBySubtitles;
   final List<MediaFileImportProgress> importProgress;
   final List<CloudDownloadProgress> downloadProgress;
   final List<LibraryFolder> folders;
@@ -105,16 +107,27 @@ final class _LibraryMaterialListState extends State<LibraryMaterialList> {
     final pendingDownloads = widget.downloadProgress
         .where((progress) => !localIds.contains(progress.materialId))
         .toList();
-    final itemCount =
+    final prefixCount =
         widget.folders.length +
         (widget.onRetryFolders == null ? 0 : 1) +
         widget.importProgress.length +
-        pendingDownloads.length +
-        widget.materials.length;
+        pendingDownloads.length;
+    final withSubtitles = widget.materials
+        .where((material) => material.subtitleTracks.isNotEmpty)
+        .toList(growable: false);
+    final withoutSubtitles = widget.materials
+        .where((material) => material.subtitleTracks.isEmpty)
+        .toList(growable: false);
+    final sectionCount = widget.groupBySubtitles
+        ? (withSubtitles.isEmpty ? 0 : 1) + (withoutSubtitles.isEmpty ? 0 : 1)
+        : 0;
+    final itemCount = prefixCount + widget.materials.length + sectionCount;
     if (itemCount == 0) return Center(child: Text(widget.emptyMessage));
     const padding = EdgeInsets.all(16);
     final list =
-        widget.gridMode && MediaQuery.textScalerOf(context).scale(14) <= 18
+        widget.gridMode &&
+            !widget.groupBySubtitles &&
+            MediaQuery.textScalerOf(context).scale(14) <= 18
         ? GridView.builder(
             padding: padding,
             gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
@@ -188,8 +201,51 @@ final class _LibraryMaterialListState extends State<LibraryMaterialList> {
       return _downloadTile(pendingDownloads[downloadIndex]);
     }
     final materialIndex = downloadIndex - pendingDownloads.length;
-    return _materialTile(widget.materials[materialIndex]);
+    if (!widget.groupBySubtitles) {
+      return _materialTile(widget.materials[materialIndex]);
+    }
+    var groupedIndex = materialIndex;
+    if (withSubtitlesForRows.isNotEmpty) {
+      if (groupedIndex == 0) {
+        return _subtitleSection('有字幕', withSubtitlesForRows.length);
+      }
+      groupedIndex--;
+      if (groupedIndex < withSubtitlesForRows.length) {
+        return _materialTile(withSubtitlesForRows[groupedIndex]);
+      }
+      groupedIndex -= withSubtitlesForRows.length;
+    }
+    if (withoutSubtitlesForRows.isNotEmpty) {
+      if (groupedIndex == 0) {
+        return _subtitleSection('無字幕', withoutSubtitlesForRows.length);
+      }
+      groupedIndex--;
+      return _materialTile(withoutSubtitlesForRows[groupedIndex]);
+    }
+    throw RangeError.index(materialIndex, widget.materials);
   }
+
+  List<LearningMaterial> get withSubtitlesForRows => widget.materials
+      .where((material) => material.subtitleTracks.isNotEmpty)
+      .toList(growable: false);
+
+  List<LearningMaterial> get withoutSubtitlesForRows => widget.materials
+      .where((material) => material.subtitleTracks.isEmpty)
+      .toList(growable: false);
+
+  Widget _subtitleSection(String title, int count) => Semantics(
+    header: true,
+    child: Padding(
+      padding: const EdgeInsets.fromLTRB(16, 20, 16, 8),
+      child: Align(
+        alignment: Alignment.centerLeft,
+        child: Text(
+          '$title · $count',
+          style: Theme.of(context).textTheme.titleSmall,
+        ),
+      ),
+    ),
+  );
 
   Widget _downloadTile(CloudDownloadProgress progress) => AudioTransferTile(
     title: progress.title,
@@ -264,7 +320,11 @@ final class _MaterialTile extends StatelessWidget {
           ? Checkbox(value: selected, onChanged: (_) => onSelected())
           : _leading(context),
       title: Text(material.title),
-      subtitle: Text(_statusLabel),
+      subtitle: Text(
+        _subtitleLabel,
+        maxLines: 2,
+        overflow: TextOverflow.ellipsis,
+      ),
       trailing: selecting ? null : LibraryItemMenu(onSelected: onAction),
     ),
   );
@@ -308,6 +368,25 @@ final class _MaterialTile extends StatelessWidget {
       };
     }
     return _statusLabelForMaterial(material.status);
+  }
+
+  String get _subtitleLabel {
+    final tracks = material.subtitleTracks;
+    final subtitleSummary = tracks.isEmpty
+        ? '尚無字幕'
+        : '字幕軌：${tracks.map(_trackLabel).join('、')}';
+    return '$subtitleSummary · $_statusLabel';
+  }
+
+  String _trackLabel(MaterialSubtitleTrackSummary track) {
+    final language = switch (track.languageTag.toLowerCase()) {
+      'en' || 'eng' || 'en-us' || 'en-gb' => 'English',
+      'zh' || 'zh-cn' || 'zh-hans' => '中文（簡體）',
+      'zh-tw' || 'zh-hant' || 'zh-hk' => '中文（繁體）',
+      _ => track.languageTag,
+    };
+    final selected = track.isSelected ? '（使用中）' : '';
+    return '$language · ${track.sourceName}$selected';
   }
 
   String _statusLabelForMaterial(MaterialStatus status) => switch (status) {
