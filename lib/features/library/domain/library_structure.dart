@@ -16,7 +16,7 @@ final class LibraryStructure {
         case LibraryField.materialDeleted:
           removedMaterials.add(change.id);
         case LibraryField.materialTitle:
-          break;
+          _materialTitles[change.id] = change.value;
       }
     }
 
@@ -48,6 +48,10 @@ final class LibraryStructure {
   final _removedFolders = <String>{};
   final _memberships = <String, Set<String>>{};
   final removedMaterials = <String>{};
+  final _materialTitles = <String, String>{};
+
+  String materialTitle(String id, String originalTitle) =>
+      _materialTitles[id] ?? originalTitle;
   final _cycle = <String>{};
 
   bool folderExists(String id) =>

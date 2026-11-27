@@ -36,7 +36,7 @@ final class WordBankRepository {
   final LocalDatabase _database;
   final String ownerId;
 
-  Future<List<SavedDictionaryWord>> list() async {
+  Future<List<SavedDictionaryWord>> list() => _database.transaction(() async {
     final rows = await _database.customSelect('''
       SELECT word, payload_json FROM dictionary_saved_words
       WHERE payload_json != '' ORDER BY saved_at_ms DESC, word ASC
@@ -52,7 +52,7 @@ final class WordBankRepository {
           contexts[row.read<String>('word')] ?? const [],
         ),
     ];
-  }
+  });
 
   Future<void> save(Word word, {OriginalWordContext? context}) =>
       _database.transaction(() async {

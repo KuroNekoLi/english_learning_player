@@ -25,9 +25,12 @@ final class SqliteDictionaryRepository implements DictionaryRepository {
     if (normalized.isEmpty) {
       return Future.error(ArgumentError.value(word, 'word'));
     }
-    return _inFlight
-        .putIfAbsent(normalized, () => _lookupNormalized(normalized))
-        .whenComplete(() => _inFlight.remove(normalized));
+    return _inFlight.putIfAbsent(
+      normalized,
+      () => _lookupNormalized(normalized).whenComplete(() {
+        _inFlight.remove(normalized);
+      }),
+    );
   }
 
   Future<Word> _lookupNormalized(String normalized) async {
@@ -37,19 +40,8 @@ final class SqliteDictionaryRepository implements DictionaryRepository {
           variables: [Variable.withString(normalized)],
         )
         .getSingleOrNull();
-    if (cached != null) {
-      try {
-        final payload = jsonDecode(
-          cached.read<String>('payload_json'),
-        ) as Map<String, dynamic>;
-        final response = WordResponseDto.fromJson(payload);
-        return await _useCached(normalized, response);
-      } on FormatException {
-        // A corrupt row is not a usable source of truth; fetch a replacement.
-      } on TypeError {
-        // Older or malformed payloads are repaired through the API on demand.
-      }
-    }
+    final response = _decodeCached(cached?.read<String>('payload_json'));
+    if (response != null) return _useCached(normalized, response);
 
     final wordData = await api
         .lookupWord(normalized)
@@ -66,6 +58,20 @@ final class SqliteDictionaryRepository implements DictionaryRepository {
       [normalized, jsonEncode(wordData.toJson()), now, now],
     );
     return wordData.toDomain();
+  }
+
+  WordResponseDto? _decodeCached(String? json) {
+    if (json == null) return null;
+    try {
+      final payload = jsonDecode(json);
+      return payload is Map<String, dynamic>
+          ? WordResponseDto.fromJson(payload)
+          : null;
+    } on FormatException {
+      return null;
+    } on TypeError {
+      return null;
+    }
   }
 
   Future<Word> _useCached(String word, WordResponseDto response) async {

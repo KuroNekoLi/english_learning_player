@@ -28,24 +28,8 @@ final class SqlitePlaybackResumeState {
     return rows.isEmpty ? null : rows.single.read<int>('position_ms');
   }
 
-  Future<LocalPlaybackPosition?> mostRecentlyPlayed() async {
-    final row = await _db
-        .customSelect(
-          '''SELECT material_id, position_ms, last_played_at_ms
-             FROM playback_resume_state
-             WHERE owner_id = ? AND last_played_at_ms > 0
-             ORDER BY last_played_at_ms DESC, updated_at_ms DESC
-             LIMIT 1''',
-          variables: [Variable.withString(_scope.ownerId)],
-        )
-        .getSingleOrNull();
-    if (row == null) return null;
-    return LocalPlaybackPosition(
-      materialId: row.read<String>('material_id'),
-      positionMs: row.read<int>('position_ms'),
-      lastPlayedAtMs: row.read<int>('last_played_at_ms'),
-    );
-  }
+  Future<LocalPlaybackPosition?> mostRecentlyPlayed() async =>
+      (await recentlyPlayed(limit: 1)).firstOrNull;
 
   Future<List<LocalPlaybackPosition>> recentlyPlayed({int limit = 100}) async {
     if (limit < 1) throw ArgumentError.value(limit, 'limit');

@@ -228,14 +228,17 @@
 - 驗收證據：WP-24 自動測試覆蓋時間對齊、多句/去重、字幕晚到回填、DB 重開、schema v13→v14、owner scope、reader deny-write 和 Firebase Emulator 兩端同步。正式 Firebase 資料回填須在 Rules 部署和 App 更新後，由 owner 裝置執行同步；本次程式驗收不直接寫正式雲端。
 - 決策者：使用者；日期：2026-11-27。
 
-### ADR-040 — WP-19 查詞快取採 SQLite SSOT
+### ADR-040 — 本機資料權威與 Repository 收斂
 狀態：ACCEPTED（依使用者 2026-11-27 指示）
 
 - 每個帳號的 `LocalDatabase` 已是隔離的 Drift/SQLite profile；`dictionary_words` 位於該 DB，保存 API DTO JSON、首次快取時間與最近讀取時間。 Repository 應先讀這份資料，不另維護記憶體詞條副本。
 - 有效 JSON/DTO 一旦命中就永久回傳本機快取，時間經過不會觸發 API。API 僅用於快取 miss 或無法解碼的 row；回源成功時在相同 DB key 覆寫。`last_lookup_at_ms` 是讀取記錄，不是過期判斷依據。`_inFlight` Future map 僅合併同 Repository 的同詞併發請求，不作資料快取。
 - 選擇此行為符合「已查過就不再打 API」和離線可用；避免 TTL 造成不必要的網路請求。代價是伺服器日後更正詞條不會自動反映，未來如需更新須另加使用者明確刷新能力或經核准的快取清除流程，不可自行重新引入 TTL。
 - 現有 `dictionary_words` schema 足夠，不需 migration。證據由 `test/features/dictionary/dictionary_repository_test.dart` 驗證：快取讀取、超過舊 TTL 時仍不回源、重建 Repository 後命中、損壞資料成功回源修復、API 失敗不建立假資料，以及同詞併發只打一個 API。
-- 影響工作包：WP-19；交棒見 [WP-19 Dictionary](agent/wp-19-dictionary-handoff.md)。
+- 教材原始資料位於 `materials`，使用者改名、刪除、分類及父子階層以 `library_changes` 最新欄位版本為準。UI 與雲端目錄從同一套 `LibraryStructure` 規則產生顯示值。既有欄位版本與 op ID 仍用於同步競爭及確認。
+- 教材、進度和單字庫的 UI 與同步由 Riverpod 注入同帳號 Repository。單字庫收藏與原句表在同一讀取交易中組合，切帳號時拒絕尚未開始的舊收藏命令。
+- 最近一筆與最近列表都讀 `playback_resume_state` 的同一排序查詢。已確認的 `playback_progress` 與候選照既有 revision 契約處理。這些資料各自保存不同階段的播放位置。
+- 現有 schema v14 足以表達上述契約。資料責任、實作範圍與驗收見 [WP-28 交棒](agent/wp-28-local-data-ssot.md)。
 
 ## 風險清單
 | 風險 | 嚴重度 | 失敗形態 | 降低方式 / 檢驗 |

@@ -1,6 +1,9 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:drift/native.dart';
+import 'package:english_learning_player/core/db/account_database_service.dart';
+import 'package:english_learning_player/core/db/account_scope.dart';
 import 'package:english_learning_player/core/db/local_database.dart';
 import 'package:english_learning_player/core/firebase/firebase_http.dart';
 import 'package:english_learning_player/features/dictionary/data/dictionary_api.dart';
@@ -114,6 +117,43 @@ void main() {
       expect(row.read<String>('word'), 'example');
     },
   );
+
+  test('keeps cache after database reopen and isolates profiles', () async {
+    final root = await Directory.systemTemp.createTemp('elp-dictionary-');
+    addTearDown(() => root.delete(recursive: true));
+    final storage = AccountDatabaseService(supportDirectory: root);
+    final owner = AccountScope('owner');
+    final first = await storage.open(owner);
+    try {
+      await SqliteDictionaryRepository(
+        database: first,
+        api: api,
+      ).lookupWord('example');
+    } finally {
+      await first.close();
+    }
+
+    api.error = StateError('offline');
+    final reopened = await storage.open(owner);
+    addTearDown(reopened.close);
+    final other = await storage.open(AccountScope('reader', cloudUid: 'owner'));
+    addTearDown(other.close);
+    final hit = await SqliteDictionaryRepository(
+      database: reopened,
+      api: api,
+    ).lookupWord('EXAMPLE');
+    expect(hit.word, 'example');
+    expect(api.calls, 1);
+
+    await expectLater(
+      SqliteDictionaryRepository(
+        database: other,
+        api: api,
+      ).lookupWord('example'),
+      throwsStateError,
+    );
+    expect(api.calls, 2);
+  });
 
   test('coalesces concurrent lookups for the same normalized word', () async {
     final results = await Future.wait([

@@ -3,6 +3,7 @@ import 'package:uuid/uuid.dart';
 
 import '../../../core/db/local_database.dart';
 import '../domain/library_change.dart';
+import '../domain/library_structure.dart';
 
 /// Local projection and durable queue share a row. Ack applies only to the
 /// operation sent, so an edit made during transmission stays queued.
@@ -15,11 +16,14 @@ final class SqliteLibraryChanges {
   Future<List<LibraryChange>> read({
     bool pendingOnly = false,
     int? limit,
+    bool materialDisplayOnly = false,
   }) async {
     final rows = await db
         .customSelect(
           'SELECT * FROM library_changes WHERE owner_id = ? '
-          '${pendingOnly ? 'AND pending = 1 ' : ''}ORDER BY revision, op_id '
+          '${pendingOnly ? 'AND pending = 1 ' : ''}'
+          "${materialDisplayOnly ? "AND field IN ('materialTitle', 'materialDeleted') " : ''}"
+          'ORDER BY revision, op_id '
           '${limit == null ? '' : 'LIMIT ?'}',
           variables: [
             Variable.withString(owner),
@@ -39,6 +43,11 @@ final class SqliteLibraryChanges {
         )
         .toList();
   }
+
+  Future<LibraryStructure> structure({
+    bool materialDisplayOnly = false,
+  }) async =>
+      LibraryStructure(await read(materialDisplayOnly: materialDisplayOnly));
 
   /// Called inside the library command transaction.
   Future<void> edit(LibraryField field, String id, String value) async {

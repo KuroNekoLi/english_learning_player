@@ -145,6 +145,36 @@ void main() {
   );
 
   test(
+    'mini player and history break equal playback timestamps consistently',
+    () async {
+      final second = await _importMaterial(
+        storage,
+        scope,
+        materials,
+        sourceKey: 'tied-checkpoint',
+        name: 'tied-checkpoint.mp3',
+      );
+      for (final id in [materialId, second]) {
+        await progress.recordCheckpoint(
+          stream: (
+            ownerId: scope.ownerId,
+            materialId: id,
+            deviceId: 'mac',
+            sessionId: 'tie',
+          ),
+          positionMs: 1000,
+          state: CheckpointState.paused,
+          nowMs: now.millisecondsSinceEpoch,
+        );
+      }
+      final expected = [materialId, second]..sort();
+      final history = await progress.recentlyPlayed();
+      expect(history.map((entry) => entry.materialId), expected);
+      expect((await progress.mostRecentlyPlayed())?.materialId, expected.first);
+    },
+  );
+
+  test(
     'coordinator commits canonical progress and sequence advances',
     () async {
       await progress.recordCheckpoint(

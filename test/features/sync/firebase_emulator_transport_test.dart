@@ -689,12 +689,26 @@ void main() {
       materialId: 'lesson',
       createdAt: DateTime.utc(2026),
     );
+    const cloudCatalog = [
+      CloudMaterialMetadata(
+        materialId: 'lesson',
+        title: 'Original',
+        assetId: 'asset',
+        sha256: 'hash',
+        byteLength: 1,
+        mediaType: 'audio/mpeg',
+        storagePath: 'lesson.mp3',
+        opId: 'fixture',
+        payloadHash: 'fixture',
+      ),
+    ];
     await folderA.moveMaterial('lesson', child.id);
     await folderA.renameMaterial('lesson', 'Updated');
     expect(await syncA.push(), isTrue);
     await syncB.pull();
     expect((await folderB.listFolders()).first.parentId, parent.id);
     expect(await folderB.materialIds(child.id), isEmpty);
+    expect((await syncB.project(cloudCatalog)).single.title, 'Updated');
 
     await materialB.cacheCloudAudio(
       materialId: 'lesson',
@@ -723,6 +737,7 @@ void main() {
     expect((await folderA.listFolders()).single.id, parent.id);
     expect(await materialA.listMaterials(), isEmpty);
     expect(await syncA.local.materialDeleted('lesson'), isTrue);
+    expect(await syncA.project(cloudCatalog), isEmpty);
   }, skip: Platform.environment['ELP_RUN_FIREBASE_TEST'] != '1');
 }
 
