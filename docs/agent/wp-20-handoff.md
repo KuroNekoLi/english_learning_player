@@ -30,3 +30,7 @@
 ## 發布狀態
 
 未 commit、push 或 deploy。保留工作樹既有的 iOS 開發團隊簽章修改。
+
+## 後續擴充：WP-24
+
+WP-20 初版的「每詞一段」已依使用者確認擴充為多段原句。WP-24 增加字幕 cue 全量比對、schema v14 本機 context 表、Firebase `wordContexts` append-only 文件及雲端舊單句的 owner 裝置回填。新規格、規則與測試結果見 [WP-24 交棒](wp-24-multi-context-handoff.md) 和 [ADR-039](../12-decisions-and-risks.md)。本機與 Emulator 驗收已完成；正式 Firestore Rules 仍待部署，故真實帳號雲端回填尚未執行。

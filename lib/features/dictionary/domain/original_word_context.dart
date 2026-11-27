@@ -20,6 +20,10 @@ final class OriginalWordContext {
 
   bool get isPlayableRange => startMs >= 0 && endMs > startMs;
 
+  /// Stable across devices when they import the same cue and material.
+  String get dedupeKey =>
+      '$materialId\u0000$startMs\u0000$endMs\u0000${english.trim().toLowerCase().replaceAll('’', "'")}';
+
   Map<String, Object?> toJson() => {
     'version': version,
     'materialId': materialId,

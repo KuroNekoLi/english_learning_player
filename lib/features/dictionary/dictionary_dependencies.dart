@@ -19,17 +19,22 @@ import 'domain/saved_dictionary_word.dart';
 
 final wordBankRepositoryProvider =
     FutureProvider.autoDispose<WordBankRepository>(
-      (ref) async =>
-          WordBankRepository(await ref.watch(localDatabaseProvider.future)),
+      (ref) async => WordBankRepository(
+        await ref.watch(localDatabaseProvider.future),
+        ownerId: ref.watch(accountScopeProvider).ownerId,
+      ),
       retry: (_, _) => null,
     );
 
 final savedDictionaryWordsProvider =
-    FutureProvider.autoDispose<List<SavedDictionaryWord>>(
-      (ref) async =>
-          (await ref.watch(wordBankRepositoryProvider.future)).list(),
-      retry: (_, _) => null,
-    );
+    FutureProvider.autoDispose<List<SavedDictionaryWord>>((ref) async {
+      final scope = ref.watch(accountScopeProvider);
+      final repository = await ref.watch(wordBankRepositoryProvider.future);
+      await repository.backfillContextsFromSubtitles(
+        queueForUpload: scope.ownerId == scope.cloudUid,
+      );
+      return repository.list();
+    }, retry: (_, _) => null);
 
 /// A normalized lookup set shared by all visible transcript rows.
 final savedDictionaryWordKeysProvider = Provider.autoDispose<Set<String>>((

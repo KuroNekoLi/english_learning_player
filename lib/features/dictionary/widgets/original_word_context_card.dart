@@ -14,10 +14,12 @@ final class OriginalWordContextCard extends ConsumerStatefulWidget {
     super.key,
     required this.word,
     required this.originalContext,
+    this.showHeading = true,
   });
 
   final String word;
   final OriginalWordContext originalContext;
+  final bool showHeading;
 
   @override
   ConsumerState<OriginalWordContextCard> createState() =>
@@ -148,8 +150,10 @@ final class _OriginalWordContextCardState
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text('原句', style: Theme.of(context).textTheme.labelLarge),
-          const SizedBox(height: 4),
+          if (widget.showHeading) ...[
+            Text('原句', style: Theme.of(context).textTheme.labelLarge),
+            const SizedBox(height: 4),
+          ],
           Text(
             '${widget.originalContext.materialTitle} · '
             '${playbackTimeLabel(widget.originalContext.startMs)}–'

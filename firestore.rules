@@ -165,6 +165,34 @@ service cloud.firestore {
       allow delete: if false;
     }
 
+    match /users/{uid}/wordContexts/{contextId} {
+      function validWordContext() {
+        let data = request.resource.data;
+        return data.keys().hasOnly([
+            'schemaVersion', 'ownerId', 'word', 'contextId', 'payload'
+          ])
+          && data.keys().hasAll([
+            'schemaVersion', 'ownerId', 'word', 'contextId', 'payload'
+          ])
+          && data.schemaVersion == 1
+          && data.ownerId == uid
+          && data.word is string
+          && data.word.size() <= 128
+          && data.word.matches("^[a-z]+(['’][a-z]+)*$")
+          && data.contextId == contextId
+          && contextId.matches('^[a-f0-9]{64}$')
+          && data.payload is string
+          && data.payload.size() > 0
+          && data.payload.size() <= 500000;
+      }
+
+      allow read: if canReadOwner(uid);
+      // Subtitle context snapshots are append-only. A changed subtitle cue
+      // receives another deterministic context ID rather than overwriting one.
+      allow create: if canWriteOwner(uid) && validWordContext();
+      allow update, delete: if false;
+    }
+
     match /{document=**} {
       allow read, write: if false;
     }

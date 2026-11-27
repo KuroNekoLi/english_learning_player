@@ -112,10 +112,12 @@ final class DictionaryWordDetails extends StatelessWidget {
     super.key,
     required this.word,
     this.originalContext,
+    this.originalContexts = const [],
     this.showOriginalContextCard = false,
   });
   final Word word;
   final OriginalWordContext? originalContext;
+  final List<OriginalWordContext> originalContexts;
   final bool showOriginalContextCard;
 
   @override
@@ -124,6 +126,14 @@ final class DictionaryWordDetails extends StatelessWidget {
       0,
       (total, entry) => total + entry.definitions.length,
     );
+    final contexts = <String, OriginalWordContext>{};
+    for (final context in originalContexts) {
+      contexts.putIfAbsent(context.dedupeKey, () => context);
+    }
+    if (originalContext case final context?) {
+      contexts.putIfAbsent(context.dedupeKey, () => context);
+    }
+    final orderedContexts = contexts.values.toList(growable: false);
     return SingleChildScrollView(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -152,13 +162,19 @@ final class DictionaryWordDetails extends StatelessWidget {
               ),
             ],
           ),
-          if (showOriginalContextCard)
-            if (originalContext case final context?)
+          if (showOriginalContextCard && orderedContexts.isNotEmpty) ...[
+            Padding(
+              padding: const EdgeInsets.only(top: 12),
+              child: Text('原句 · ${orderedContexts.length} 段'),
+            ),
+            for (final context in orderedContexts)
               OriginalWordContextCard(
                 word: word.word,
                 originalContext: context,
+                showHeading: false,
               ),
-          if (showOriginalContextCard && originalContext == null)
+          ],
+          if (showOriginalContextCard && orderedContexts.isEmpty)
             const _MissingOriginalContextNotice(),
           if (senseCount > 1)
             Padding(

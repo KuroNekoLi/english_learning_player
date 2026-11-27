@@ -1,11 +1,15 @@
 import 'dart:convert';
 
+import 'package:crypto/crypto.dart';
 import 'package:drift/drift.dart';
 
 import '../../../core/db/local_database.dart';
-import '../domain/word.dart';
+import '../../subtitles/domain/subtitle_models.dart';
+import '../domain/dictionary_word_normalizer.dart';
+import '../domain/original_context_matcher.dart';
 import '../domain/original_word_context.dart';
 import '../domain/saved_dictionary_word.dart';
+import '../domain/word.dart';
 import 'dictionary_repository.dart';
 import 'mapper/word_mapper.dart';
 import 'model/word_response_dto.dart';
@@ -18,19 +22,35 @@ typedef WordBankChange = ({
   String opId,
 });
 
+typedef WordBankContextChange = ({
+  String word,
+  String contextId,
+  String payload,
+});
+
 final class WordBankRepository {
-  const WordBankRepository(this._database);
+  const WordBankRepository(this._database, {this.ownerId = 'local-default'});
+
+  static String contextIdForPayload(String payload) => _contextId(payload);
 
   final LocalDatabase _database;
+  final String ownerId;
 
   Future<List<SavedDictionaryWord>> list() async {
     final rows = await _database.customSelect('''
-      SELECT payload_json FROM dictionary_saved_words WHERE payload_json != ''
-      ORDER BY saved_at_ms DESC, word ASC
+      SELECT word, payload_json FROM dictionary_saved_words
+      WHERE payload_json != '' ORDER BY saved_at_ms DESC, word ASC
     ''').get();
+    if (rows.isEmpty) return const [];
+    final contexts = await _loadContextRows(
+      words: rows.map((row) => row.read<String>('word')).toSet(),
+    );
     return [
       for (final row in rows)
-        decodeSavedEntry(row.read<String>('payload_json')),
+        _withContexts(
+          decodeSavedEntry(row.read<String>('payload_json')),
+          contexts[row.read<String>('word')] ?? const [],
+        ),
     ];
   }
 
@@ -47,10 +67,21 @@ final class WordBankRepository {
             )
             .getSingleOrNull();
         final existingPayload = existing?.read<String>('payload_json');
-        final oldContext = existingPayload == null || existingPayload.isEmpty
+        final oldEntry = existingPayload == null || existingPayload.isEmpty
             ? null
-            : decodeSavedEntry(existingPayload).originalContext;
-        final payload = _payload(word, oldContext ?? context);
+            : decodeSavedEntry(existingPayload);
+        final matches = await _findSubtitleContexts({key});
+        final contexts = _uniqueContexts([
+          ...?oldEntry?.originalContexts,
+          ...?matches[normalizeOriginalContextWord(key)],
+          ?context,
+        ]);
+        await _insertContexts(key, contexts, pending: true);
+        final payload = _payload(
+          word,
+          oldEntry?.originalContext ??
+              (contexts.isEmpty ? null : contexts.first),
+        );
         _validatePayload(payload);
         await _database.customStatement(
           '''
@@ -63,8 +94,7 @@ final class WordBankRepository {
         );
       });
 
-  /// Attaches the first available context to an existing saved word without
-  /// changing its dictionary snapshot or its original saved ordering.
+  /// Adds a subtitle sentence without changing dictionary data or saved order.
   Future<bool> attachContext(String word, OriginalWordContext context) async {
     final key = normalizeDictionaryWord(word);
     if (key.isEmpty ||
@@ -75,24 +105,28 @@ final class WordBankRepository {
     return _database.transaction(() async {
       final row = await _database
           .customSelect(
-            'SELECT payload_json, saved_at_ms FROM dictionary_saved_words WHERE word = ? AND payload_json != ?',
+            'SELECT payload_json FROM dictionary_saved_words WHERE word = ? AND payload_json != ?',
             variables: [Variable.withString(key), Variable.withString('')],
           )
           .getSingleOrNull();
       if (row == null) return false;
+      final exists = await _contextExists(key, context);
+      if (exists) return false;
+      await _insertContexts(key, [context], pending: true);
       final payload = row.read<String>('payload_json');
       final saved = decodeSavedEntry(payload);
-      if (saved.originalContext != null) return false;
-      final updated = _payload(saved.word, context);
-      _validatePayload(updated);
-      await _database.customStatement(
-        '''
-        UPDATE dictionary_saved_words
-        SET payload_json = ?, pending = 1, op_id = lower(hex(randomblob(16)))
-        WHERE word = ? AND payload_json = ? AND payload_json != ''
-        ''',
-        [updated, key, payload],
-      );
+      if (saved.originalContext == null) {
+        final updated = _payload(saved.word, context);
+        _validatePayload(updated);
+        await _database.customStatement(
+          '''
+          UPDATE dictionary_saved_words
+          SET payload_json = ?, pending = 1, op_id = lower(hex(randomblob(16)))
+          WHERE word = ? AND payload_json = ? AND payload_json != ''
+          ''',
+          [updated, key, payload],
+        );
+      }
       return true;
     });
   }
@@ -135,6 +169,116 @@ final class WordBankRepository {
         ),
     ];
   }
+
+  Future<List<WordBankContextChange>> pendingContexts({int limit = 100}) async {
+    final rows = await _database
+        .customSelect(
+          '''SELECT word, context_id, payload_json FROM dictionary_word_contexts
+         WHERE owner_id = ? AND pending = 1 ORDER BY word, created_at_ms, context_id
+         LIMIT ?''',
+          variables: [Variable.withString(ownerId), Variable.withInt(limit)],
+        )
+        .get();
+    return [
+      for (final row in rows)
+        (
+          word: row.read<String>('word'),
+          contextId: row.read<String>('context_id'),
+          payload: row.read<String>('payload_json'),
+        ),
+    ];
+  }
+
+  Future<void> acknowledgeContext(WordBankContextChange change) =>
+      _database.customStatement(
+        '''UPDATE dictionary_word_contexts SET pending = 0
+           WHERE owner_id = ? AND word = ? AND context_id = ?''',
+        [ownerId, change.word, change.contextId],
+      );
+
+  Future<bool> mergeContexts(Iterable<WordBankContextChange> changes) =>
+      _database.transaction(() async {
+        var updated = false;
+        for (final change in changes) {
+          if (normalizeDictionaryWord(change.word) != change.word ||
+              _contextId(change.payload) != change.contextId) {
+            continue;
+          }
+          final inserted = await _database.customInsert(
+            '''INSERT OR IGNORE INTO dictionary_word_contexts
+               (owner_id, word, context_id, payload_json, pending, created_at_ms)
+               VALUES (?, ?, ?, ?, 0, ?)''',
+            variables: [
+              Variable.withString(ownerId),
+              Variable.withString(change.word),
+              Variable.withString(change.contextId),
+              Variable.withString(change.payload),
+              Variable.withInt(DateTime.now().millisecondsSinceEpoch),
+            ],
+          );
+          updated = updated || inserted > 0;
+        }
+        return updated;
+      });
+
+  /// Imports legacy single-context payloads and queues their normalized copies.
+  Future<void> retainLegacyContexts(
+    Iterable<WordBankChange> changes, {
+    required bool pending,
+  }) async {
+    for (final change in changes) {
+      if (change.payload.isEmpty) continue;
+      final legacy = decodeSavedEntry(change.payload).originalContext;
+      if (legacy != null) {
+        await _insertContexts(change.word, [legacy], pending: pending);
+      }
+    }
+  }
+
+  /// Idempotently expands each saved word with all matching local subtitle cues.
+  Future<bool> backfillContextsFromSubtitles({required bool queueForUpload}) =>
+      _database.transaction(() async {
+        final scan = await _database
+            .customSelect(
+              '''SELECT source_revision, processed_revision
+                 FROM dictionary_context_scan_state WHERE owner_id = ?''',
+              variables: [Variable.withString(ownerId)],
+            )
+            .getSingleOrNull();
+        final sourceRevision = scan?.read<int>('source_revision') ?? 0;
+        final processedRevision = scan?.read<int>('processed_revision') ?? -1;
+        if (sourceRevision == processedRevision) return false;
+
+        final rows = await _database.customSelect('''
+          SELECT word, payload_json FROM dictionary_saved_words
+          WHERE payload_json != '' ORDER BY word
+        ''').get();
+        if (rows.isEmpty) {
+          await _markContextScanProcessed(sourceRevision);
+          return false;
+        }
+        final words = <String, Word>{};
+        for (final row in rows) {
+          final saved = decodeSavedEntry(row.read<String>('payload_json'));
+          words[row.read<String>('word')] = saved.word;
+        }
+        final matches = await _findSubtitleContexts(words.keys.toSet());
+        var updated = false;
+        for (final entry in words.entries) {
+          final contexts =
+              matches[normalizeOriginalContextWord(entry.key)] ??
+              const <OriginalWordContext>[];
+          updated =
+              await _insertContexts(
+                entry.key,
+                contexts,
+                pending: queueForUpload,
+              ) ||
+              updated;
+        }
+        await _markContextScanProcessed(sourceRevision);
+        return updated;
+      });
 
   Future<void> acknowledge(WordBankChange change, int revision) =>
       _database.customStatement(
@@ -188,16 +332,245 @@ final class WordBankRepository {
               Variable.withString(change.opId),
             ],
           );
-          updated = updated || count > 0;
+          if (count > 0) {
+            updated = true;
+            await _markContextScanDirty();
+          }
         }
         return updated;
       });
+
+  Future<bool> _contextExists(String word, OriginalWordContext context) async {
+    final row = await _database
+        .customSelect(
+          '''SELECT 1 AS found FROM dictionary_word_contexts
+             WHERE owner_id = ? AND word = ? AND context_id = ?''',
+          variables: [
+            Variable.withString(ownerId),
+            Variable.withString(word),
+            Variable.withString(_contextIdFor(context)),
+          ],
+        )
+        .getSingleOrNull();
+    return row != null;
+  }
+
+  Future<bool> _insertContexts(
+    String word,
+    Iterable<OriginalWordContext> contexts, {
+    required bool pending,
+  }) async {
+    var insertedAny = false;
+    for (final context in _uniqueContexts(contexts)) {
+      if (!context.isPlayableRange || context.english.trim().isEmpty) continue;
+      final payload = jsonEncode(context.toJson());
+      final inserted = await _database.customInsert(
+        '''INSERT OR IGNORE INTO dictionary_word_contexts
+           (owner_id, word, context_id, payload_json, pending, created_at_ms)
+           VALUES (?, ?, ?, ?, ?, ?)''',
+        variables: [
+          Variable.withString(ownerId),
+          Variable.withString(word),
+          Variable.withString(_contextIdFor(context)),
+          Variable.withString(payload),
+          Variable.withInt(pending ? 1 : 0),
+          Variable.withInt(DateTime.now().millisecondsSinceEpoch),
+        ],
+      );
+      insertedAny = insertedAny || inserted > 0;
+    }
+    return insertedAny;
+  }
+
+  Future<Map<String, List<OriginalWordContext>>> _loadContextRows({
+    required Set<String> words,
+  }) async {
+    if (words.isEmpty) return const {};
+    final rows = await _database
+        .customSelect(
+          '''SELECT word, payload_json FROM dictionary_word_contexts
+         WHERE owner_id = ? ORDER BY word, created_at_ms, context_id''',
+          variables: [Variable.withString(ownerId)],
+        )
+        .get();
+    final requested = <String, List<OriginalWordContext>>{};
+    for (final row in rows) {
+      final word = row.read<String>('word');
+      if (!words.contains(word)) continue;
+      final context = OriginalWordContext.tryParse(
+        jsonDecode(row.read<String>('payload_json')),
+      );
+      if (context != null) {
+        requested.putIfAbsent(word, () => []).add(context);
+      }
+    }
+    return requested;
+  }
+
+  Future<Map<String, List<OriginalWordContext>>> _findSubtitleContexts(
+    Set<String> words,
+  ) async {
+    if (words.isEmpty) return const {};
+    final rows = await _database
+        .customSelect(
+          '''SELECT t.id, t.owner_id, t.material_id, t.language_tag,
+                t.source_name, t.revision, t.offset_ms, t.selection_mode,
+                t.is_selected, m.title AS material_title,
+                c.cue_id, c.sequence, c.start_ms, c.end_ms, c.text,
+                c.ordinal
+         FROM subtitle_tracks t
+         JOIN materials m ON m.owner_id = t.owner_id AND m.id = t.material_id
+         JOIN subtitle_cues c ON c.owner_id = t.owner_id AND c.track_id = t.id
+         WHERE t.owner_id = ? AND
+           (lower(t.language_tag) = 'en' OR lower(t.language_tag) LIKE 'en-%'
+            OR lower(t.language_tag) = 'zh' OR lower(t.language_tag) LIKE 'zh-%')
+         ORDER BY t.material_id, t.id, c.ordinal''',
+          variables: [Variable.withString(ownerId)],
+        )
+        .get();
+    final tracks = <String, _ContextTrackBuilder>{};
+    final titles = <String, String>{};
+    for (final row in rows) {
+      final trackId = row.read<String>('id');
+      final materialId = row.read<String>('material_id');
+      titles[materialId] = row.read<String>('material_title');
+      final track = tracks.putIfAbsent(
+        trackId,
+        () => _ContextTrackBuilder(
+          id: trackId,
+          ownerId: row.read<String>('owner_id'),
+          materialId: materialId,
+          languageTag: row.read<String>('language_tag'),
+          sourceName: row.read<String>('source_name'),
+          revision: row.read<int>('revision'),
+          offsetMs: row.read<int>('offset_ms'),
+          selectionMode: SubtitleSelectionMode.values.byName(
+            row.read<String>('selection_mode'),
+          ),
+          isSelected: row.read<int>('is_selected') == 1,
+        ),
+      );
+      track.cues.add(
+        SubtitleCue(
+          id: row.read<String>('cue_id'),
+          sequence: row.read<int>('sequence'),
+          startMs: row.read<int>('start_ms'),
+          endMs: row.read<int>('end_ms'),
+          text: row.read<String>('text'),
+        ),
+      );
+    }
+    return const OriginalContextMatcher().match(
+      words: words,
+      tracks: [for (final track in tracks.values) track.build()],
+      materialTitles: titles,
+    );
+  }
+
+  Future<void> _markContextScanDirty() => _database.customStatement(
+    '''INSERT INTO dictionary_context_scan_state
+       (owner_id, source_revision, processed_revision) VALUES (?, 1, 0)
+       ON CONFLICT(owner_id) DO UPDATE SET source_revision = source_revision + 1''',
+    [ownerId],
+  );
+
+  Future<void> _markContextScanProcessed(int sourceRevision) =>
+      _database.customStatement(
+        '''INSERT INTO dictionary_context_scan_state
+           (owner_id, source_revision, processed_revision) VALUES (?, ?, ?)
+           ON CONFLICT(owner_id) DO UPDATE SET processed_revision = ?
+           WHERE source_revision = ?''',
+        [
+          ownerId,
+          sourceRevision,
+          sourceRevision,
+          sourceRevision,
+          sourceRevision,
+        ],
+      );
+
+  Future<bool> hasDirtyContextScan() async =>
+      (await _database
+          .customSelect(
+            '''SELECT 1 FROM dictionary_context_scan_state
+           WHERE owner_id = ? AND source_revision != processed_revision LIMIT 1''',
+            variables: [Variable.withString(ownerId)],
+          )
+          .getSingleOrNull()) !=
+      null;
 }
 
-String _payload(Word word, OriginalWordContext? context) => jsonEncode({
+final class _ContextTrackBuilder {
+  _ContextTrackBuilder({
+    required this.id,
+    required this.ownerId,
+    required this.materialId,
+    required this.languageTag,
+    required this.sourceName,
+    required this.revision,
+    required this.offsetMs,
+    required this.selectionMode,
+    required this.isSelected,
+  });
+
+  final String id;
+  final String ownerId;
+  final String materialId;
+  final String languageTag;
+  final String sourceName;
+  final int revision;
+  final int offsetMs;
+  final SubtitleSelectionMode selectionMode;
+  final bool isSelected;
+  final List<SubtitleCue> cues = [];
+
+  SubtitleTrack build() => SubtitleTrack(
+    id: id,
+    ownerId: ownerId,
+    materialId: materialId,
+    languageTag: languageTag,
+    sourceName: sourceName,
+    originalBytes: const [],
+    revision: revision,
+    offsetMs: offsetMs,
+    selectionMode: selectionMode,
+    isSelected: isSelected,
+    cues: cues,
+  );
+}
+
+String _payload(Word word, OriginalWordContext? legacyContext) => jsonEncode({
   ...word.toDto().toJson(),
-  if (context != null) 'original_context': context.toJson(),
+  if (legacyContext != null) 'original_context': legacyContext.toJson(),
 });
+
+String _contextId(String payload) {
+  final context = OriginalWordContext.tryParse(jsonDecode(payload));
+  if (context == null) return '';
+  return _contextIdFor(context);
+}
+
+String _contextIdFor(OriginalWordContext context) =>
+    sha256.convert(utf8.encode(context.dedupeKey)).toString();
+
+List<OriginalWordContext> _uniqueContexts(
+  Iterable<OriginalWordContext> contexts,
+) {
+  final unique = <String, OriginalWordContext>{};
+  for (final context in contexts) {
+    if (!context.isPlayableRange || context.english.trim().isEmpty) continue;
+    unique.putIfAbsent(context.dedupeKey, () => context);
+  }
+  return unique.values.toList(growable: false);
+}
+
+SavedDictionaryWord _withContexts(
+  SavedDictionaryWord saved,
+  Iterable<OriginalWordContext> contexts,
+) => SavedDictionaryWord(
+  word: saved.word,
+  originalContexts: _uniqueContexts([...saved.originalContexts, ...contexts]),
+);
 
 void _validatePayload(String payload) {
   if (utf8.encode(payload).length > 500000) {

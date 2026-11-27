@@ -86,3 +86,10 @@ Web 與原生版共用教材佇列、Firestore 資料格式、Storage 路徑和 
 - App 以登入 UID 作本機 `AccountScope`，以 `cloudUid`（server claim 指向的 Google UID）讀取雲端清單、教材、字幕與進度。讀取資料及進度只落在 reader 的本機 scope。Reader 不建立媒體上傳、library 變更及進度同步的 writer coordinator。
 - Firestore／Storage Rules 只允許 reader 讀取 claim 所指 owner 路徑，所有寫入仍要求 `auth.uid == ownerUid` 且非 reader。`syncProgress` callable 也拒絕 reader。客戶端 UI 狀態不作為安全邊界。
 - 使用者回報已在 Firebase Console 啟用 Email/Password；本機未連線驗證此 Console 狀態。Rules/Callable 未部署前不可宣稱正式唯讀已生效。部署前須取得 Google owner UID 設定 `ELP_READONLY_OWNER_UID`，先跑 Emulator，再部署 Rules 與 Functions 並實測 reader read/deny-write。
+
+## 10. 單字庫多段原句（WP-24 / ADR-039）
+
+- 舊收藏仍放在 `users/{uid}/wordBank/{word}`；每段原句另放 `users/{uid}/wordContexts/{contextId}`，context 文件 append-only。其 ID 是 `OriginalWordContext.dedupeKey` 的 SHA-256；REST create-only 重試需讀回並比對 owner、詞、ID 與 payload，不能覆寫衝突文件。
+- context payload 只含原句快照、翻譯、教材引用和 offset 修正後的音訊毫秒區間；字幕原始 bytes/cue 仍遵守原教材同步規則，不新增遠端字幕文字索引。新資料以 owner UID 路徑保存。
+- owner 拉取收藏後，以該 owner 本機字幕軌掃描已存詞，將其他命中句排入 contexts 待送表。字幕 track/cue 變更版本會在下次同步重新掃描，即使沒有 wordBank outbox；同一 cue 冪等去重。先有單字或先有字幕都可補配。
+- 有 `elpReadOnlyOwnerUid` claim 的 reader 使用 claim 指定的 owner 路徑讀取 context，但不發布其本機補配。Rules 必須先部署才可啟用新同步；未更新 Rules 的正式環境可能拒絕新增 context。生產資料回填僅能由已同意同步的可寫 owner 裝置執行，且需本機具備對應字幕軌。詳見 [WP-24](agent/wp-24-multi-context-handoff.md)。

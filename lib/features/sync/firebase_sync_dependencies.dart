@@ -97,7 +97,7 @@ final firebaseSyncRuntimeProvider = FutureProvider<FirebaseSyncRuntime?>((
     wordBank: FirebaseWordBankSync(
       uid: account.cloudUid,
       documents: transport.documents,
-      local: WordBankRepository(db),
+      local: WordBankRepository(db, ownerId: account.ownerId),
       consent: consent,
       readOnly: session.isReadOnly,
     ),

@@ -10,7 +10,7 @@ class LocalDatabase extends GeneratedDatabase {
   LocalDatabase(super.executor);
 
   @override
-  int get schemaVersion => 13;
+  int get schemaVersion => 14;
 
   @override
   Iterable<TableInfo<Table, Object?>> get allSchemaEntities => const [];
@@ -75,6 +75,7 @@ class LocalDatabase extends GeneratedDatabase {
       await _createLibraryChangesSchema();
       await _createDictionarySchema();
       await _createWordBankSchema();
+      await _createDictionaryContextSchema();
     },
     onUpgrade: (migrator, from, to) async {
       if (from < 2) await _createSubtitleSchema();
@@ -95,6 +96,9 @@ class LocalDatabase extends GeneratedDatabase {
       if (from == 11) await transaction(_upgradeWordBankSchema);
       if (from < 13) {
         await transaction(() => _createPlaybackResumeSchema(backfill: true));
+      }
+      if (from < 14) {
+        await transaction(_createDictionaryContextSchema);
       }
     },
     beforeOpen: (details) async {
@@ -190,6 +194,84 @@ class LocalDatabase extends GeneratedDatabase {
       op_id TEXT NOT NULL DEFAULT ''
     )
   ''');
+
+  Future<void> _createDictionaryContextSchema() async {
+    await customStatement('''
+      CREATE TABLE IF NOT EXISTS dictionary_word_contexts (
+        owner_id TEXT NOT NULL,
+        word TEXT NOT NULL,
+        context_id TEXT NOT NULL,
+        payload_json TEXT NOT NULL,
+        pending INTEGER NOT NULL DEFAULT 0 CHECK (pending IN (0, 1)),
+        created_at_ms INTEGER NOT NULL,
+        PRIMARY KEY (owner_id, word, context_id)
+      )
+    ''');
+    await customStatement(
+      'CREATE INDEX IF NOT EXISTS dictionary_word_contexts_lookup '
+      'ON dictionary_word_contexts (owner_id, word, created_at_ms, context_id)',
+    );
+    await customStatement('''
+      CREATE TABLE IF NOT EXISTS dictionary_context_scan_state (
+        owner_id TEXT NOT NULL PRIMARY KEY,
+        source_revision INTEGER NOT NULL DEFAULT 0,
+        processed_revision INTEGER NOT NULL DEFAULT -1
+      )
+    ''');
+    await customStatement('''
+      CREATE TRIGGER IF NOT EXISTS subtitle_tracks_context_insert
+      AFTER INSERT ON subtitle_tracks BEGIN
+        INSERT INTO dictionary_context_scan_state (owner_id, source_revision, processed_revision)
+        VALUES (NEW.owner_id, 1, 0)
+        ON CONFLICT(owner_id) DO UPDATE SET source_revision = source_revision + 1;
+      END
+    ''');
+    await customStatement('''
+      CREATE TRIGGER IF NOT EXISTS subtitle_tracks_context_update
+      AFTER UPDATE ON subtitle_tracks BEGIN
+        INSERT INTO dictionary_context_scan_state (owner_id, source_revision, processed_revision)
+        VALUES (NEW.owner_id, 1, 0)
+        ON CONFLICT(owner_id) DO UPDATE SET source_revision = source_revision + 1;
+      END
+    ''');
+    await customStatement('''
+      CREATE TRIGGER IF NOT EXISTS subtitle_tracks_context_delete
+      AFTER DELETE ON subtitle_tracks BEGIN
+        INSERT INTO dictionary_context_scan_state (owner_id, source_revision, processed_revision)
+        VALUES (OLD.owner_id, 1, 0)
+        ON CONFLICT(owner_id) DO UPDATE SET source_revision = source_revision + 1;
+      END
+    ''');
+    await customStatement('''
+      CREATE TRIGGER IF NOT EXISTS subtitle_cues_context_insert
+      AFTER INSERT ON subtitle_cues BEGIN
+        INSERT INTO dictionary_context_scan_state (owner_id, source_revision, processed_revision)
+        VALUES (NEW.owner_id, 1, 0)
+        ON CONFLICT(owner_id) DO UPDATE SET source_revision = source_revision + 1;
+      END
+    ''');
+    await customStatement('''
+      CREATE TRIGGER IF NOT EXISTS subtitle_cues_context_update
+      AFTER UPDATE ON subtitle_cues BEGIN
+        INSERT INTO dictionary_context_scan_state (owner_id, source_revision, processed_revision)
+        VALUES (NEW.owner_id, 1, 0)
+        ON CONFLICT(owner_id) DO UPDATE SET source_revision = source_revision + 1;
+      END
+    ''');
+    await customStatement('''
+      CREATE TRIGGER IF NOT EXISTS subtitle_cues_context_delete
+      AFTER DELETE ON subtitle_cues BEGIN
+        INSERT INTO dictionary_context_scan_state (owner_id, source_revision, processed_revision)
+        VALUES (OLD.owner_id, 1, 0)
+        ON CONFLICT(owner_id) DO UPDATE SET source_revision = source_revision + 1;
+      END
+    ''');
+    await customStatement('''
+      INSERT OR IGNORE INTO dictionary_context_scan_state
+        (owner_id, source_revision, processed_revision)
+      SELECT DISTINCT owner_id, 1, 0 FROM subtitle_tracks
+    ''');
+  }
 
   Future<void> _upgradeWordBankSchema() async {
     await customStatement(

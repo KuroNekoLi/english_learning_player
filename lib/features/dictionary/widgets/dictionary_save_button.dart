@@ -63,8 +63,10 @@ final class _DictionarySaveButtonState
     final saved = savedEntry != null;
     final canAttachContext =
         saved &&
-        savedEntry.originalContext == null &&
-        widget.originalContext != null;
+        widget.originalContext != null &&
+        !savedEntry.originalContexts.any(
+          (context) => context.dedupeKey == widget.originalContext!.dedupeKey,
+        );
     return TextButton.icon(
       onPressed: _busy || words.isLoading || key.isEmpty
           ? null

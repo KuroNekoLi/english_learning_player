@@ -21,6 +21,7 @@ final class FirebaseWordBankSync {
   DateTime? _retryAfter;
 
   List<String> get _collection => ['users', uid, 'wordBank'];
+  List<String> get _contextCollection => ['users', uid, 'wordContexts'];
 
   Future<bool> run({required bool refresh}) => _pass ??= _run(refresh: refresh);
 
@@ -30,7 +31,16 @@ final class FirebaseWordBankSync {
         return false;
       }
       final pending = readOnly ? [] : await local.pending();
-      if (pending.isEmpty && !refresh) return false;
+      final pendingContexts = readOnly
+          ? <WordBankContextChange>[]
+          : await local.pendingContexts();
+      final contextScanRequired = await local.hasDirtyContextScan();
+      if (pending.isEmpty &&
+          pendingContexts.isEmpty &&
+          !contextScanRequired &&
+          !refresh) {
+        return false;
+      }
       await _checkConsent();
       var changed = false;
       if (refresh) {
@@ -47,7 +57,31 @@ final class FirebaseWordBankSync {
         }
         await _checkConsent();
         changed = await local.merge(changes);
+        await local.retainLegacyContexts(changes, pending: !readOnly);
+
+        final contextRecords = await documents.listDocuments(
+          uid,
+          _contextCollection,
+        );
+        final contexts = <WordBankContextChange>[];
+        for (final record in contextRecords) {
+          try {
+            contexts.add(_decodeContext(record));
+          } on FormatException {
+            continue;
+          } on TypeError {
+            continue;
+          }
+        }
+        await _checkConsent();
+        changed = await local.mergeContexts(contexts) || changed;
       }
+
+      changed =
+          await local.backfillContextsFromSubtitles(
+            queueForUpload: !readOnly,
+          ) ||
+          changed;
 
       // Re-read the queue because a pull can resolve a migrated favorite.
       if (!readOnly) {
@@ -57,6 +91,10 @@ final class FirebaseWordBankSync {
             migrated: item.migrated,
           );
           changed = changed || reconciled;
+        }
+        for (final context in await local.pendingContexts()) {
+          final published = await _publishContext(context);
+          changed = changed || published;
         }
       }
       _retryAfter = null;
@@ -68,6 +106,55 @@ final class FirebaseWordBankSync {
       _pass = null;
     }
   }
+
+  Future<bool> _publishContext(WordBankContextChange change) async {
+    final path = [..._contextCollection, change.contextId];
+    final record = {
+      'schemaVersion': 1,
+      'ownerId': uid,
+      'word': change.word,
+      'contextId': change.contextId,
+      'payload': change.payload,
+    };
+    var current = await documents.readDocument(uid, path);
+    if (current != null) {
+      if (!_sameContext(current, change)) {
+        throw const SyncFailure(
+          SyncFailureKind.invalidData,
+          'word_context_id_collision',
+        );
+      }
+      await _checkConsent();
+      await local.acknowledgeContext(change);
+      return false;
+    }
+    try {
+      await documents.writeDocument(uid, path, record, createOnly: true);
+    } on SyncFailure catch (error) {
+      if (!const {
+        'firebase_http_409',
+        'firebase_http_412',
+      }.contains(error.code)) {
+        rethrow;
+      }
+      current = await documents.readDocument(uid, path);
+      if (current == null || !_sameContext(current, change)) {
+        throw const SyncFailure(
+          SyncFailureKind.invalidData,
+          'word_context_id_collision',
+        );
+      }
+    }
+    await _checkConsent();
+    await local.acknowledgeContext(change);
+    return true;
+  }
+
+  bool _sameContext(Map<String, Object> remote, WordBankContextChange local) =>
+      remote['ownerId'] == uid &&
+      remote['word'] == local.word &&
+      remote['contextId'] == local.contextId &&
+      remote['payload'] == local.payload;
 
   Future<bool> _publish(WordBankChange change, {required bool migrated}) async {
     final path = [..._collection, change.word];
@@ -148,6 +235,23 @@ final class FirebaseWordBankSync {
       }
     }
     throw const FormatException('Invalid word bank record');
+  }
+
+  WordBankContextChange _decodeContext(Map<String, Object> record) {
+    if (record
+        case {
+          'schemaVersion': 1,
+          'ownerId': final String owner,
+          'word': final String word,
+          'contextId': final String contextId,
+          'payload': final String payload,
+        }
+        when owner == uid &&
+            normalizeDictionaryWord(word) == word &&
+            WordBankRepository.contextIdForPayload(payload) == contextId) {
+      return (word: word, contextId: contextId, payload: payload);
+    }
+    throw const FormatException('Invalid word bank context record');
   }
 
   Future<void> _checkConsent() async {

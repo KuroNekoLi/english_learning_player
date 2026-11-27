@@ -442,3 +442,43 @@ test('word bank permits owner revisions and authorizes only its reader', async (
   await assertFails(setDoc(word, saved));
   await assertFails(deleteDoc(word));
 });
+
+test('word contexts are append-only, UID-scoped, and readable by the owner reader', async () => {
+  const alice = environment.authenticatedContext('alice').firestore();
+  const reader = environment.authenticatedContext('alice-reader', {
+    elpReadOnlyOwnerUid: 'alice',
+  }).firestore();
+  const bob = environment.authenticatedContext('bob').firestore();
+  const guest = environment.unauthenticatedContext().firestore();
+  const contextId = 'c'.repeat(64);
+  const path = `users/alice/wordContexts/${contextId}`;
+  const context = {
+    schemaVersion: 1,
+    ownerId: 'alice',
+    word: 'refine',
+    contextId,
+    payload: JSON.stringify({
+      version: 1,
+      materialId: 'lesson-1',
+      materialTitle: 'Example lesson',
+      startMs: 5000,
+      endMs: 8000,
+      english: 'We refine the process.',
+      translations: ['我們改進這個流程。'],
+    }),
+  };
+  await assertSucceeds(setDoc(doc(alice, path), context));
+  await assertSucceeds(getDoc(doc(reader, path)));
+  await assertFails(getDoc(doc(bob, path)));
+  await assertFails(getDoc(doc(guest, path)));
+  await assertFails(setDoc(doc(reader, path), context));
+  await assertFails(setDoc(doc(alice, path), { ...context, payload: 'changed' }));
+  await assertFails(deleteDoc(doc(alice, path)));
+  await assertFails(setDoc(doc(bob, path), context));
+  await assertFails(setDoc(doc(alice, 'users/alice/wordContexts/bad-id'), context));
+  await assertFails(setDoc(doc(alice, 'users/alice/wordContexts/extra-field'), {
+    ...context,
+    contextId: 'extra-field',
+    sourcePath: '/private/file',
+  }));
+});

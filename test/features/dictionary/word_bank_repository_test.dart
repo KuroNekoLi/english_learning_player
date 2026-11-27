@@ -106,54 +106,236 @@ void main() {
     },
   );
 
+  test('retains multiple original contexts without changing the dictionary snapshot', () async {
+    final db = LocalDatabase(NativeDatabase.memory());
+    addTearDown(db.close);
+    final bank = WordBankRepository(db);
+    const first = OriginalWordContext(
+      materialId: 'lesson-1',
+      materialTitle: 'Lesson one',
+      startMs: 45000,
+      endMs: 48000,
+      english: 'It is incredibly murky.',
+      translations: ['非常模糊。'],
+    );
+    const second = OriginalWordContext(
+      materialId: 'lesson-2',
+      materialTitle: 'Lesson two',
+      startMs: 8000,
+      endMs: 12000,
+      english: 'The water looks murky.',
+      translations: [],
+    );
+
+    await bank.save(_refine);
+    final savedAtBeforeAttach = (await bank.pending()).single.change.savedAtMs;
+    expect(await bank.attachContext('refine', first), isTrue);
+    final attached = (await bank.list()).single;
+    expect(attached.originalContext?.materialId, 'lesson-1');
+    expect(attached.word.entries.single.definitions.single.zhDefinition, '提煉。');
+    final savedAtAfterAttach = (await bank.pending()).single.change.savedAtMs;
+    expect(savedAtAfterAttach, savedAtBeforeAttach);
+
+    await bank.save(_refine, context: second);
+    expect((await bank.list()).single.originalContext?.materialId, 'lesson-1');
+    expect(await bank.attachContext('refine', second), isFalse);
+    expect((await bank.list()).single.originalContexts, hasLength(2));
+    expect(await bank.attachContext('refine', second), isFalse);
+    expect(
+      (await bank.pending()).single.change.payload,
+      contains('original_context'),
+    );
+  });
+
   test(
-    'saves the first original context and attaches old entries in place',
+    'collects every matching subtitle sentence and respects time alignment',
     () async {
       final db = LocalDatabase(NativeDatabase.memory());
       addTearDown(db.close);
-      final bank = WordBankRepository(db);
-      const first = OriginalWordContext(
-        materialId: 'lesson-1',
-        materialTitle: 'Lesson one',
-        startMs: 45000,
-        endMs: 48000,
-        english: 'It is incredibly murky.',
-        translations: ['非常模糊。'],
-      );
-      const second = OriginalWordContext(
-        materialId: 'lesson-2',
-        materialTitle: 'Lesson two',
-        startMs: 8000,
-        endMs: 12000,
-        english: 'The water looks murky.',
-        translations: [],
-      );
+      const owner = 'account-a';
+      final bank = WordBankRepository(db, ownerId: owner);
+      await _insertMaterialAndTracks(db, owner);
 
       await bank.save(_refine);
-      final savedAtBeforeAttach =
-          (await bank.pending()).single.change.savedAtMs;
-      expect(await bank.attachContext('refine', first), isTrue);
-      final attached = (await bank.list()).single;
-      expect(attached.originalContext?.materialId, 'lesson-1');
-      expect(
-        attached.word.entries.single.definitions.single.zhDefinition,
-        '提煉。',
-      );
-      final savedAtAfterAttach = (await bank.pending()).single.change.savedAtMs;
-      expect(savedAtAfterAttach, savedAtBeforeAttach);
 
-      await bank.save(_refine, context: second);
-      expect(
-        (await bank.list()).single.originalContext?.materialId,
-        'lesson-1',
+      final saved = (await bank.list()).single;
+      expect(saved.originalContexts, hasLength(2));
+      expect(saved.originalContexts.map((context) => context.startMs), [
+        1000,
+        3000,
+      ]);
+      expect(saved.originalContexts.first.translations, ['這是第一句。']);
+      expect(saved.originalContexts.last.translations, ['這是第二句。']);
+      expect(await bank.pendingContexts(), hasLength(2));
+
+      final dbOther = LocalDatabase(NativeDatabase.memory());
+      addTearDown(dbOther.close);
+      final otherAccount = WordBankRepository(dbOther, ownerId: 'account-b');
+      expect(await otherAccount.list(), isEmpty);
+      expect(await otherAccount.pendingContexts(), isEmpty);
+    },
+  );
+
+  test(
+    'backfills a saved word when subtitles arrive later and survives reopening',
+    () async {
+      final directory = await Directory.systemTemp.createTemp(
+        'word-context-reopen',
       );
-      expect(await bank.attachContext('refine', second), isFalse);
+      addTearDown(() => directory.delete(recursive: true));
+      final file = File('${directory.path}/words.sqlite');
+      final db = LocalDatabase(NativeDatabase(file));
+      final bank = WordBankRepository(db, ownerId: 'account-a');
+      await bank.save(_refine);
+      expect((await bank.list()).single.originalContexts, isEmpty);
+
+      await _insertMaterialAndTracks(db, 'account-a');
       expect(
-        (await bank.pending()).single.change.payload,
-        contains('original_context'),
+        await bank.backfillContextsFromSubtitles(queueForUpload: true),
+        isTrue,
+      );
+      expect(
+        await bank.backfillContextsFromSubtitles(queueForUpload: true),
+        isFalse,
+      );
+      await db.close();
+
+      final reopened = LocalDatabase(NativeDatabase(file));
+      addTearDown(reopened.close);
+      final reopenedBank = WordBankRepository(reopened, ownerId: 'account-a');
+      expect((await reopenedBank.list()).single.originalContexts, hasLength(2));
+      expect(await reopenedBank.pendingContexts(), hasLength(2));
+    },
+  );
+
+  test(
+    'v13 migration preserves word bank and creates account context tables',
+    () async {
+      final directory = await Directory.systemTemp.createTemp(
+        'word-context-v13',
+      );
+      addTearDown(() => directory.delete(recursive: true));
+      final file = File('${directory.path}/words.sqlite');
+      final before = LocalDatabase(NativeDatabase(file));
+      await WordBankRepository(before).save(_refine);
+      await before.customStatement(
+        'DROP TRIGGER IF EXISTS subtitle_tracks_context_insert',
+      );
+      await before.customStatement(
+        'DROP TRIGGER IF EXISTS subtitle_tracks_context_update',
+      );
+      await before.customStatement(
+        'DROP TRIGGER IF EXISTS subtitle_tracks_context_delete',
+      );
+      await before.customStatement(
+        'DROP TRIGGER IF EXISTS subtitle_cues_context_insert',
+      );
+      await before.customStatement(
+        'DROP TRIGGER IF EXISTS subtitle_cues_context_update',
+      );
+      await before.customStatement(
+        'DROP TRIGGER IF EXISTS subtitle_cues_context_delete',
+      );
+      await before.customStatement('DROP TABLE dictionary_context_scan_state');
+      await before.customStatement('DROP TABLE dictionary_word_contexts');
+      await before.customStatement('PRAGMA user_version = 13');
+      await before.close();
+
+      final upgraded = LocalDatabase(NativeDatabase(file));
+      addTearDown(upgraded.close);
+      expect(
+        (await WordBankRepository(upgraded).list()).single.word.word,
+        'refine',
+      );
+      expect(
+        await upgraded
+            .customSelect(
+              "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'dictionary_word_contexts'",
+            )
+            .get(),
+        hasLength(1),
       );
     },
   );
+}
+
+Future<void> _insertMaterialAndTracks(LocalDatabase db, String owner) async {
+  await db.customStatement(
+    '''INSERT INTO media_assets
+       (owner_id, id, sha256, byte_length, media_type, relative_path, created_at_ms)
+       VALUES (?, 'asset', ?, 4, 'audio/mpeg', 'asset.mp3', 1)''',
+    [owner, 'a' * 64],
+  );
+  await db.customStatement(
+    '''INSERT INTO materials
+       (owner_id, id, audio_asset_id, title, status, created_at_ms)
+       VALUES (?, 'lesson', 'asset', 'Lesson', 'localReady', 1)''',
+    [owner],
+  );
+  for (final track in const [
+    (id: 'en', language: 'en', offset: 0),
+    (id: 'zh', language: 'zh-TW', offset: 0),
+  ]) {
+    await db.customStatement(
+      '''INSERT INTO subtitle_tracks
+         (owner_id, id, material_id, language_tag, source_name, original_srt,
+          revision, offset_ms, selection_mode, is_selected)
+         VALUES (?, ?, 'lesson', ?, ?, X'', 1, ?, 'automatic', 1)''',
+      [owner, track.id, track.language, '${track.id}.srt', track.offset],
+    );
+  }
+  final cues = const [
+    (
+      track: 'en',
+      id: 'en-1',
+      sequence: 9,
+      start: 1000,
+      end: 2000,
+      text: 'We refine the first thing.',
+    ),
+    (
+      track: 'en',
+      id: 'en-2',
+      sequence: 2,
+      start: 3000,
+      end: 4000,
+      text: 'Then we refine it again.',
+    ),
+    (
+      track: 'zh',
+      id: 'zh-1',
+      sequence: 1,
+      start: 1000,
+      end: 2000,
+      text: '這是第一句。',
+    ),
+    (
+      track: 'zh',
+      id: 'zh-2',
+      sequence: 2,
+      start: 3000,
+      end: 4000,
+      text: '這是第二句。',
+    ),
+  ];
+  for (var index = 0; index < cues.length; index++) {
+    final cue = cues[index];
+    await db.customStatement(
+      '''INSERT INTO subtitle_cues
+         (owner_id, track_id, cue_id, ordinal, sequence, start_ms, end_ms, text)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)''',
+      [
+        owner,
+        cue.track,
+        cue.id,
+        index,
+        cue.sequence,
+        cue.start,
+        cue.end,
+        cue.text,
+      ],
+    );
+  }
 }
 
 const _refine = Word(

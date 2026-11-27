@@ -102,15 +102,34 @@ void main() {
       english: 'It looks murky.',
       translations: ['看起來很模糊。'],
     );
+    const secondOriginalContext = OriginalWordContext(
+      materialId: 'lesson-2',
+      materialTitle: 'Another example lesson',
+      startMs: 125000,
+      endMs: 128000,
+      english: 'The surface looks murky.',
+      translations: ['表面看起來很混濁。'],
+    );
     await a.save(word, context: originalContext);
+    expect(await a.attachContext('refine', secondOriginalContext), isTrue);
     expect((await a.list()).single.word.word, 'refine');
     expect(await b.list(), isEmpty);
     await syncA.run(refresh: false);
     expect(await a.pending(), isEmpty);
+    await _insertBackfillSubtitleFixture(dbB);
     expect(await syncB.run(refresh: true), isTrue);
     expect((await b.list()).single.word.word, 'refine');
-    expect((await b.list()).single.originalContext?.materialId, 'lesson-1');
-    expect((await b.list()).single.originalContext?.english, 'It looks murky.');
+    final contexts = (await b.list()).single.originalContexts;
+    expect(contexts, hasLength(4));
+    expect(contexts.map((context) => context.materialId), contains('lesson-1'));
+    expect(contexts.map((context) => context.materialId), contains('lesson-2'));
+    expect(
+      contexts.map((context) => context.materialId),
+      contains('local-subtitles'),
+    );
+    expect(await b.pendingContexts(), isEmpty);
+    await syncA.run(refresh: true);
+    expect((await a.list()).single.originalContexts, hasLength(4));
     await a.remove('refine');
     await b.save(
       word,
@@ -705,4 +724,71 @@ void main() {
     expect(await materialA.listMaterials(), isEmpty);
     expect(await syncA.local.materialDeleted('lesson'), isTrue);
   }, skip: Platform.environment['ELP_RUN_FIREBASE_TEST'] != '1');
+}
+
+Future<void> _insertBackfillSubtitleFixture(LocalDatabase db) async {
+  const owner = 'local-default';
+  await db.customStatement(
+    '''INSERT INTO media_assets
+       (owner_id, id, sha256, byte_length, media_type, relative_path, created_at_ms)
+       VALUES (?, 'backfill-asset', ?, 4, 'audio/mpeg', 'backfill.mp3', 1)''',
+    [owner, 'd' * 64],
+  );
+  await db.customStatement(
+    '''INSERT INTO materials
+       (owner_id, id, audio_asset_id, title, status, created_at_ms)
+       VALUES (?, 'local-subtitles', 'backfill-asset', 'Local subtitles', 'localReady', 1)''',
+    [owner],
+  );
+  for (final track in const [
+    (id: 'en', language: 'en'),
+    (id: 'zh', language: 'zh-TW'),
+  ]) {
+    await db.customStatement(
+      '''INSERT INTO subtitle_tracks
+         (owner_id, id, material_id, language_tag, source_name, original_srt,
+          revision, offset_ms, selection_mode, is_selected)
+         VALUES (?, ?, 'local-subtitles', ?, ?, X'', 1, 0, 'automatic', 1)''',
+      [owner, 'backfill-${track.id}', track.language, '${track.id}.srt'],
+    );
+  }
+  const cues = [
+    (
+      track: 'backfill-en',
+      id: 'en-1',
+      start: 1000,
+      end: 2000,
+      text: 'We refine the first draft.',
+    ),
+    (
+      track: 'backfill-en',
+      id: 'en-2',
+      start: 3000,
+      end: 4000,
+      text: 'They refine the next draft.',
+    ),
+    (
+      track: 'backfill-zh',
+      id: 'zh-1',
+      start: 1000,
+      end: 2000,
+      text: '我們修改第一稿。',
+    ),
+    (
+      track: 'backfill-zh',
+      id: 'zh-2',
+      start: 3000,
+      end: 4000,
+      text: '他們修改下一稿。',
+    ),
+  ];
+  for (var index = 0; index < cues.length; index++) {
+    final cue = cues[index];
+    await db.customStatement(
+      '''INSERT INTO subtitle_cues
+         (owner_id, track_id, cue_id, ordinal, sequence, start_ms, end_ms, text)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)''',
+      [owner, cue.track, cue.id, index, index, cue.start, cue.end, cue.text],
+    );
+  }
 }

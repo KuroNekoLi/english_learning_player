@@ -215,6 +215,18 @@
 - 同一 WP-23 另將所有字幕軌的語言 tag/來源檔名以單次批次查詢呈現在教材列；不載入字幕正文，不改字幕選軌及同步契約。
 - 決策者：使用者請求；日期：2026-11-27。
 
+### ADR-039 — 單字多段原句與雲端回填
+狀態：ACCEPTED（產品決策依據：使用者確認每個帳號只關心自己的字幕，且單字可保留多段原句）
+
+- 背景：WP-20 初版只保存第一段 `original_context`。同一詞可能出現在同帳號多個 SRT cue；如果只在收藏當下擷取，字幕後匯入或雲端既有單句記錄都會漏掉其他例句。
+- 選擇：收藏詳情聚合該 account scope 的全部英文字幕 cue；使用整詞比對，按既有 `SubtitleAligner` 的時間重疊與 offset 配對中文字幕，不依 SRT 序號配對。字幕匯入／更新/雲端下載會標記掃描版本，單字庫同步週期以冪等方式重掃。來源 SRT 及字幕 cue 仍只保存在其帳號範圍的本機資料庫，不新增雲端全文索引。
+- 本機契約：schema v14 新增 `dictionary_word_contexts(owner_id, word, context_id, payload_json, pending, created_at_ms)`；context ID 對教材 ID、校正後音訊區間和正規化英文 cue 做 SHA-256。舊單字庫 JSON 的 `original_context` 保留供相容；詳情將 legacy snapshot 與新表合併去重。migration 只新增表、索引、掃描狀態及字幕變更 triggers，不改寫舊收藏。
+- 雲端契約：既有 `users/{uid}/wordBank/{word}` 繼續承載單字及 legacy 單句。新增 `users/{uid}/wordContexts/{contextId}` 作 append-only context 文件，欄位固定為 schemaVersion、ownerId、word、contextId、payload；成功寫入後不更新或刪除。Rules 只允許 owner 建立自己的有效 context，owner／授權 reader 可讀，禁止 reader 寫入。同步收到舊版單句時將快照正規化匯入本機多段表，owner 可補寫；reader 僅本機保存讀取結果。
+- 補回既有雲端資料：使用者登入同一 Google owner 並同意同步後，App 拉取現存 wordBank 收藏，再以該 owner 本機已匯入／下載的字幕 cue 比對所有收藏詞；新結果透過 append-only 文件傳回。這不會從 Firebase Storage 自動解析未下載字幕，也不會讓 `kuroneko_li` reader 寫入。至少要有一台可寫入的 owner 裝置具備相關字幕軌，才可回填缺失句子。
+- 風險與替代方案：把 contexts 放入 wordBank payload 會使整詞文件變大，並將每句新增變成版本衝突；新增獨立文件使同步能以確定 ID 冪等追加，代價是需先部署新增 Rules，再更新客戶端。context 是收藏快照，不因原字幕日後移除而抹除；刪除單字不做遠端 context GC。
+- 驗收證據：WP-24 自動測試覆蓋時間對齊、多句/去重、字幕晚到回填、DB 重開、schema v13→v14、owner scope、reader deny-write 和 Firebase Emulator 兩端同步。正式 Firebase 資料回填須在 Rules 部署和 App 更新後，由 owner 裝置執行同步；本次程式驗收不直接寫正式雲端。
+- 決策者：使用者；日期：2026-11-27。
+
 ## 風險清單
 | 風險 | 嚴重度 | 失敗形態 | 降低方式 / 檢驗 |
 |---|---|---|---|

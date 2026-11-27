@@ -28,6 +28,7 @@
 | WP-21 | 續播與進度同步 | WP-06、WP-09、WP-17 | 本機播放 checkpoint → 首頁迷你播放器 → 已同意帳號的 progress outbox 自動同步 → 版本衝突候選 | 本機重開恢復、四平台首頁入口、播放中進度持續更新、progress-only queue 背景派送、UID 隔離、舊 DB migration、衝突不自動 seek；真實兩裝置 Firebase 驗收另列。見 ADR-036。 |
 | WP-22 | Editorial 產品視覺重構 | WP-06、WP-19、WP-20、WP-21 | Phase 4 tokens → 全平台共用 Theme/元件 → Player/Dictionary/Library/WordBank/Bookmarks/Account 外觀 → 回歸與上架 QA | 保留既有功能及持久化；明暗與字體、對比、RWD、Widget/Golden、實機驗收；外部阻礙另列。見 [設計系統](15-editorial-design-system.md) 與 [WP-22 交棒](agent/wp-22-editorial-handoff.md)。Visual Baseline v1.0 已人工確認；release gate 未關閉。 |
 | WP-23 | 教材庫歷史與字幕可見性 | WP-03、WP-21、WP-22 | 本機最近播放位置及教材字幕軌摘要 → 教材庫直接顯示字幕/狀態、字幕分類、可播放歷史頁 → 四平台共用 UI | 歷史按最近播放排序且可直接續播；教材卡可見字幕軌及同步狀態；可切換「全部/依字幕分類」；不破壞資料夾、下載與文字縮放。見 [WP-23 交棒](agent/wp-23-handoff.md)。 |
+| WP-24 | 單字庫多段原句與雲端回填 | WP-03、WP-17、WP-18、WP-19、WP-20 | 同帳號字幕軌全量 token 掃描 → 每個收藏詞保存多段雙語原句 → UID 隔離的 Firestore append-only contexts 同步／既有單句回填 | 支援字幕先於/後於收藏匯入、offset/時間對齊、重複掃描冪等、重開 DB、帳號範圍及 Firebase Rules；舊單句格式相容；唯讀 reader 僅下載，不能回寫；不使用字幕全文雲端搜尋或背景檔案監聽。詳見 [WP-24 規格](agent/wp-24-multi-context-handoff.md)。 |
 
 ## 工作包共通 Definition of Done
 1. 產出既有模組介面可使用，不引入未核准的隱藏相依。

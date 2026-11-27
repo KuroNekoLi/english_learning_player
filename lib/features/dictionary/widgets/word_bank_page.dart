@@ -177,7 +177,7 @@ final class _SavedWordPage extends ConsumerWidget {
                   padding: const EdgeInsets.all(16),
                   child: DictionaryWordDetails(
                     word: saved?.word ?? word,
-                    originalContext: saved?.originalContext,
+                    originalContexts: saved?.originalContexts ?? const [],
                     showOriginalContextCard: true,
                   ),
                 ),
