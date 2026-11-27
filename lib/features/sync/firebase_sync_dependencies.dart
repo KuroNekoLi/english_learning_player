@@ -4,17 +4,16 @@ import '../../core/firebase/firebase_endpoint.dart';
 import '../../core/db/account_database_providers.dart';
 import '../auth/data/firebase_identity_session.dart';
 import '../dictionary/data/firebase_word_bank_sync.dart';
-import '../dictionary/data/word_bank_repository.dart';
+import '../dictionary/dictionary_dependencies.dart';
 import '../library/library_dependencies.dart';
 import 'data/firebase_sync_session_native.dart'
     if (dart.library.js_interop) 'data/firebase_sync_session_web.dart'
     as platform;
 import '../../core/sync/sqlite_sync_outbox.dart';
 import '../../core/sync/sync_contracts.dart';
-import '../library/data/sqlite_material_repository.dart';
 import '../library/data/sqlite_library_changes.dart';
 import 'data/firebase_library_sync.dart';
-import '../progress/data/sqlite_progress_repository.dart';
+import '../progress/progress_dependencies.dart';
 import '../progress/services/progress_sync_coordinator.dart';
 import 'data/firebase_material_transport.dart';
 import 'data/firebase_progress_transport.dart';
@@ -60,10 +59,14 @@ final firebaseSyncRuntimeProvider = FutureProvider<FirebaseSyncRuntime?>((
   final transport = FirebaseMaterialTransport(endpoint, identity, http);
   final database = ref.watch(localDatabaseProvider.future);
   final mediaFiles = ref.watch(mediaStoreProvider.future);
+  final materialRepository = ref.watch(sqliteMaterialRepositoryProvider.future);
+  final progressRepository = ref.watch(progressRepositoryProvider.future);
+  final wordBankRepository = ref.watch(wordBankRepositoryProvider.future);
   final db = await database;
   final files = await mediaFiles;
-  final repository = SqliteMaterialRepository(scope: account, database: db);
-  final progress = SqliteProgressRepository(scope: account, db: db);
+  final repository = await materialRepository;
+  final progress = await progressRepository;
+  final wordBank = await wordBankRepository;
   final progressTransport = endpoint.progressRegion == null
       ? null
       : FirebaseProgressTransport(
@@ -97,7 +100,7 @@ final firebaseSyncRuntimeProvider = FutureProvider<FirebaseSyncRuntime?>((
     wordBank: FirebaseWordBankSync(
       uid: account.cloudUid,
       documents: transport.documents,
-      local: WordBankRepository(db, ownerId: account.ownerId),
+      local: wordBank,
       consent: consent,
       readOnly: session.isReadOnly,
     ),

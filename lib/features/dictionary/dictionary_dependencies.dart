@@ -18,13 +18,11 @@ import 'domain/original_word_context.dart';
 import 'domain/saved_dictionary_word.dart';
 
 final wordBankRepositoryProvider =
-    FutureProvider.autoDispose<WordBankRepository>(
-      (ref) async => WordBankRepository(
-        await ref.watch(localDatabaseProvider.future),
-        ownerId: ref.watch(accountScopeProvider).ownerId,
-      ),
-      retry: (_, _) => null,
-    );
+    FutureProvider.autoDispose<WordBankRepository>((ref) async {
+      final owner = ref.watch(accountScopeProvider).ownerId;
+      final database = await ref.watch(localDatabaseProvider.future);
+      return WordBankRepository(database, ownerId: owner);
+    }, retry: (_, _) => null);
 
 final savedDictionaryWordsProvider =
     FutureProvider.autoDispose<List<SavedDictionaryWord>>((ref) async {
@@ -63,10 +61,21 @@ final updateSavedDictionaryWordProvider =
       })
     >((ref) {
       return (word, {required save, context}) async {
+        final scope = ref.read(accountScopeProvider);
         if (!ref.read(canEditWordBankProvider)) {
           throw StateError('The word bank is read-only for this account.');
         }
+        bool isCurrent() {
+          if (!ref.mounted) return false;
+          final current = ref.read(accountScopeProvider);
+          return current.ownerId == scope.ownerId &&
+              current.cloudUid == scope.cloudUid;
+        }
+
         final repository = await ref.read(wordBankRepositoryProvider.future);
+        if (!isCurrent() || repository.ownerId != scope.ownerId) {
+          throw StateError('The selected account has changed.');
+        }
         if (save) {
           await repository.save(word, context: context);
         } else if (context != null) {
@@ -74,7 +83,7 @@ final updateSavedDictionaryWordProvider =
         } else {
           await repository.remove(word.word);
         }
-        if (ref.mounted) ref.invalidate(savedDictionaryWordsProvider);
+        if (isCurrent()) ref.invalidate(savedDictionaryWordsProvider);
       };
     });
 

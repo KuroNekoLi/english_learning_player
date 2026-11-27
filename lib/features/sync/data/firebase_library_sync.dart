@@ -105,34 +105,28 @@ final class FirebaseLibrarySync {
   Future<List<CloudMaterialMetadata>> project(
     List<CloudMaterialMetadata> catalog,
   ) async {
-    final changes = await local.read();
-    final deleted = <String>{};
-    final titles = <String, String>{};
-    for (final change in changes) {
-      if (change.field == LibraryField.materialDeleted) deleted.add(change.id);
-      if (change.field == LibraryField.materialTitle) {
-        titles[change.id] = change.value;
-      }
-    }
+    final library = await local.structure(materialDisplayOnly: true);
     return [
       for (final item in catalog)
-        if (!deleted.contains(item.materialId))
-          if (titles[item.materialId] case final title?)
-            CloudMaterialMetadata(
-              materialId: item.materialId,
-              title: title,
-              assetId: item.assetId,
-              sha256: item.sha256,
-              byteLength: item.byteLength,
-              mediaType: item.mediaType,
-              storagePath: item.storagePath,
-              opId: item.opId,
-              payloadHash: item.payloadHash,
-            )
-          else
-            item,
+        if (!library.removedMaterials.contains(item.materialId))
+          _withTitle(item, library.materialTitle(item.materialId, item.title)),
     ];
   }
+
+  CloudMaterialMetadata _withTitle(CloudMaterialMetadata item, String title) =>
+      item.title == title
+      ? item
+      : CloudMaterialMetadata(
+          materialId: item.materialId,
+          title: title,
+          assetId: item.assetId,
+          sha256: item.sha256,
+          byteLength: item.byteLength,
+          mediaType: item.mediaType,
+          storagePath: item.storagePath,
+          opId: item.opId,
+          payloadHash: item.payloadHash,
+        );
 
   Future<void> _checkConsent() async {
     if (!await consent.isCloudSyncEnabled(uid)) {

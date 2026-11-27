@@ -1,6 +1,9 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:drift/native.dart';
+import 'package:english_learning_player/core/db/account_database_service.dart';
+import 'package:english_learning_player/core/db/account_scope.dart';
 import 'package:english_learning_player/core/db/local_database.dart';
 import 'package:english_learning_player/core/firebase/firebase_http.dart';
 import 'package:english_learning_player/features/dictionary/data/dictionary_api.dart';
@@ -102,6 +105,7 @@ void main() {
     'fetches a cache miss once and returns the saved word next time',
     () async {
       final first = await repository.lookupWord(' Example ');
+      repository = SqliteDictionaryRepository(database: database, api: api);
       final second = await repository.lookupWord('EXAMPLE');
 
       expect(first.word, 'example');
@@ -114,6 +118,43 @@ void main() {
     },
   );
 
+  test('keeps cache after database reopen and isolates profiles', () async {
+    final root = await Directory.systemTemp.createTemp('elp-dictionary-');
+    addTearDown(() => root.delete(recursive: true));
+    final storage = AccountDatabaseService(supportDirectory: root);
+    final owner = AccountScope('owner');
+    final first = await storage.open(owner);
+    try {
+      await SqliteDictionaryRepository(
+        database: first,
+        api: api,
+      ).lookupWord('example');
+    } finally {
+      await first.close();
+    }
+
+    api.error = StateError('offline');
+    final reopened = await storage.open(owner);
+    addTearDown(reopened.close);
+    final other = await storage.open(AccountScope('reader', cloudUid: 'owner'));
+    addTearDown(other.close);
+    final hit = await SqliteDictionaryRepository(
+      database: reopened,
+      api: api,
+    ).lookupWord('EXAMPLE');
+    expect(hit.word, 'example');
+    expect(api.calls, 1);
+
+    await expectLater(
+      SqliteDictionaryRepository(
+        database: other,
+        api: api,
+      ).lookupWord('example'),
+      throwsStateError,
+    );
+    expect(api.calls, 2);
+  });
+
   test('coalesces concurrent lookups for the same normalized word', () async {
     final results = await Future.wait([
       repository.lookupWord(' Example '),
@@ -125,19 +166,41 @@ void main() {
   });
 
   test(
-    'refreshes pre-upgrade entries and keeps them available offline',
+    'uses valid legacy cache indefinitely without refreshing from the API',
     () async {
       await database.customStatement(
         'INSERT INTO dictionary_words VALUES (?, ?, ?, ?)',
         ['example', jsonEncode(wordFixture), 1, 1],
       );
-      api.error = const FormatException('Offline fixture');
       expect((await repository.lookupWord('example')).word, 'example');
+      await repository.lookupWord('example');
+      expect(api.calls, 0);
+      final row = await database
+          .customSelect(
+            'SELECT cached_at_ms, last_lookup_at_ms FROM dictionary_words',
+          )
+          .getSingle();
+      expect(row.read<int>('cached_at_ms'), 1);
+      expect(row.read<int>('last_lookup_at_ms'), greaterThan(1));
+    },
+  );
 
-      api.error = null;
-      await repository.lookupWord('example');
-      await repository.lookupWord('example');
-      expect(api.calls, 2);
+  test(
+    'replaces an unreadable local row after a successful API lookup',
+    () async {
+      await database.customStatement(
+        'INSERT INTO dictionary_words VALUES (?, ?, ?, ?)',
+        ['example', '{invalid json', 1, 1],
+      );
+
+      final result = await repository.lookupWord('example');
+
+      expect(result.word, 'example');
+      expect(api.calls, 1);
+      final row = await database
+          .customSelect('SELECT payload_json FROM dictionary_words')
+          .getSingle();
+      expect(jsonDecode(row.read<String>('payload_json')), wordFixture);
     },
   );
 

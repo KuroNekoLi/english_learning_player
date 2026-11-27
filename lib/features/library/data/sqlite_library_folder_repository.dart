@@ -18,8 +18,7 @@ final class SqliteLibraryFolderRepository implements LibraryFolderRepository {
   SqliteLibraryChanges get _changes =>
       SqliteLibraryChanges(_database, _scope.ownerId);
 
-  Future<LibraryStructure> _structure() async =>
-      LibraryStructure(await _changes.read());
+  Future<LibraryStructure> _structure() => _changes.structure();
 
   Future<Set<String>> _localIds() async {
     final rows = await _database

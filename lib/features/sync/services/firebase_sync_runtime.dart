@@ -4,7 +4,7 @@ import '../../../core/sync/sync_contracts.dart';
 import '../../../core/sync/progress_policy.dart';
 import '../../dictionary/data/firebase_word_bank_sync.dart';
 import '../../library/data/sqlite_material_repository.dart';
-import '../../progress/data/sqlite_progress_repository.dart';
+import '../../progress/data/progress_repository.dart';
 import '../../progress/domain/progress_models.dart';
 import '../../progress/services/progress_sync_coordinator.dart';
 import '../data/firebase_material_transport.dart';
@@ -46,7 +46,7 @@ final class FirebaseSyncRuntime {
   final SyncConsentProvider consent;
   final SqliteMaterialRepository repository;
   final FirebaseSubtitleSync subtitles;
-  final SqliteProgressRepository progress;
+  final ProgressRepository progress;
   final FirebaseProgressTransport? progressTransport;
   final ProgressSyncCoordinator? progressCoordinator;
 

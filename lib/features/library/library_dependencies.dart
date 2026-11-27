@@ -9,15 +9,18 @@ import 'services/audio_file_picker.dart';
 import 'services/audio_file_picker_factory.dart';
 import 'services/audio_import_service.dart';
 
-final materialRepositoryProvider = FutureProvider<MaterialRepository>((
-  ref,
-) async {
-  final scope = ref.watch(accountScopeProvider);
-  return SqliteMaterialRepository(
-    scope: scope,
-    database: await ref.watch(localDatabaseProvider.future),
-  );
-});
+final sqliteMaterialRepositoryProvider =
+    FutureProvider<SqliteMaterialRepository>((ref) async {
+      final scope = ref.watch(accountScopeProvider);
+      return SqliteMaterialRepository(
+        scope: scope,
+        database: await ref.watch(localDatabaseProvider.future),
+      );
+    });
+
+final materialRepositoryProvider = FutureProvider<MaterialRepository>(
+  (ref) => ref.watch(sqliteMaterialRepositoryProvider.future),
+);
 
 final audioFilePickerProvider = Provider<AudioFilePicker>(
   (ref) => createAudioFilePicker(),

@@ -9,7 +9,7 @@ Flutter 先查本機 `dictionary_words`，未命中則呼叫 `GET https://dictio
 ## 資料契約與 UI
 保留 word、pronunciations.uk/us、entries、definitions、examples 欄位。pronunciations.phonetic 為可選欄位，表示 ECDICT 未區分英美腔調的音標；uk/us 及 examples 可為空，en_definition 也可能是空字串。字幕只允許單一英文詞（可含內部 apostrophe）。視窗支援載入、重試、詞性、釋義與可用音標/例句。瀏覽器查詢由 API 提供唯讀 GET CORS。
 
-浮窗顯示收錄的詞義數，同一詞性中的多個詞義分別編號。繁體中文例句顯示在對應詞義下方，若有來源則可查看出處與授權。舊版快取及超過七天的詞條會在下次查詢時嘗試更新，離線時仍可使用已有資料。
+浮窗顯示收錄的詞義數，同一詞性中的多個詞義分別編號。繁體中文例句顯示在對應詞義下方，若有來源則可查看出處與授權。快取命中後以本機資料庫為準，不因時間經過自動呼叫 API；只有快取缺少或內容無法解析時才查 API。詳見 ADR-040。
 
 ## 2026-11-26 實作交接
 
@@ -35,3 +35,10 @@ Flutter 先查本機 `dictionary_words`，未命中則呼叫 `GET https://dictio
 - 平台驗收時以含 `refine` 的實際字幕查詞，按英式、美式和一組雙語例句的按鈕聽聲音，收藏後在離線狀態重開 App 驗證。語音依系統或瀏覽器提供的聲音而定。
 - 單字庫同步版全套 Flutter 測試通過 220 項，4 項 Emulator 案例在標準測試入口略過，另用 `npm run test:firebase` 通過 Emulator 規則及整合測試。Web 正式版 JavaScript 建置通過。
 - 交接請保留本機的 iOS 開發團隊簽章設定。正式發布走 Firebase Hosting 與 Firestore Rules，原生 App 由既有裝置或發行流程更新。
+
+## 2026-11-27 — 查詞快取 SSOT
+
+- `dictionary_words` 是該本機帳號資料庫中查詢結果的唯一持久來源。每次查詞先讀 SQLite；有效資料不設過期時間，即使舊 `cached_at_ms` 或缺少舊版 `_cache_version` 也不重新打 API。
+- API 僅在本機沒有該詞，或本機 JSON／DTO 無法解析時呼叫。成功回應覆寫同一資料列；失敗不產生假的詞條。`last_lookup_at_ms` 只記錄最近讀取，不能當 TTL。
+- `_inFlight` 只合併同一 Repository 內同詞的同時請求，不保存第二份詞條資料。不同 app process 或重建 Repository 後仍以 SQLite 判斷命中。
+- 此決策沒有 schema 變更或 Drift migration。自動刷新停止後，API 新資料不會自行覆蓋既有快取；目前沒有逐詞刷新 UI，需未來另立決策。
