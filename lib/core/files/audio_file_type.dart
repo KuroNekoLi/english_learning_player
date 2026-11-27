@@ -12,8 +12,10 @@ final class AudioFileType {
         return const AudioFileType('mp3', 'audio/mpeg');
       case '.m4a':
         return const AudioFileType('m4a', 'audio/mp4');
+      case '.webm':
+        return const AudioFileType('webm', 'video/webm');
       default:
-        throw const FormatException('Only MP3 and M4A files are supported.');
+        throw const FormatException('Supported files are MP3, M4A, and WebM.');
     }
   }
 }

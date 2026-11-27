@@ -9,8 +9,13 @@ import 'audio_file_picker.dart';
 final class WebAudioFilePicker implements AudioFilePicker {
   static const _selectedFiles = XTypeGroup(
     label: 'Audio and subtitle files',
-    extensions: ['m4a', 'mp3', 'srt'],
-    mimeTypes: ['audio/mp4', 'audio/mpeg', 'application/x-subrip'],
+    extensions: ['m4a', 'mp3', 'webm', 'srt'],
+    mimeTypes: [
+      'audio/mp4',
+      'audio/mpeg',
+      'video/webm',
+      'application/x-subrip',
+    ],
   );
 
   @override

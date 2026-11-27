@@ -5,8 +5,8 @@ service firebase.storage {
       function validUpload() {
         return request.resource != null
           && request.resource.size > 0
-          && request.resource.size <= 104857600
-          && request.resource.contentType in ['audio/mpeg', 'audio/mp4']
+          && request.resource.size <= 209715200
+          && request.resource.contentType in ['audio/mpeg', 'audio/mp4', 'video/webm']
           && request.resource.metadata.ownerId == uid
           && request.resource.metadata.assetId == assetId
           && request.resource.metadata.sha256 == sha256

@@ -61,7 +61,7 @@ final class FolderImportReconciler {
       for (final record in previous) record.relativePath: record,
     };
     final audioEntries = inventory
-        .where((entry) => _isAudio(entry.relativePath))
+        .where((entry) => _isMedia(entry.relativePath))
         .toList();
     final subtitleEntries = inventory
         .where((entry) => _isSubtitle(entry.relativePath))
@@ -294,6 +294,57 @@ final class FolderImportReconciler {
           await _deleteStaging(stagedFile);
         }
       }
+
+      final unlabelledMatches = _matcher.matchUnlabelled(
+        audioFileName: audioEntry.relativePath,
+        subtitleFileNames: nearbySubtitles.map((entry) => entry.relativePath),
+      );
+      if (unlabelledMatches.length > 1) {
+        ambiguousSubtitles++;
+        continue;
+      }
+      if (unlabelledMatches.isEmpty) continue;
+
+      final unlabelledName = unlabelledMatches.single;
+      final unlabelledEntry = nearbySubtitles
+          .where((entry) => p.basename(entry.relativePath) == unlabelledName)
+          .firstOrNull;
+      if (unlabelledEntry == null ||
+          unlabelledEntry.status != FolderEntryStatus.available) {
+        if (unlabelledEntry?.status == FolderEntryStatus.pendingDownload) {
+          pending++;
+        }
+        continue;
+      }
+
+      File? stagedFile;
+      try {
+        final staged = await _gateway.stageFile(
+          bindingId,
+          unlabelledEntry.relativePath,
+        );
+        final file = stagedFile = File.fromUri(staged);
+        final bytes = await file.readAsBytes();
+        if (tracks.any(
+          (track) =>
+              _hasSourceName(track, unlabelledName) &&
+              _sameBytes(track.originalBytes, bytes),
+        )) {
+          continue;
+        }
+        final imported = await _subtitleImporter.importAutoDetectedBytes(
+          ownerId: ownerId,
+          materialId: material.id,
+          sourceName: unlabelledEntry.relativePath,
+          bytes: bytes,
+          manual: false,
+        );
+        subtitlesImported += imported.length;
+      } catch (_) {
+        failures++;
+      } finally {
+        await _deleteStaging(stagedFile);
+      }
     }
 
     await _repository.finishFolderScan(
@@ -390,8 +441,8 @@ final class FolderImportReconciler {
     return null;
   }
 
-  bool _isAudio(String path) =>
-      const {'.m4a', '.mp3'}.contains(p.extension(path).toLowerCase());
+  bool _isMedia(String path) =>
+      const {'.m4a', '.mp3', '.webm'}.contains(p.extension(path).toLowerCase());
   bool _isSubtitle(String path) => p.extension(path).toLowerCase() == '.srt';
   bool _sameBytes(List<int> left, List<int> right) {
     if (left.length != right.length) return false;
@@ -400,6 +451,10 @@ final class FolderImportReconciler {
     }
     return true;
   }
+
+  bool _hasSourceName(SubtitleTrack track, String fileName) =>
+      track.sourceName == fileName ||
+      track.sourceName.startsWith('$fileName · ');
 }
 
 final class FolderReconciliationResult {

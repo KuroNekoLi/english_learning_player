@@ -4,6 +4,10 @@ abstract interface class SyncConsentProvider {
   Future<bool> isCloudSyncEnabled(String uid);
 }
 
+const maxMediaAssetBytes = 200 * 1024 * 1024;
+
+const supportedMediaTypes = {'audio/mp4', 'audio/mpeg', 'video/webm'};
+
 final class CloudMediaAsset {
   const CloudMediaAsset({
     required this.id,

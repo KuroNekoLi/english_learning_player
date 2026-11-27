@@ -279,7 +279,9 @@ final class FolderSourceViewModel extends Notifier<FolderSourceState> {
     try {
       final entries = await _gateway.scan(binding);
       if (_disconnecting || !_ownsBinding(binding)) return;
-      state = state.copyWith(clearImportProgress: true);
+      if (state.importProgress.isNotEmpty) {
+        state = state.copyWith(clearImportProgress: true);
+      }
       final result = await ref.read(reconcileFolderInventoryProvider)(
         binding,
         entries,
@@ -298,7 +300,7 @@ final class FolderSourceViewModel extends Notifier<FolderSourceState> {
                     result.failures +
                     result.ambiguousSubtitles >
                 0
-            ? '新增音訊 ${result.importedAudio}、字幕 ${result.importedSubtitles}、'
+            ? '新增媒體 ${result.importedAudio}、字幕 ${result.importedSubtitles}、'
                   '改名沿用 ${result.renamedAudio}、歧義 ${result.ambiguousSubtitles}、'
                   '失敗 ${result.failures}'
             : null,

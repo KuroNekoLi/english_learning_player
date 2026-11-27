@@ -33,8 +33,8 @@ final class FirebaseStorageObjects {
     required String payloadHash,
   }) async {
     if (asset.byteLength <= 0 ||
-        asset.byteLength > 104857600 ||
-        !const {'audio/mp4', 'audio/mpeg'}.contains(asset.mediaType) ||
+        asset.byteLength > maxMediaAssetBytes ||
+        !supportedMediaTypes.contains(asset.mediaType) ||
         !RegExp(r'^[a-f0-9]{64}$').hasMatch(asset.sha256)) {
       throw const SyncFailure(
         SyncFailureKind.invalidData,

@@ -280,7 +280,7 @@ final class CloudSyncCoordinator {
     Stream<List<int>> stream,
     StoredAudioAsset asset,
   ) async {
-    if (asset.byteLength <= 0 || asset.byteLength > 104857600) {
+    if (asset.byteLength <= 0 || asset.byteLength > maxMediaAssetBytes) {
       _invalidLocalAsset();
     }
     var length = 0;

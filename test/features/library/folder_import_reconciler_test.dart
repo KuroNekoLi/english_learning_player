@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:drift/drift.dart' show Variable, driftRuntimeOptions;
@@ -160,7 +161,9 @@ void main() {
       expect(late.importedAudio, 0);
       expect(late.importedSubtitles, 2);
       expect(await materials.listSubtitleTracks(materialId), hasLength(2));
-      expect((await reconciler().reconcile()).importedSubtitles, 0);
+      final rescan = await reconciler().reconcile();
+      // Reconcile should be idempotent even for content-detected SRT files.
+      expect(rescan.importedSubtitles, 0);
 
       await materials.close();
       materials = SqliteMaterialRepository(
@@ -170,6 +173,55 @@ void main() {
       expect(await materials.listSubtitleTracks(materialId), hasLength(2));
     },
   );
+
+  test(
+    'an exact-stem unlabelled bilingual SRT is auto-detected and preserved',
+    () async {
+      gateway.put('Lesson.mp3', [1, 2, 3]);
+      final audio = await reconciler().reconcile();
+      final materialId = (await materials.listMaterials()).single.id;
+      expect(audio.importedAudio, 1);
+
+      final subtitleBytes = utf8.encode(
+        '1\n00:00:00,000 --> 00:00:01,000\nA clear sentence.\n清楚的一句話。\n',
+      );
+      gateway.put('Lesson.srt', subtitleBytes);
+
+      final imported = await reconciler().reconcile();
+      final tracks = await materials.listSubtitleTracks(materialId);
+
+      expect(imported.importedSubtitles, 2);
+      expect(tracks.map((track) => track.languageTag).toSet(), {'en', 'zh-TW'});
+      expect(
+        tracks.every(
+          (track) =>
+              track.originalBytes.length == subtitleBytes.length &&
+              track.originalBytes.indexed.every(
+                (entry) => entry.$2 == subtitleBytes[entry.$1],
+              ),
+        ),
+        isTrue,
+      );
+      expect((await reconciler().reconcile()).importedSubtitles, 0);
+      expect(await materials.listSubtitleTracks(materialId), hasLength(2));
+    },
+  );
+
+  test('WebM source imports as a synced video media asset', () async {
+    gateway.put('Lectures/Short lesson.webm', [9, 8, 7, 6]);
+
+    final result = await reconciler().reconcile();
+    final material = (await materials.listMaterials()).single;
+    final asset = (await materials.audioAssetForMaterial(material.id))!;
+
+    expect(result.importedAudio, 1);
+    expect(asset.mediaType, 'video/webm');
+    expect(asset.relativePath, endsWith('.webm'));
+    expect(
+      await database.customSelect('PRAGMA foreign_key_check').get(),
+      isEmpty,
+    );
+  });
 
   test(
     'unique same-content rename reuses material; source removal keeps bookmark',

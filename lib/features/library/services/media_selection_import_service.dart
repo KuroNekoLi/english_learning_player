@@ -27,7 +27,7 @@ final class MediaSelectionImportService {
     List<AudioImportSource> files, {
     void Function(List<MediaFileImportProgress>)? onProgress,
   }) async {
-    final audioFiles = files.where(_isAudio).toList();
+    final audioFiles = files.where(_isMedia).toList();
     final subtitleFiles = files.where(_isSubtitle).toList();
     final fileProgress = audioFiles
         .map((file) => MediaFileImportProgress(sourceName: file.name))
@@ -202,8 +202,11 @@ final class MediaSelectionImportService {
     );
   }
 
-  bool _isAudio(AudioImportSource file) =>
-      const ['.m4a', '.mp3'].contains(p.extension(file.name).toLowerCase());
+  bool _isMedia(AudioImportSource file) => const [
+    '.m4a',
+    '.mp3',
+    '.webm',
+  ].contains(p.extension(file.name).toLowerCase());
 
   bool _isSubtitle(AudioImportSource file) =>
       p.extension(file.name).toLowerCase() == '.srt';

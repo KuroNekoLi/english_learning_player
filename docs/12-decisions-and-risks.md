@@ -117,7 +117,7 @@
 - outbox payload 是版本化 canonical material metadata；其中只含教材/資產 ID、標題、SHA-256、位元組數及 MIME。App 私有相對路徑、授權 bookmark、原始路徑、登入 token、字幕全文不進雲端 payload 或日誌。asset object key 固定為 `users/{uid}/assets/{assetId}/{sha256}`，Firestore 路徑以 UID namespace 隔離。
 - 新匯入只排入本地佇列；派送前必須同時存在相符 Auth UID 與明確的 `SyncConsentProvider` 同步授權。授權未開啟時保持 localReady/outbox pending，不上傳。
 - `CloudSyncCoordinator` 僅接受 Auth UID 與 `AccountScope.ownerId` 完全相同的 session；上傳及每次 await 後重驗身分，帳號切換即暫停原 UID 操作。只有 Storage 回報的 SHA-256、大小、MIME 與預期 key 一致，且 asset/material metadata 發佈成功後才完成 outbox 並呈現 `cloudReady`。部分成功重送原 opId；暫時錯誤依 ADR-009 退避並於第 8 次進入待處理；同 UID 重新登入可續送，權限/資料錯誤須人工修復後以同一 opId 手動重試。
-- Firebase Rules 的媒體上限暫設 100 MiB，以限制 emulator 測試及可接受的媒體大小；此數值**不是產品上限核准**。ADR-011 的費率、區域與最大教材尺寸仍 OPEN，正式發布前須選定限制與成本政策。Rules 限制 owner、欄位 allowlist、音訊 MIME、path/UID 關聯、媒體 size 與不可公開存取；Rules 不驗證實際內容 SHA-256。
+- 早期 Firebase Rules 的媒體上限為 100 MiB。依目前已核准的來源資料夾大小，ADR-041 統一調整至 200 MiB，加入 `video/webm`。Rules 限制 owner、欄位 allowlist、MIME、path/UID 關聯、媒體 size 與不可公開存取；Rules 不驗證實際內容 SHA-256。費率與正式 Rules 部署狀態仍需單獨驗證。
 - Storage object 建立後不可覆寫。冪等 adapter 重送時先讀取既有 object，核對 UID path、大小、MIME 及實際位元 SHA-256；完全一致才可回傳既有 receipt，否則回 integrity error。這避免相同 assetId/key 被不同位元替換。
 - 雲端 SHA-256 的「遠端驗證」必須由 transport 讀回物件並重算、或由經核准的可信後端計算。單靠 client metadata/custom metadata 是聲明值，不能作完整性證明；讀回會增加流量與費用。WP-08 只定義並以 Fake transport 驗證收據契約，尚未完成 FlutterFire adapter，因此不宣稱真實 Firebase Storage 上傳具 SHA-256 read-back 驗證。
 - 本地 Node Rules tests 使用 `demo-english-learning-player`，透過 `firebase emulators:exec --only auth,firestore,storage` 執行合成資料；demo ID 使未模擬雲端服務呼叫失敗。這些測試不建立 Firebase 專案、不觸發計費，也不驗證 FlutterFire 原生登入。Auth provider、UID/profile mapping、macOS Keychain entitlement、Apple SDK 套件管理及部署最低 OS 沿用 ADR-005/010/017/018 未決狀態。
@@ -238,7 +238,16 @@
 - 教材原始資料位於 `materials`，使用者改名、刪除、分類及父子階層以 `library_changes` 最新欄位版本為準。UI 與雲端目錄從同一套 `LibraryStructure` 規則產生顯示值。既有欄位版本與 op ID 仍用於同步競爭及確認。
 - 教材、進度和單字庫的 UI 與同步由 Riverpod 注入同帳號 Repository。單字庫收藏與原句表在同一讀取交易中組合，切帳號時拒絕尚未開始的舊收藏命令。
 - 最近一筆與最近列表都讀 `playback_resume_state` 的同一排序查詢。已確認的 `playback_progress` 與候選照既有 revision 契約處理。這些資料各自保存不同階段的播放位置。
-- 現有 schema v14 足以表達上述契約。資料責任、實作範圍與驗收見 [WP-28 交棒](agent/wp-28-local-data-ssot.md)。
+- 現有 schema v15 足以表達上述契約。資料責任、實作範圍與驗收見 [WP-28 交棒](agent/wp-28-local-data-ssot.md)。
+
+### ADR-041 — iCloud 資料夾媒體格式與上傳上限
+狀態：ACCEPTED（依使用者要求同步 SRT 與音訊/影片，並確認納入影片）
+
+- iCloud 資料夾掃描納入 M4A、MP3、WebM 與 SRT。未標語言且 stem 與音訊精確相同的單一 SRT，沿用既有內容偵測器辨識單語或雙語；多個候選仍保留歧義，不任意覆蓋手動字幕。
+- WebM 以 `video/webm` 作為媒體 asset 同步格式；本機 `media_assets` schema v15 migration 保留舊素材與外鍵。這只承諾匯入、上傳、下載與帳號私有保存，不承諾影片畫面播放。
+- Firebase Storage/Firestore Rules 與客戶端統一單檔上限 200 MiB，足以容納目前已盤點的來源檔。大於上限者不得自動上傳；瀏覽器 multipart 會在記憶體暫存單一資產，後續若放大上限須先改為分段/可續傳並做記憶體驗收。
+- 驗收依據：WP-12 folder reconciler SRT/WebM tests、schema v14→v15 migration test、雲端下載測試及 Rules Emulator。正式 Firebase Rules 必須部署後新 App 才能將 WebM / 100 MiB 以上音訊送到正式專案。
+- 決策者：使用者；日期：2026-11-27。
 
 ## 風險清單
 | 風險 | 嚴重度 | 失敗形態 | 降低方式 / 檢驗 |

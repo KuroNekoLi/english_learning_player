@@ -72,7 +72,7 @@ final class BrowserFirebaseHttp extends FirebaseHttp {
   // Fetch accepts a Blob in browsers that do not support streaming uploads.
   // Only one bounded object is assembled by the foreground sync runner.
   Future<web.Blob> _multipart(Stream<List<int>> body, int? length) async {
-    const maxMultipartLength = 100 * 1024 * 1024 + 4096;
+    const maxMultipartLength = maxMediaAssetBytes + 4096;
     if (length == null || length < 1 || length > maxMultipartLength) {
       throw const SyncFailure(
         SyncFailureKind.invalidData,

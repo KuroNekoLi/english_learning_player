@@ -36,7 +36,7 @@ void main() {
   late _DownloadTransport downloadTransport;
   late CloudMaterialDownloadService download;
 
-  CloudMaterialMetadata metadata(String uid) {
+  CloudMaterialMetadata metadata(String uid, {String mediaType = 'audio/mp4'}) {
     final digest = sha256.convert(bytes);
     return CloudMaterialMetadata(
       materialId: 'lesson',
@@ -44,7 +44,7 @@ void main() {
       assetId: 'asset',
       sha256: digest.toString(),
       byteLength: bytes.length,
-      mediaType: 'audio/mp4',
+      mediaType: mediaType,
       storagePath: 'users/$uid/assets/asset/$digest',
       opId: 'fixture',
       payloadHash: 'fixture-hash',
@@ -173,6 +173,20 @@ void main() {
           ?.checkpoint
           .positionMs,
       2000,
+    );
+  });
+
+  test('WebM material metadata downloads into a WebM private copy', () async {
+    final descriptor = metadata(scope.ownerId, mediaType: 'video/webm');
+
+    final material = await download.download(descriptor);
+    final asset = (await receiver.audioAssetForMaterial(material.id))!;
+
+    expect(asset.mediaType, 'video/webm');
+    expect(asset.relativePath, endsWith('.webm'));
+    expect(
+      await receiverDb.customSelect('PRAGMA foreign_key_check').get(),
+      isEmpty,
     );
   });
 

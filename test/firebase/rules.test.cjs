@@ -97,6 +97,43 @@ test('Firestore owner can publish valid asset and material idempotently', async 
   assert.equal((await getDoc(materialRef)).data().status, 'cloudReady');
 });
 
+test('Firestore accepts WebM assets below 200 MiB and rejects oversized metadata', async () => {
+  const db = environment.authenticatedContext('webm-owner').firestore();
+  const videoSha = 'd'.repeat(64);
+  const videoAsset = 'webm-asset';
+  const videoMaterial = 'webm-material';
+  const storagePath = `users/webm-owner/assets/${videoAsset}/${videoSha}`;
+  const assetRef = doc(db, `users/webm-owner/mediaAssets/${videoAsset}`);
+  await assertSucceeds(setDoc(assetRef, {
+    ...assetDocument,
+    ownerId: 'webm-owner',
+    assetId: videoAsset,
+    sha256: videoSha,
+    byteLength: 150 * 1024 * 1024,
+    mediaType: 'video/webm',
+    storagePath,
+  }));
+  await assertSucceeds(setDoc(doc(db, `users/webm-owner/materials/${videoMaterial}`), {
+    ...materialDocument,
+    ownerId: 'webm-owner',
+    materialId: videoMaterial,
+    audioAssetId: videoAsset,
+    assetSha256: videoSha,
+    byteLength: 150 * 1024 * 1024,
+    mediaType: 'video/webm',
+    storagePath,
+  }));
+  await assertFails(setDoc(doc(db, 'users/webm-owner/mediaAssets/too-large'), {
+    ...assetDocument,
+    ownerId: 'webm-owner',
+    assetId: 'too-large',
+    sha256: 'e'.repeat(64),
+    byteLength: 200 * 1024 * 1024 + 1,
+    mediaType: 'video/webm',
+    storagePath: `users/webm-owner/assets/too-large/${'e'.repeat(64)}`,
+  }));
+});
+
 test('Firestore denies anonymous, cross UID, mismatched owner and invalid fields', async () => {
   await environment.withSecurityRulesDisabled(async (context) => {
     await setDoc(doc(context.firestore(), `users/alice/mediaAssets/${assetId}`), assetDocument);
@@ -194,6 +231,21 @@ test('Storage permits owner updates only when bytes and identity stay unchanged'
   await assertFails(deleteObject(ref(bob, storagePath)));
   await assertFails(deleteObject(ref(anonymous, storagePath)));
   await assertSucceeds(deleteObject(objectRef));
+
+  const videoPath = `users/alice/assets/webm-asset/${'d'.repeat(64)}`;
+  const videoRef = ref(alice, videoPath);
+  await assertSucceeds(uploadBytes(videoRef, new Uint8Array([1, 2, 3, 4]), {
+    contentType: 'video/webm',
+    customMetadata: {
+      ownerId: 'alice',
+      assetId: 'webm-asset',
+      sha256: 'd'.repeat(64),
+      opId: 'op-webm',
+      payloadHash,
+    },
+  }));
+  await assertSucceeds(getMetadata(videoRef));
+  await assertSucceeds(deleteObject(videoRef));
 });
 
 test('separate reader UID reads Storage but cannot mutate or cross owners', async () => {

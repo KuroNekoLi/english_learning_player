@@ -43,13 +43,14 @@ final class CloudMaterialDownloadService {
     final extension = switch (metadata.mediaType) {
       'audio/mpeg' => 'mp3',
       'audio/mp4' => 'm4a',
+      'video/webm' => 'webm',
       _ => throw const SyncFailure(SyncFailureKind.invalidData, 'invalid_mime'),
     };
     if (!_segment(uid) ||
         !_segment(metadata.materialId) ||
         !_segment(metadata.assetId) ||
         metadata.byteLength <= 0 ||
-        metadata.byteLength > 104857600 ||
+        metadata.byteLength > maxMediaAssetBytes ||
         !RegExp(r'^[a-f0-9]{64}$').hasMatch(metadata.sha256) ||
         metadata.storagePath !=
             'users/$uid/assets/${metadata.assetId}/${metadata.sha256}') {
