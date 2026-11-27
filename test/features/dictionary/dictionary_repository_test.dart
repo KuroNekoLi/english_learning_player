@@ -102,6 +102,7 @@ void main() {
     'fetches a cache miss once and returns the saved word next time',
     () async {
       final first = await repository.lookupWord(' Example ');
+      repository = SqliteDictionaryRepository(database: database, api: api);
       final second = await repository.lookupWord('EXAMPLE');
 
       expect(first.word, 'example');
@@ -125,19 +126,41 @@ void main() {
   });
 
   test(
-    'refreshes pre-upgrade entries and keeps them available offline',
+    'uses valid legacy cache indefinitely without refreshing from the API',
     () async {
       await database.customStatement(
         'INSERT INTO dictionary_words VALUES (?, ?, ?, ?)',
         ['example', jsonEncode(wordFixture), 1, 1],
       );
-      api.error = const FormatException('Offline fixture');
       expect((await repository.lookupWord('example')).word, 'example');
+      await repository.lookupWord('example');
+      expect(api.calls, 0);
+      final row = await database
+          .customSelect(
+            'SELECT cached_at_ms, last_lookup_at_ms FROM dictionary_words',
+          )
+          .getSingle();
+      expect(row.read<int>('cached_at_ms'), 1);
+      expect(row.read<int>('last_lookup_at_ms'), greaterThan(1));
+    },
+  );
 
-      api.error = null;
-      await repository.lookupWord('example');
-      await repository.lookupWord('example');
-      expect(api.calls, 2);
+  test(
+    'replaces an unreadable local row after a successful API lookup',
+    () async {
+      await database.customStatement(
+        'INSERT INTO dictionary_words VALUES (?, ?, ?, ?)',
+        ['example', '{invalid json', 1, 1],
+      );
+
+      final result = await repository.lookupWord('example');
+
+      expect(result.word, 'example');
+      expect(api.calls, 1);
+      final row = await database
+          .customSelect('SELECT payload_json FROM dictionary_words')
+          .getSingle();
+      expect(jsonDecode(row.read<String>('payload_json')), wordFixture);
     },
   );
 

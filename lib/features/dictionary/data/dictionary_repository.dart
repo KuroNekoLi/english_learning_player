@@ -15,8 +15,6 @@ abstract interface class DictionaryRepository {
 final class SqliteDictionaryRepository implements DictionaryRepository {
   SqliteDictionaryRepository({required this.database, required this.api});
 
-  static const _cacheVersion = 2;
-  static const _cacheLifetime = Duration(days: 7);
   final LocalDatabase database;
   final DictionaryApi api;
   final Map<String, Future<Word>> _inFlight = {};
@@ -35,31 +33,28 @@ final class SqliteDictionaryRepository implements DictionaryRepository {
   Future<Word> _lookupNormalized(String normalized) async {
     final cached = await database
         .customSelect(
-          'SELECT payload_json, cached_at_ms FROM dictionary_words WHERE word = ?',
+          'SELECT payload_json FROM dictionary_words WHERE word = ?',
           variables: [Variable.withString(normalized)],
         )
         .getSingleOrNull();
-    final cachedPayload = cached == null
-        ? null
-        : jsonDecode(cached.read<String>('payload_json'))
-              as Map<String, dynamic>;
-    final now = DateTime.now().millisecondsSinceEpoch;
-    if (cachedPayload?['_cache_version'] == _cacheVersion &&
-        now - cached!.read<int>('cached_at_ms') <
-            _cacheLifetime.inMilliseconds) {
-      return _useCached(normalized, cachedPayload!);
+    if (cached != null) {
+      try {
+        final payload = jsonDecode(
+          cached.read<String>('payload_json'),
+        ) as Map<String, dynamic>;
+        final response = WordResponseDto.fromJson(payload);
+        return await _useCached(normalized, response);
+      } on FormatException {
+        // A corrupt row is not a usable source of truth; fetch a replacement.
+      } on TypeError {
+        // Older or malformed payloads are repaired through the API on demand.
+      }
     }
 
-    final WordResponseDto wordData;
-    try {
-      wordData = await api
-          .lookupWord(normalized)
-          .timeout(const Duration(seconds: 8));
-    } on Exception {
-      if (cachedPayload != null) return _useCached(normalized, cachedPayload);
-      rethrow;
-    }
-    final payload = wordData.toJson()..['_cache_version'] = _cacheVersion;
+    final wordData = await api
+        .lookupWord(normalized)
+        .timeout(const Duration(seconds: 8));
+    final now = DateTime.now().millisecondsSinceEpoch;
     await database.customStatement(
       '''INSERT INTO dictionary_words
          (word, payload_json, cached_at_ms, last_lookup_at_ms)
@@ -68,17 +63,17 @@ final class SqliteDictionaryRepository implements DictionaryRepository {
            payload_json = excluded.payload_json,
            cached_at_ms = excluded.cached_at_ms,
            last_lookup_at_ms = excluded.last_lookup_at_ms''',
-      [normalized, jsonEncode(payload), now, now],
+      [normalized, jsonEncode(wordData.toJson()), now, now],
     );
     return wordData.toDomain();
   }
 
-  Future<Word> _useCached(String word, Map<String, dynamic> payload) async {
+  Future<Word> _useCached(String word, WordResponseDto response) async {
     await database.customStatement(
       'UPDATE dictionary_words SET last_lookup_at_ms = ? WHERE word = ?',
       [DateTime.now().millisecondsSinceEpoch, word],
     );
-    return WordResponseDto.fromJson(payload).toDomain();
+    return response.toDomain();
   }
 }
 
