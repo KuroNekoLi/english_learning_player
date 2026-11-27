@@ -42,6 +42,7 @@
 | ADR-035 | ACCEPTED（實作契約）／OPEN（Firebase Console 與正式部署） | `kuroneko_li` 使用獨立 Email/Password reader UID；受信任 Callable 只允許明確 allowlist 的 Google owner 建立 reader，並以伺服器 custom claim 指向 owner UID | reader 的 Firebase Auth UID 與本機 Drift profile 分開，雲端讀取路徑使用 claim 指向的 owner UID。Firestore/Storage 只允許 reader 讀取該 owner 資料，所有寫入只接受 owner 本人；進度 Callable 同樣拒絕 reader。`ELP_READONLY_OWNER_UID` 未填入已確認的 Google UID，provider 為使用者回報已啟用但尚未即時驗證，Rules/Functions 尚未部署，因此正式權限仍未生效。交棒與前置條件見 [WP-18 交棒](agent/wp-18-readonly-account-handoff.md)。 |
 | ADR-036 | ACCEPTED | 首頁顯示最近播放教材與本機續播點；已同意雲端同步的帳號在前景背景循環派送進度 outbox。衝突以 canonical server revision 排序，舊 revision 保留候選供使用者決定 | 不用裝置時間或位置大小判勝負；連線時最後成功提交的 revision 是 canonical，離線/競爭寫入因 baseRevision 過期成為候選，使用者選擇後以新 revision 提交。同步/下載不對正在播放的 session seek。Firebase 真實兩裝置交錯測試待具備兩端登入環境。 |
 | ADR-037 | ACCEPTED（視覺基線）／OPEN（發布驗收） | Editorial Reader v1.0 全平台共用 Theme、語意 Tokens、離線字型與共用元件 | 使用者已回報人工驗證完成；完整平台建置、無障礙、既有 T-FOLDER-08 及 Figma 同步仍待驗。見 [WP-22 交棒](agent/wp-22-editorial-handoff.md)。 |
+| ADR-040 | ACCEPTED | WP-19 查詞快取以帳號本機 `dictionary_words` 作 SSOT；有效命中永久使用本機資料，不因 TTL 自動呼叫 API | API 只在 miss 或本機 JSON/DTO 損壞時回源並修復同一 SQLite row；`last_lookup_at_ms` 僅供最近讀取記錄。無新 schema、無記憶體資料副本、無雲端快取同步。來源更新需明確刷新能力，當前未提供。 |
 
 ## Stage 1 決策細節（2026-11-10）
 
@@ -226,6 +227,15 @@
 - 風險與替代方案：把 contexts 放入 wordBank payload 會使整詞文件變大，並將每句新增變成版本衝突；新增獨立文件使同步能以確定 ID 冪等追加，代價是需先部署新增 Rules，再更新客戶端。context 是收藏快照，不因原字幕日後移除而抹除；刪除單字不做遠端 context GC。
 - 驗收證據：WP-24 自動測試覆蓋時間對齊、多句/去重、字幕晚到回填、DB 重開、schema v13→v14、owner scope、reader deny-write 和 Firebase Emulator 兩端同步。正式 Firebase 資料回填須在 Rules 部署和 App 更新後，由 owner 裝置執行同步；本次程式驗收不直接寫正式雲端。
 - 決策者：使用者；日期：2026-11-27。
+
+### ADR-040 — WP-19 查詞快取採 SQLite SSOT
+狀態：ACCEPTED（依使用者 2026-11-27 指示）
+
+- 每個帳號的 `LocalDatabase` 已是隔離的 Drift/SQLite profile；`dictionary_words` 位於該 DB，保存 API DTO JSON、首次快取時間與最近讀取時間。 Repository 應先讀這份資料，不另維護記憶體詞條副本。
+- 有效 JSON/DTO 一旦命中就永久回傳本機快取，時間經過不會觸發 API。API 僅用於快取 miss 或無法解碼的 row；回源成功時在相同 DB key 覆寫。`last_lookup_at_ms` 是讀取記錄，不是過期判斷依據。`_inFlight` Future map 僅合併同 Repository 的同詞併發請求，不作資料快取。
+- 選擇此行為符合「已查過就不再打 API」和離線可用；避免 TTL 造成不必要的網路請求。代價是伺服器日後更正詞條不會自動反映，未來如需更新須另加使用者明確刷新能力或經核准的快取清除流程，不可自行重新引入 TTL。
+- 現有 `dictionary_words` schema 足夠，不需 migration。證據由 `test/features/dictionary/dictionary_repository_test.dart` 驗證：快取讀取、超過舊 TTL 時仍不回源、重建 Repository 後命中、損壞資料成功回源修復、API 失敗不建立假資料，以及同詞併發只打一個 API。
+- 影響工作包：WP-19；交棒見 [WP-19 Dictionary](agent/wp-19-dictionary-handoff.md)。
 
 ## 風險清單
 | 風險 | 嚴重度 | 失敗形態 | 降低方式 / 檢驗 |
