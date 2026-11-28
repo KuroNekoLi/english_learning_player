@@ -146,7 +146,9 @@ final class FirebaseSyncViewModel extends Notifier<FirebaseSyncViewState> {
     final runtime = await _runtime();
     final wordBankIssue = await _syncWordBank(runtime, refresh: true);
     if (!await _canPresent(runtime)) return;
-    final result = await runtime.sync();
+    final result = await runtime.sync(
+      retryPermissionDeniedStandaloneSubtitles: true,
+    );
     if (!ref.mounted) return;
     ref.invalidate(libraryViewModelProvider);
     if (result == SyncRunResult.waitingForConsent ||
@@ -432,6 +434,9 @@ final class FirebaseSyncViewModel extends Notifier<FirebaseSyncViewState> {
     String fallbackMessage = '同步失敗，請稍後重試。',
   }) async {
     if (state.busy) return;
+    // Keep this auto-disposed provider alive until the durable sync action
+    // settles, even if the account page is popped while work is in flight.
+    final keepAlive = ref.keepAlive();
     state = state.copyWith(busy: true, clearStatus: true);
     try {
       await action();
@@ -442,6 +447,7 @@ final class FirebaseSyncViewModel extends Notifier<FirebaseSyncViewState> {
       if (ref.mounted) state = state.copyWith(status: fallbackMessage);
     } finally {
       if (ref.mounted) state = state.copyWith(busy: false);
+      keepAlive.close();
     }
   }
 }

@@ -7,6 +7,7 @@ import '../../core/db/account_scope.dart';
 import '../../core/platform/folder_access_gateway.dart';
 import '../../core/platform/folder_access_gateway_provider.dart';
 import '../subtitles/services/subtitle_import_service.dart';
+import '../subtitles/standalone_subtitle_file_repository.dart';
 import 'material_repository.dart';
 import 'services/folder_import_reconciler.dart';
 import 'services/media_selection_import_service.dart';
@@ -44,6 +45,7 @@ final reconcileFolderInventoryProvider =
           materials: repository,
           audioImporter: await importer,
           subtitleImporter: SubtitleImportService(repository: repository),
+          standaloneSubtitles: repository as StandaloneSubtitleFileRepository,
           ownerId: scope.ownerId,
           bindingId: bindingId,
           libraryFolders: await libraryFolders,

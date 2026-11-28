@@ -111,6 +111,48 @@ service cloud.firestore {
       allow delete: if false;
     }
 
+    match /users/{uid}/standaloneSubtitleFiles/{fileId} {
+      function validStandaloneSubtitle() {
+        let data = request.resource.data;
+        return data.keys().hasOnly([
+            'schemaVersion', 'ownerId', 'fileId', 'bindingId', 'relativePath',
+            'sha256', 'byteLength', 'revision', 'createdAtMs', 'updatedAtMs',
+            'storagePath', 'opId', 'payloadHash'
+          ])
+          && data.keys().hasAll([
+            'schemaVersion', 'ownerId', 'fileId', 'bindingId', 'relativePath',
+            'sha256', 'byteLength', 'revision', 'createdAtMs', 'updatedAtMs',
+            'storagePath', 'opId', 'payloadHash'
+          ])
+          && data.schemaVersion == 1
+          && data.ownerId == uid && data.fileId == fileId
+          && data.bindingId is string
+          && data.bindingId.matches('^[A-Za-z0-9_-]{1,128}$')
+          && data.relativePath is string
+          && data.relativePath.size() <= 2048
+          && data.relativePath.matches('(?i)^[^/].*\\.srt$')
+          && !data.relativePath.matches('(^|.*/)\\.\\.?(/.*|$)')
+          && data.sha256 is string && data.sha256.matches('^[a-f0-9]{64}$')
+          && data.byteLength is int && data.byteLength > 0
+          && data.byteLength <= 2097152
+          && data.revision is int && data.revision > 0
+          && data.createdAtMs is int && data.createdAtMs > 0
+          && data.updatedAtMs is int && data.updatedAtMs > 0
+          && data.storagePath == 'users/' + uid + '/subtitles/standalone-' + fileId + '/' + data.sha256
+          && data.opId is string && data.opId.matches('^[a-f0-9-]{36}$')
+          && data.payloadHash is string && data.payloadHash.matches('^[a-f0-9]{64}$');
+      }
+
+      allow read: if canReadOwner(uid);
+      allow create: if canWriteOwner(uid) && validStandaloneSubtitle();
+      allow update: if canWriteOwner(uid) && validStandaloneSubtitle()
+        && (request.resource.data.revision > resource.data.revision
+          || (request.resource.data.revision == resource.data.revision
+            && request.resource.data.updatedAtMs > resource.data.updatedAtMs));
+      // Source files stay available even if their originating folder is removed.
+      allow delete: if false;
+    }
+
     match /users/{uid}/libraryChanges/{changeId} {
       function validChange() {
         let data = request.resource.data;

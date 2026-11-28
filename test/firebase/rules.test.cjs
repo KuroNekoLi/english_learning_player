@@ -443,6 +443,51 @@ test('subtitle manifests and mutable object metadata are restricted to the owner
   await assertSucceeds(deleteObject(ref(alice.storage(), objectPath)));
 });
 
+test('standalone SRT manifests preserve nested paths and remain owner scoped', async () => {
+  const db = environment.authenticatedContext('srt-owner').firestore();
+  const readerContext = environment.authenticatedContext('srt-reader', {
+    elpReadOnlyOwnerUid: 'srt-owner',
+  });
+  const reader = readerContext.firestore();
+  const bytes = new TextEncoder().encode('1\n00:00:00,000 --> 00:00:01,000\nHello\n');
+  const digest = createHash('sha256').update(bytes).digest('hex');
+  const id = '13d2f5b8-5b91-5c4c-a447-e3e73f812c00';
+  const filePath = `users/srt-owner/standaloneSubtitleFiles/${id}`;
+  const objectPath = `users/srt-owner/subtitles/standalone-${id}/${digest}`;
+  const manifest = {
+    schemaVersion: 1,
+    ownerId: 'srt-owner',
+    fileId: id,
+    bindingId: 'icloud-library',
+    relativePath: 'Lectures/Week 2/lesson.en.srt',
+    sha256: digest,
+    byteLength: bytes.length,
+    revision: 1,
+    createdAtMs: 100,
+    updatedAtMs: 100,
+    storagePath: objectPath,
+    opId: '12345678-1234-1234-1234-123456789abc',
+    payloadHash,
+  };
+  await assertSucceeds(setDoc(doc(db, filePath), manifest));
+  await assertSucceeds(getDoc(doc(reader, filePath)));
+  await assertFails(getDoc(doc(environment.authenticatedContext('srt-other').firestore(), filePath)));
+  await assertFails(setDoc(doc(db, filePath), { ...manifest, relativePath: '../outside.srt', revision: 2, updatedAtMs: 200 }));
+  await assertFails(setDoc(doc(db, filePath), { ...manifest, revision: 2, updatedAtMs: 200, storagePath: `users/srt-owner/assets/x/${digest}` }));
+  await assertSucceeds(setDoc(doc(db, filePath), { ...manifest, revision: 2, updatedAtMs: 200 }));
+  await assertFails(setDoc(doc(reader, filePath), { ...manifest, revision: 3, updatedAtMs: 300 }));
+  await assertFails(deleteDoc(doc(db, filePath)));
+
+  const storage = environment.authenticatedContext('srt-owner').storage();
+  const object = ref(storage, objectPath);
+  await assertSucceeds(uploadBytes(object, bytes, {
+    contentType: 'application/x-subrip',
+    customMetadata: { ownerId: 'srt-owner', sha256: digest },
+  }));
+  await assertSucceeds(getBytes(ref(readerContext.storage(), objectPath)));
+  await assertFails(deleteObject(object));
+});
+
 test('library structure is UID-scoped and validates placement and persistent tombstones', async () => {
   const alice = environment.authenticatedContext('alice').firestore();
   const bob = environment.authenticatedContext('bob').firestore();

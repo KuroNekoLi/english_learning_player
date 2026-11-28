@@ -8,6 +8,9 @@ import 'sqlite_folder_source_store.dart';
 import 'sqlite_library_changes.dart';
 import 'sqlite_subtitle_track_store.dart';
 import '../../subtitles/domain/subtitle_models.dart';
+import '../../subtitles/data/sqlite_standalone_subtitle_file_store.dart';
+import '../../subtitles/domain/standalone_subtitle_file.dart';
+import '../../subtitles/standalone_subtitle_file_repository.dart';
 
 final class SqliteMaterialRepository
     implements
@@ -15,6 +18,7 @@ final class SqliteMaterialRepository
         FolderReconciliationRepository,
         CloudMaterialCacheRepository,
         CloudSubtitleCacheRepository,
+        StandaloneSubtitleFileRepository,
         SubtitleTrackBatchWriter {
   const SqliteMaterialRepository({
     required this._scope,
@@ -30,6 +34,35 @@ final class SqliteMaterialRepository
       SqliteFolderSourceStore(_scope, _database);
   SqliteSubtitleTrackStore get _subtitles =>
       SqliteSubtitleTrackStore(_scope, _database);
+  SqliteStandaloneSubtitleFileStore get _standaloneSubtitles =>
+      SqliteStandaloneSubtitleFileStore(_scope, _database);
+
+  @override
+  Future<StandaloneSubtitleFile?> getStandaloneSubtitleFile(String id) =>
+      _standaloneSubtitles.getStandaloneSubtitleFile(id);
+
+  @override
+  Future<List<StandaloneSubtitleFile>> listStandaloneSubtitleFiles() =>
+      _standaloneSubtitles.listStandaloneSubtitleFiles();
+
+  @override
+  Future<StandaloneSubtitleFile> importFolderSubtitle({
+    required String bindingId,
+    required String relativePath,
+    required List<int> bytes,
+    required String sha256,
+    required int nowMs,
+  }) => _standaloneSubtitles.importFolderSubtitle(
+    bindingId: bindingId,
+    relativePath: relativePath,
+    bytes: bytes,
+    sha256: sha256,
+    nowMs: nowMs,
+  );
+
+  @override
+  Future<void> saveDownloadedStandaloneSubtitle(StandaloneSubtitleFile file) =>
+      _standaloneSubtitles.saveDownloadedStandaloneSubtitle(file);
 
   @override
   Future<List<FolderSourceRecord>> listFolderSources(String bindingId) =>

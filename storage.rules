@@ -86,7 +86,9 @@ service firebase.storage {
         && request.resource.crc32c == resource.crc32c
         && request.resource.metadata.ownerId == resource.metadata.ownerId
         && request.resource.metadata.sha256 == resource.metadata.sha256;
-      allow delete: if canWriteOwner();
+      // Standalone source files are immutable; linked track objects retain the
+      // existing owner-managed deletion behavior.
+      allow delete: if canWriteOwner() && !materialId.matches('^standalone-.*$');
     }
 
     match /{allPaths=**} {

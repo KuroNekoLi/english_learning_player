@@ -45,7 +45,7 @@ final class WebAccountPage extends ConsumerWidget {
     final busy = state.busy || sync.busy;
     final syncBusy = busy || sync.isDownloading;
     return PopScope(
-      canPop: !busy,
+      canPop: true,
       child: Scaffold(
         appBar: AppBar(title: const Text('帳號與同步')),
         body: Center(

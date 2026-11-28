@@ -12,6 +12,52 @@ import 'package:flutter_test/flutter_test.dart';
 void main() {
   driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
 
+  test(
+    'schema v15 migration adds standalone SRT storage without data loss',
+    () async {
+      final root = await Directory.systemTemp.createTemp(
+        'elp-srt-v15-migration-',
+      );
+      final scope = AccountScope('srt-v15-migration');
+      final storage = AccountDatabaseService(supportDirectory: root);
+      var database = await storage.open(scope);
+      var repository = SqliteMaterialRepository(
+        scope: scope,
+        database: database,
+      );
+      final material =
+          (await AudioImportService(
+                repository: repository,
+                mediaStore: AppMediaStore(storage: storage, scope: scope),
+              ).importAudio(
+                AudioImportSource(
+                  sourceKey: 'migration-source',
+                  name: 'migration.m4a',
+                  openRead: () => Stream.value([1, 2, 3]),
+                ),
+              ))
+              .material;
+
+      await database.customStatement('DROP TABLE standalone_subtitle_files');
+      await database.customStatement('PRAGMA user_version = 15');
+      await repository.close();
+
+      database = await storage.open(scope);
+      repository = SqliteMaterialRepository(scope: scope, database: database);
+      addTearDown(() async {
+        await repository.close();
+        await root.delete(recursive: true);
+      });
+
+      expect((await repository.listMaterials()).single.id, material.id);
+      expect(await repository.listStandaloneSubtitleFiles(), isEmpty);
+      expect(
+        await database.customSelect('PRAGMA foreign_key_check').get(),
+        isEmpty,
+      );
+    },
+  );
+
   test('schema v14 migration preserves materials and accepts WebM', () async {
     final root = await Directory.systemTemp.createTemp('elp-media-migration-');
     final scope = AccountScope('media-migration-test');

@@ -56,6 +56,7 @@ void main() {
       mediaStore: AppMediaStore(storage: storage, scope: scope),
     ),
     subtitleImporter: SubtitleImportService(repository: materials),
+    standaloneSubtitles: materials,
     ownerId: scope.ownerId,
   );
 
@@ -161,6 +162,7 @@ void main() {
       expect(late.importedAudio, 0);
       expect(late.importedSubtitles, 2);
       expect(await materials.listSubtitleTracks(materialId), hasLength(2));
+      expect(await materials.listStandaloneSubtitleFiles(), hasLength(2));
       final rescan = await reconciler().reconcile();
       // Reconcile should be idempotent even for content-detected SRT files.
       expect(rescan.importedSubtitles, 0);
@@ -171,6 +173,45 @@ void main() {
         database: database = await storage.open(scope),
       );
       expect(await materials.listSubtitleTracks(materialId), hasLength(2));
+      expect(await materials.listStandaloneSubtitleFiles(), hasLength(2));
+    },
+  );
+
+  test(
+    'unmatched and malformed SRT files remain independent synced sources',
+    () async {
+      gateway.put('Talks/Week 1/lesson.mp3', [1, 2, 3]);
+      final malformed = utf8.encode('not a valid subtitle but preserve me');
+      gateway.put('Talks/Week 2/orphan.srt', malformed);
+
+      final result = await reconciler().reconcile();
+      final files = await materials.listStandaloneSubtitleFiles();
+
+      expect(result.importedAudio, 1);
+      expect(files, hasLength(1));
+      expect(files.single.relativePath, 'Talks/Week 2/orphan.srt');
+      expect(files.single.originalBytes, malformed);
+      expect(
+        await database
+            .customSelect(
+              "SELECT COUNT(*) AS count FROM sync_outbox WHERE entity_type = 'standaloneSubtitle'",
+            )
+            .getSingle()
+            .then((row) => row.read<int>('count')),
+        1,
+      );
+
+      await reconciler().reconcile();
+      expect(await materials.listStandaloneSubtitleFiles(), hasLength(1));
+      expect(
+        await database
+            .customSelect(
+              "SELECT COUNT(*) AS count FROM sync_outbox WHERE entity_type = 'standaloneSubtitle'",
+            )
+            .getSingle()
+            .then((row) => row.read<int>('count')),
+        1,
+      );
     },
   );
 

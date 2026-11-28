@@ -197,9 +197,13 @@ abstract interface class SyncOutbox {
   });
   Future<void> resumeAuthenticated(String ownerId, DateTime now);
   Future<void> retryNeedsAttention(String ownerId, String opId, DateTime now);
+  Future<int> retryPermissionDeniedStandaloneSubtitles(
+    String ownerId,
+    DateTime now,
+  );
 }
 
-enum SyncOperationKind { material, subtitle }
+enum SyncOperationKind { material, subtitle, standaloneSubtitle }
 
 final class SyncOperation {
   const SyncOperation({

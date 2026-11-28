@@ -32,6 +32,7 @@ final class CloudSyncCoordinator {
     required this._mediaStore,
     required this._transport,
     this._publishSubtitles,
+    this._publishStandaloneSubtitle,
     SyncClock? clock,
     SyncRandom? random,
   }) : _clock = clock ?? DateTime.now,
@@ -45,8 +46,28 @@ final class CloudSyncCoordinator {
   final MediaStore _mediaStore;
   final CloudSyncTransport _transport;
   final Future<void> Function(String materialId)? _publishSubtitles;
+  final Future<void> Function({
+    required String fileId,
+    required String expectedSha256,
+    required int expectedRevision,
+    required String opId,
+    required String payloadHash,
+  })?
+  _publishStandaloneSubtitle;
   final SyncClock _clock;
   final SyncRandom _random;
+
+  /// Requeues only standalone subtitle uploads rejected by the server.
+  /// Call from an explicit user retry after confirming Firestore access.
+  Future<int> retryPermissionDeniedStandaloneSubtitles() async {
+    final identity = await _identityProvider.currentIdentity();
+    if (identity == null || identity.uid != _scope.ownerId) return 0;
+    if (!await _consentProvider.isCloudSyncEnabled(identity.uid)) return 0;
+    return _outbox.retryPermissionDeniedStandaloneSubtitles(
+      identity.uid,
+      _clock(),
+    );
+  }
 
   Future<SyncRunResult> runOne() async {
     final identity = await _identityProvider.currentIdentity();
@@ -72,6 +93,9 @@ final class CloudSyncCoordinator {
       }
       if (operation.kind == SyncOperationKind.subtitle) {
         return await _runSubtitleOperation(operation);
+      }
+      if (operation.kind == SyncOperationKind.standaloneSubtitle) {
+        return await _runStandaloneSubtitleOperation(operation);
       }
       final payload = _parsePayload(operation);
       final asset = await _materials.audioAssetForMaterial(operation.entityId);
@@ -258,6 +282,60 @@ final class CloudSyncCoordinator {
         'consent_required',
       );
     }
+    await _outbox.complete(uid, operation.opId, _clock());
+    return SyncRunResult.uploaded;
+  }
+
+  Future<SyncRunResult> _runStandaloneSubtitleOperation(
+    SyncOperation operation,
+  ) async {
+    final uid = operation.ownerId;
+    final publish = _publishStandaloneSubtitle;
+    final decoded = jsonDecode(operation.payloadJson);
+    if (publish == null ||
+        decoded is! Map<String, dynamic> ||
+        decoded.keys.toSet().difference({
+          'schemaVersion',
+          'fileId',
+          'bindingId',
+          'relativePath',
+          'sha256',
+          'byteLength',
+          'revision',
+          'updatedAtMs',
+        }).isNotEmpty ||
+        decoded['schemaVersion'] != 1 ||
+        decoded['fileId'] != operation.entityId ||
+        decoded['bindingId'] is! String ||
+        decoded['relativePath'] is! String ||
+        decoded['sha256'] is! String ||
+        decoded['byteLength'] is! int ||
+        decoded['revision'] is! int ||
+        decoded['updatedAtMs'] is! int ||
+        SqliteSyncOutbox.payloadHash(operation.payloadJson) !=
+            operation.payloadHash) {
+      throw const SyncFailure(
+        SyncFailureKind.invalidData,
+        'invalid_standalone_subtitle_payload',
+      );
+    }
+    if (!await _stillSameIdentity(uid)) {
+      await _outbox.deferForAuthentication(uid, operation.opId, _clock());
+      return SyncRunResult.waitingForAuthentication;
+    }
+    await _requireConsent(uid);
+    await publish(
+      fileId: operation.entityId,
+      expectedSha256: decoded['sha256'] as String,
+      expectedRevision: decoded['revision'] as int,
+      opId: operation.opId,
+      payloadHash: operation.payloadHash,
+    );
+    if (!await _stillSameIdentity(uid)) {
+      await _outbox.deferForAuthentication(uid, operation.opId, _clock());
+      return SyncRunResult.waitingForAuthentication;
+    }
+    await _requireConsent(uid);
     await _outbox.complete(uid, operation.opId, _clock());
     return SyncRunResult.uploaded;
   }

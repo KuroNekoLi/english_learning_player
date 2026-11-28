@@ -10,7 +10,7 @@ class LocalDatabase extends GeneratedDatabase {
   LocalDatabase(super.executor);
 
   @override
-  int get schemaVersion => 15;
+  int get schemaVersion => 16;
 
   @override
   Iterable<TableInfo<Table, Object?>> get allSchemaEntities => const [];
@@ -78,6 +78,7 @@ class LocalDatabase extends GeneratedDatabase {
       await _createDictionarySchema();
       await _createWordBankSchema();
       await _createDictionaryContextSchema();
+      await _createStandaloneSubtitleFilesSchema();
     },
     onUpgrade: (migrator, from, to) async {
       if (from < 2) await _createSubtitleSchema();
@@ -103,6 +104,7 @@ class LocalDatabase extends GeneratedDatabase {
         await transaction(_createDictionaryContextSchema);
       }
       if (from < 15) await _upgradeMediaAssetTypes();
+      if (from < 16) await _createStandaloneSubtitleFilesSchema();
     },
     beforeOpen: (details) async {
       await customStatement('PRAGMA foreign_keys = ON');
@@ -221,6 +223,29 @@ class LocalDatabase extends GeneratedDatabase {
       last_lookup_at_ms INTEGER NOT NULL
     )
   ''');
+
+  Future<void> _createStandaloneSubtitleFilesSchema() async {
+    await customStatement('''
+      CREATE TABLE IF NOT EXISTS standalone_subtitle_files (
+        owner_id TEXT NOT NULL,
+        id TEXT NOT NULL,
+        binding_id TEXT NOT NULL,
+        relative_path TEXT NOT NULL,
+        sha256 TEXT NOT NULL CHECK (length(sha256) = 64),
+        byte_length INTEGER NOT NULL CHECK (byte_length > 0 AND byte_length <= 2097152),
+        original_srt BLOB NOT NULL,
+        revision INTEGER NOT NULL CHECK (revision > 0),
+        created_at_ms INTEGER NOT NULL,
+        updated_at_ms INTEGER NOT NULL,
+        PRIMARY KEY (owner_id, id),
+        UNIQUE (owner_id, binding_id, relative_path)
+      )
+    ''');
+    await customStatement('''
+      CREATE INDEX IF NOT EXISTS standalone_subtitle_binding_path
+      ON standalone_subtitle_files (owner_id, binding_id, relative_path)
+    ''');
+  }
 
   Future<void> _createWordBankSchema() => customStatement('''
     CREATE TABLE IF NOT EXISTS dictionary_saved_words (

@@ -275,6 +275,54 @@ void main() {
   });
 
   test(
+    'manual retry requeues only standalone subtitle 403 operations',
+    () async {
+      final materialOpId = (await _onlyOutboxRow(database))
+          .read<String>('op_id');
+      await database.customStatement(
+        "UPDATE sync_outbox SET state = 'needsAttention', last_error = 'firebase_http_403' WHERE op_id = ?",
+        [materialOpId],
+      );
+      final subtitleOpId = await database.transaction(
+        () => SqliteSyncOutbox.enqueueStandaloneSubtitleInTransaction(
+          db: database,
+          ownerId: 'alice',
+          fileId: 'lesson-file',
+          bindingId: 'folder-binding',
+          relativePath: 'lesson/lesson.en.srt',
+          sha256: 'a' * 64,
+          byteLength: 20,
+          revision: 1,
+          updatedAtMs: now.millisecondsSinceEpoch,
+          nowMs: now.millisecondsSinceEpoch,
+        ),
+      );
+      await database.customStatement(
+        "UPDATE sync_outbox SET state = 'needsAttention', last_error = 'firebase_http_403' WHERE op_id = ?",
+        [subtitleOpId],
+      );
+
+      expect(await coordinator.retryPermissionDeniedStandaloneSubtitles(), 1);
+      final rows = await database
+          .customSelect(
+            'SELECT entity_type, state, last_error FROM sync_outbox ORDER BY entity_type',
+          )
+          .get();
+      final subtitle = rows.singleWhere(
+        (row) => row.read<String>('entity_type') == 'standaloneSubtitle',
+      );
+      final material = rows.singleWhere(
+        (row) => row.read<String>('entity_type') == 'material',
+      );
+      expect(subtitle.read<String>('state'), 'queued');
+      expect(subtitle.readNullable<String>('last_error'), isNull);
+      expect(material.read<String>('state'), 'needsAttention');
+      expect(material.readNullable<String>('last_error'), 'firebase_http_403');
+      expect(await coordinator.retryPermissionDeniedStandaloneSubtitles(), 0);
+    },
+  );
+
+  test(
     'duplicate local import does not create another cloud operation',
     () async {
       final importer = AudioImportService(

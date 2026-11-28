@@ -90,7 +90,7 @@ final class _FirebaseSyncPanelState extends ConsumerState<FirebaseSyncPanel> {
         ? null
         : ref.watch(libraryViewModelProvider).value;
     return PopScope(
-      canPop: !sync.busy,
+      canPop: true,
       child: Scaffold(
         appBar: AppBar(title: const Text('帳號與同步')),
         body: ListView(

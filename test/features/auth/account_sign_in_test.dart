@@ -73,6 +73,61 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('can return from account page while an action is still running', (
+    tester,
+  ) async {
+    final social = _FakeSocialSignIn();
+    final container = ProviderContainer(
+      overrides: [
+        firebaseEndpointProvider.overrideWithValue(
+          FirebaseEndpoint(
+            project: 'example-project',
+            bucket: 'example-project.appspot.com',
+            apiKey: 'test-only',
+          ),
+        ),
+        socialSignInProvider.overrideWithValue(social),
+      ],
+    );
+    addTearDown(container.dispose);
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: MaterialApp(
+          home: Builder(
+            builder: (context) => Scaffold(
+              body: const Center(child: Text('教材庫')),
+              floatingActionButton: FloatingActionButton(
+                onPressed: () => Navigator.of(context).push<void>(
+                  MaterialPageRoute<void>(
+                    builder: (_) => const FirebaseSyncPanel(),
+                  ),
+                ),
+                child: const Icon(Icons.person),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    await tester.tap(find.byType(FloatingActionButton));
+    await tester.pumpAndSettle();
+    final pendingAction = Completer<SocialSignInResult?>();
+    social.result = pendingAction.future;
+    await tester.tap(find.byType(OutlinedButton).first);
+    await tester.pump();
+    expect(find.byType(LinearProgressIndicator), findsOneWidget);
+
+    await tester.tap(find.byType(BackButton));
+    await tester.pumpAndSettle();
+    expect(find.text('教材庫'), findsOneWidget);
+
+    pendingAction.complete(null);
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets(
     'routes both social buttons and retains device consent after logout',
     (tester) async {

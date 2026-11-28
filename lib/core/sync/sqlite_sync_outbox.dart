@@ -58,6 +58,53 @@ final class SqliteSyncOutbox implements SyncOutbox {
 
   static String payloadHash(String payloadJson) => _hashPayload(payloadJson);
 
+  /// Must be called inside the subtitle-file repository transaction.
+  static Future<String> enqueueStandaloneSubtitleInTransaction({
+    required LocalDatabase db,
+    required String ownerId,
+    required String fileId,
+    required String bindingId,
+    required String relativePath,
+    required String sha256,
+    required int byteLength,
+    required int revision,
+    required int updatedAtMs,
+    required int nowMs,
+  }) async {
+    final opId = _uuid.v4();
+    final payloadJson = jsonEncode({
+      'schemaVersion': 1,
+      'fileId': fileId,
+      'bindingId': bindingId,
+      'relativePath': relativePath,
+      'sha256': sha256,
+      'byteLength': byteLength,
+      'revision': revision,
+      'updatedAtMs': updatedAtMs,
+    });
+    await db.customStatement(
+      '''
+      INSERT INTO sync_outbox
+        (owner_id, op_id, entity_type, entity_id, operation, payload_version,
+         payload_json, payload_hash, attempts, next_retry_at_ms, state,
+         created_at_ms, updated_at_ms)
+      VALUES (?, ?, 'standaloneSubtitle', ?, 'uploadStandaloneSubtitle', 1,
+              ?, ?, 0, ?, 'queued', ?, ?)
+      ''',
+      [
+        ownerId,
+        opId,
+        fileId,
+        payloadJson,
+        _hashPayload(payloadJson),
+        nowMs,
+        nowMs,
+        nowMs,
+      ],
+    );
+    return opId;
+  }
+
   static String canonicalMaterialPayload({
     required String materialId,
     required String title,
@@ -85,6 +132,7 @@ final class SqliteSyncOutbox implements SyncOutbox {
           AND (job.state IN ('queued', 'waitingForAuth') OR (job.state = 'leased' AND job.lease_until_ms <= ?3))
           AND (
             job.entity_type = 'material'
+            OR job.entity_type = 'standaloneSubtitle'
             OR (job.entity_type = 'subtitle'
               AND EXISTS (
                 SELECT 1 FROM sync_outbox AS parent
@@ -129,7 +177,9 @@ final class SqliteSyncOutbox implements SyncOutbox {
                job.payload_hash, job.attempts
         FROM sync_outbox AS job
         $_eligibleMedia AND job.state != 'waitingForAuth'
-        ORDER BY job.created_at_ms, job.op_id LIMIT 1
+        ORDER BY CASE job.entity_type
+          WHEN 'standaloneSubtitle' THEN 0 ELSE 1 END,
+          job.created_at_ms, job.op_id LIMIT 1
         ''',
             variables: [
               Variable.withString(ownerId),
@@ -289,7 +339,7 @@ final class SqliteSyncOutbox implements SyncOutbox {
     await _db.customStatement(
       '''UPDATE sync_outbox SET state = 'queued', next_retry_at_ms = ?,
         last_error = NULL, updated_at_ms = ?
-        WHERE owner_id = ? AND entity_type IN ('material', 'subtitle')
+        WHERE owner_id = ? AND entity_type IN ('material', 'subtitle', 'standaloneSubtitle')
           AND state = 'waitingForAuth' ''',
       [nowMs, nowMs, ownerId],
     );
@@ -312,7 +362,7 @@ final class SqliteSyncOutbox implements SyncOutbox {
       final row = await _db
           .customSelect(
             '''SELECT entity_type, entity_id FROM sync_outbox WHERE owner_id = ? AND op_id = ?
-           AND entity_type IN ('material', 'subtitle') AND state = 'needsAttention' ''',
+           AND entity_type IN ('material', 'subtitle', 'standaloneSubtitle') AND state = 'needsAttention' ''',
             variables: [
               Variable.withString(ownerId),
               Variable.withString(opId),
@@ -337,12 +387,34 @@ final class SqliteSyncOutbox implements SyncOutbox {
     });
   }
 
+  @override
+  Future<int> retryPermissionDeniedStandaloneSubtitles(
+    String ownerId,
+    DateTime now,
+  ) async {
+    _checkOwner(ownerId);
+    final nowMs = now.millisecondsSinceEpoch;
+    await _db.customStatement(
+      '''UPDATE sync_outbox SET state = 'queued', attempts = 0,
+        next_retry_at_ms = ?, lease_until_ms = NULL, last_error = NULL,
+        updated_at_ms = ?
+        WHERE owner_id = ? AND entity_type = 'standaloneSubtitle'
+          AND operation = 'uploadStandaloneSubtitle'
+          AND state = 'needsAttention' AND last_error = 'firebase_http_403' ''',
+      [nowMs, nowMs, ownerId],
+    );
+    final result = await _db
+        .customSelect('SELECT changes() AS affected')
+        .getSingle();
+    return result.read<int>('affected');
+  }
+
   Future<SyncOperation> _findLeased(String ownerId, String opId) async {
     final rows = await _db
         .customSelect(
           '''SELECT op_id, entity_id, entity_type, payload_json, payload_hash, attempts
         FROM sync_outbox WHERE owner_id = ? AND op_id = ? AND state = 'leased'
-          AND entity_type IN ('material', 'subtitle') ''',
+          AND entity_type IN ('material', 'subtitle', 'standaloneSubtitle') ''',
           variables: [Variable.withString(ownerId), Variable.withString(opId)],
         )
         .get();

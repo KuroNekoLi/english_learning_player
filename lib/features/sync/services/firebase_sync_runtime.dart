@@ -11,6 +11,7 @@ import '../data/firebase_material_transport.dart';
 import '../data/firebase_library_sync.dart';
 import '../data/firebase_progress_transport.dart';
 import '../data/firebase_subtitle_sync.dart';
+import '../data/firebase_standalone_subtitle_sync.dart';
 import 'cloud_material_download_service.dart';
 import 'cloud_sync_coordinator.dart';
 
@@ -28,6 +29,7 @@ final class FirebaseSyncRuntime {
     required this.consent,
     required this.repository,
     required this.subtitles,
+    this.standaloneSubtitles,
     required this.progress,
     required this.progressTransport,
     required this.progressCoordinator,
@@ -46,6 +48,7 @@ final class FirebaseSyncRuntime {
   final SyncConsentProvider consent;
   final SqliteMaterialRepository repository;
   final FirebaseSubtitleSync subtitles;
+  final FirebaseStandaloneSubtitleSync? standaloneSubtitles;
   final ProgressRepository progress;
   final FirebaseProgressTransport? progressTransport;
   final ProgressSyncCoordinator? progressCoordinator;
@@ -53,6 +56,7 @@ final class FirebaseSyncRuntime {
   Future<List<CloudMaterialMetadata>> refresh() async {
     await _checkConsent();
     await library?.pull();
+    await standaloneSubtitles?.downloadAll();
     final rawCatalog = await transport.listMaterials(uid);
     final catalog = await library?.project(rawCatalog) ?? rawCatalog;
     final local = (await repository.listMaterials())
@@ -155,23 +159,36 @@ final class FirebaseSyncRuntime {
   }
 
   /// Bound a foreground sync pass and stop at a retry or authorization boundary.
-  Future<SyncRunResult> sync({bool mediaOnly = false}) async {
+  Future<SyncRunResult> sync({
+    bool mediaOnly = false,
+    bool retryPermissionDeniedStandaloneSubtitles = false,
+  }) async {
     if (isReadOnly) return SyncRunResult.idle;
-    final status = await (_mediaPass ??= _runMediaPass());
+    final status = await (_mediaPass ??= _runMediaPass(
+      retryPermissionDeniedStandaloneSubtitles:
+          retryPermissionDeniedStandaloneSubtitles,
+    ));
     return !mediaOnly && status == SyncRunResult.idle
         ? _syncProgress()
         : status;
   }
 
-  Future<SyncRunResult> _runMediaPass() async {
+  Future<SyncRunResult> _runMediaPass({
+    required bool retryPermissionDeniedStandaloneSubtitles,
+  }) async {
     try {
-      return await _syncMedia();
+      return await _syncMedia(
+        retryPermissionDeniedStandaloneSubtitles:
+            retryPermissionDeniedStandaloneSubtitles,
+      );
     } finally {
       _mediaPass = null;
     }
   }
 
-  Future<SyncRunResult> _syncMedia() async {
+  Future<SyncRunResult> _syncMedia({
+    required bool retryPermissionDeniedStandaloneSubtitles,
+  }) async {
     final coordinator = this.coordinator;
     if (coordinator == null) return SyncRunResult.idle;
     if (!await consent.isCloudSyncEnabled(uid)) {
@@ -184,6 +201,9 @@ final class FirebaseSyncRuntime {
       uid,
       'materials',
     ]);
+    if (retryPermissionDeniedStandaloneSubtitles) {
+      await coordinator.retryPermissionDeniedStandaloneSubtitles();
+    }
     SyncRunResult mediaResult = SyncRunResult.uploaded;
     for (var i = 0; i < 20; i++) {
       final status = await coordinator.runOne();

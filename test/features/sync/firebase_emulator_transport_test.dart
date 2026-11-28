@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:drift/drift.dart' show driftRuntimeOptions;
 import 'package:drift/native.dart';
+import 'package:crypto/crypto.dart';
 import 'package:english_learning_player/core/db/local_database.dart';
 import 'package:english_learning_player/features/dictionary/data/firebase_word_bank_sync.dart';
 import 'package:english_learning_player/features/dictionary/data/word_bank_repository.dart';
@@ -27,6 +28,7 @@ import 'package:english_learning_player/features/progress/data/sqlite_progress_r
 import 'package:english_learning_player/features/progress/services/progress_sync_coordinator.dart';
 import 'package:english_learning_player/features/sync/data/firebase_progress_transport.dart';
 import 'package:english_learning_player/features/sync/data/firebase_subtitle_sync.dart';
+import 'package:english_learning_player/features/sync/data/firebase_standalone_subtitle_sync.dart';
 import 'package:english_learning_player/features/subtitles/services/subtitle_import_service.dart';
 import 'package:english_learning_player/features/auth/data/firebase_account_session.dart';
 import 'package:english_learning_player/core/firebase/firebase_endpoint.dart';
@@ -272,6 +274,14 @@ void main() {
         repository: senderRepository,
         consent: consent,
       );
+      final publishingStandalone = FirebaseStandaloneSubtitleSync(
+        uid: uid,
+        localOwnerUid: scope.ownerId,
+        documents: sending.documents,
+        objects: sending.objects,
+        repository: senderRepository,
+        consent: consent,
+      );
       final senderOutbox = SqliteSyncOutbox(scope: scope, db: senderDb);
       final coordinator = CloudSyncCoordinator(
         scope: scope,
@@ -282,6 +292,7 @@ void main() {
         mediaStore: AppMediaStore(storage: senderFiles, scope: scope),
         transport: sending,
         publishSubtitles: publishingSubtitles.publish,
+        publishStandaloneSubtitle: publishingStandalone.publish,
       );
       expect(
         await coordinator.runOne(),
@@ -376,6 +387,7 @@ void main() {
         consent: consent,
         repository: senderRepository,
         subtitles: publishingSubtitles,
+        standaloneSubtitles: publishingStandalone,
         progress: sendingProgress,
         progressTransport: sendingProgressTransport,
         progressCoordinator: ProgressSyncCoordinator(
@@ -412,6 +424,17 @@ void main() {
           )
           .getSingle();
       expect(subtitleOperation.read<String>('state'), 'completed');
+      final orphanBytes = utf8.encode(
+        '1\n00:00:00,000 --> 00:00:01,000\nStandalone source subtitle\n',
+      );
+      final orphan = await senderRepository.importFolderSubtitle(
+        bindingId: 'icloud-library',
+        relativePath: 'lectures/extra/orphan.srt',
+        bytes: orphanBytes,
+        sha256: sha256.convert(orphanBytes).toString(),
+        nowMs: DateTime.now().millisecondsSinceEpoch,
+      );
+      expect(await coordinator.runOne(), SyncRunResult.uploaded);
       await sendingProgress.recordCheckpoint(
         stream: (
           ownerId: uid,
@@ -438,6 +461,27 @@ void main() {
         repository: receiverRepository,
         consent: consent,
       );
+      final receivedStandalone = FirebaseStandaloneSubtitleSync(
+        uid: uid,
+        localOwnerUid: scope.ownerId,
+        documents: receiving.documents,
+        objects: receiving.objects,
+        repository: receiverRepository,
+        consent: consent,
+      );
+      await receivedStandalone.downloadAll();
+      final downloadedOrphan = await receiverRepository
+          .getStandaloneSubtitleFile(orphan.id);
+      expect(downloadedOrphan?.relativePath, 'lectures/extra/orphan.srt');
+      expect(downloadedOrphan?.originalBytes, orphanBytes);
+      expect(
+        await receiverDb
+            .customSelect(
+              "SELECT * FROM sync_outbox WHERE entity_type = 'standaloneSubtitle'",
+            )
+            .get(),
+        isEmpty,
+      );
       final receiverOutbox = SqliteSyncOutbox(scope: scope, db: receiverDb);
       final receiverRuntime = FirebaseSyncRuntime(
         uid: uid,
@@ -462,6 +506,7 @@ void main() {
         consent: consent,
         repository: receiverRepository,
         subtitles: receivingSubtitles,
+        standaloneSubtitles: receivedStandalone,
         progress: SqliteProgressRepository(scope: scope, db: receiverDb),
         progressTransport: null,
         progressCoordinator: null,
@@ -586,10 +631,12 @@ void main() {
       expect(candidates.single.checkpoint.positionMs, 2400);
       final confirmed = (await phoneTransport.canonical(uid, downloaded.id))!;
       expect(confirmed.checkpoint.positionMs, 1800);
-      expect(confirmed.revision, 1);
+      // The automatic-sync checkpoint above already created revision 1 before
+      // this two-device conflict is introduced.
+      expect(confirmed.revision, 2);
       await phoneProgress.resolveCandidate(
         candidateId: candidates.single.id,
-        observedCanonicalRevision: 1,
+        observedCanonicalRevision: 2,
         useCandidatePosition: true,
         resolutionStream: stream('phone'),
         nowMs: now.millisecondsSinceEpoch,

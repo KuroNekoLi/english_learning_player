@@ -7,6 +7,7 @@ import 'package:path/path.dart' as p;
 import '../../../core/platform/folder_access_gateway.dart';
 import '../../subtitles/domain/subtitle_filename_matcher.dart';
 import '../../subtitles/domain/subtitle_models.dart';
+import '../../subtitles/standalone_subtitle_file_repository.dart';
 import '../../subtitles/services/subtitle_import_service.dart';
 import '../domain/audio_import_source.dart';
 import '../library_folder_repository.dart';
@@ -25,6 +26,7 @@ final class FolderImportReconciler {
     required this._materials,
     required this._audioImporter,
     required this._subtitleImporter,
+    required this._standaloneSubtitles,
     required this.ownerId,
     this.libraryFolders,
     this.bindingId = 'primary-icloud-source',
@@ -36,6 +38,7 @@ final class FolderImportReconciler {
   final MaterialRepository _materials;
   final AudioImportService _audioImporter;
   final SubtitleImportService _subtitleImporter;
+  final StandaloneSubtitleFileRepository _standaloneSubtitles;
   final String ownerId;
   final LibraryFolderRepository? libraryFolders;
   final String bindingId;
@@ -340,6 +343,33 @@ final class FolderImportReconciler {
           manual: false,
         );
         subtitlesImported += imported.length;
+      } catch (_) {
+        failures++;
+      } finally {
+        await _deleteStaging(stagedFile);
+      }
+    }
+
+    // Preserve every source SRT independently of whether it matched a media
+    // item or could be parsed into a subtitle track. This keeps the complete
+    // directory tree portable to another device.
+    for (final entry in subtitleEntries) {
+      if (entry.status == FolderEntryStatus.pendingDownload) {
+        pending++;
+        continue;
+      }
+      File? stagedFile;
+      try {
+        final staged = await _gateway.stageFile(bindingId, entry.relativePath);
+        final file = stagedFile = File.fromUri(staged);
+        final bytes = await file.readAsBytes();
+        await _standaloneSubtitles.importFolderSubtitle(
+          bindingId: bindingId,
+          relativePath: entry.relativePath,
+          bytes: bytes,
+          sha256: sha256.convert(bytes).toString(),
+          nowMs: DateTime.now().millisecondsSinceEpoch,
+        );
       } catch (_) {
         failures++;
       } finally {

@@ -9,6 +9,8 @@
 
 字幕儲存時在同一筆 SQLite 交易中排入 `publishSubtitles`。新增或修改選中的字幕會更新該教材的待送工作。工作領取後讀取當下選中的字幕軌，並在同帳號的 `uploadMaterial` 完成後發布。下載到本機的教材和字幕仍只寫入快取。本機資料庫 v6 → v7 會為既有本機來源教材的已選字幕補排。暫時失敗使用既有 lease 與重試間隔。撤回同意時交還工作，待同意後再次同步。
 
+iCloud 來源中的每個 `.srt` 另以 `standaloneSubtitleFiles` 保存原始 bytes、來源 binding、完整相對路徑、SHA-256 和版本，不要求它能解析或配對到教材。其 outbox 與 Storage/Firestore manifest 獨立於 subtitle track；字幕工作優先於大型媒體工作。接收端重新整理目錄時拉取所有 SRT manifest，先驗證 UID、路徑、大小及 SHA-256，再寫入當前本機帳號的 Drift scope。修改同路徑檔案依 `revision`、`updatedAtMs`，最後以 SHA-256 字典序作穩定平手裁決；採較新版本，遠端副本不排回傳工作。來源 SRT 單檔上限 2 MiB，雲端不提供刪除；iCloud 源檔移除不會刪除已同步的 SRT。
+
 ## 2. 可靠性契約
 - 每項 outbox 有 `opId`（冪等）、`entityId`、`revision`、`attempts`、`nextRetryAt`、`lastError`。
 - 連線錯誤採 exponential backoff + jitter，認證錯誤暫停待登入；對明確不可重試的權限錯誤展示原因。
@@ -69,6 +71,14 @@ Web 與原生版共用教材佇列、Firestore 資料格式、Storage 路徑和 
 瀏覽器從 OPFS 或 IndexedDB 讀取媒體，逐段讀取後在送出前組合一個 multipart Blob，並取得目前 UID 的 Firebase ID token。上傳單檔限制為 200 MiB，Web 暫存 Blob 會使用相近的記憶體；目標瀏覽器仍需驗收峰值記憶體與大檔失敗復原。下載串流經原有校驗後寫入瀏覽器私有儲存。接受 `audio/mp4`、`audio/mpeg` 與 `video/webm`。
 
 本機驗收以 demo Firebase Emulator 的合成音訊驗證。正式環境需要同一 Firebase 專案中的 Firestore `(default)` 資料庫、已部署的 `firestore.rules` 和既有 Storage bucket。正式專案的 Firestore 和 Storage 先前已就緒，Web 開發來源 `http://localhost:7357` 已設定 Storage CORS。正式雙裝置收送仍待驗。進度同步另外需要已部署的 `syncProgress` Callable 與對應區域設定。
+
+### 手動同步離開頁面與 OS 背景傳輸
+
+- 使用者在「帳號與同步」按「立即同步」後，可返回教材庫。返回只離開設定頁；本機 durable outbox 保留待辦，根層 `SyncLanding` 和同步 ViewModel 在 App 仍執行時繼續派送，不因 route dispose 而取消。
+- 目前 Flutter Firebase REST 傳輸不是 OS 背景工作。App 進入背景時，作業系統可能暫停 Dart isolate；強制關閉後只保證待辦留在本機，下一次啟動/回到前景再續傳，不能保證關閉期間完成下載。
+- Android 建議以 WorkManager 排程可重試工作；使用者剛要求的大型傳輸若需持續執行，需評估長時間 foreground worker／持續通知或 User-Initiated Data Transfer，並遵守系統執行時間與工作配額。這些原生工作尚未實作。[Android WorkManager 長時間工作](https://developer.android.com/develop/background-work/background-tasks/persistent/how-to/long-running)、[Android 背景工作選擇](https://developer.android.com/develop/background-work/background-tasks)
+- iOS 對檔案下載建議用具固定識別碼的 background `URLSession`，讓系統程序在 App 暫停或被系統終止時繼續傳輸；App 重啟時重建 session 並核對暫存檔後再匯入。使用者從多工畫面強制結束會取消傳輸，不能承諾此時仍下載。`BGProcessingTask` 受系統排程且可被中斷，不適合作為按下按鈕後即時完成的保證。[Apple Background URLSession](https://developer.apple.com/documentation/foundation/urlsessionconfiguration/background%28withidentifier%3A%29)、[Apple 背景下載](https://developer.apple.com/documentation/foundation/downloading-files-in-the-background)、[Apple BGProcessingTask](https://developer.apple.com/documentation/backgroundtasks/bgprocessingtask)
+- 原生工作需從本機帳號 scoped outbox 取得工作，沿用 UID/同意檢查、SHA-256 驗證、原子檔案發布及既有重試語意；下載完成不得繞過 Repository。這是後續工作包，不屬於本次返回按鈕修正。
 
 ## 8. 教材分類、名稱與刪除同步
 
