@@ -20,6 +20,7 @@ import 'features/auth/data/secure_firebase_credential_store.dart';
 import 'features/auth/social_sign_in.dart';
 import 'features/player/player_view_model.dart';
 import 'features/sync/firebase_sync_panel.dart';
+import 'features/sync/data/background_download_port.dart';
 import 'features/sync/widgets/sync_landing.dart';
 
 const audioServiceConfig = service.AudioServiceConfig(
@@ -31,6 +32,12 @@ const audioServiceConfig = service.AudioServiceConfig(
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  try {
+    await initializeBackgroundDownloads();
+  } catch (_) {
+    // Keep offline playback available if native background tracking fails.
+    // The durable cloud catalog is checked again on the next foreground run.
+  }
   registerEditorialFontLicenses();
   final engine = JustAudioAdapter();
   EnglishAudioHandler? handler;
@@ -49,10 +56,20 @@ Future<void> main() async {
         SecureFirebaseCredentialStore(),
       ),
       beforeAccountChangeProvider.overrideWith(
-        (ref) =>
-            () => ref
-                .read(playerViewModelProvider.notifier)
-                .closeForAccountChange(),
+        (ref) => () async {
+          final session = ref.read(firebaseSessionProvider);
+          final cloudUid = session.cloudUid ?? session.uid;
+          if (cloudUid != null) {
+            try {
+              await cancelBackgroundDownloads(cloudUid);
+            } catch (_) {
+              // Account change remains available if native cancellation fails.
+            }
+          }
+          await ref
+              .read(playerViewModelProvider.notifier)
+              .closeForAccountChange();
+        },
       ),
       accountScopeProvider.overrideWith((ref) {
         final session = ref.watch(firebaseSessionProvider);

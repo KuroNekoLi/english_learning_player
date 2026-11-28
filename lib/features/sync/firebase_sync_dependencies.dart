@@ -16,6 +16,7 @@ import 'data/firebase_library_sync.dart';
 import '../progress/progress_dependencies.dart';
 import '../progress/services/progress_sync_coordinator.dart';
 import 'data/firebase_material_transport.dart';
+import 'data/background_download_port.dart';
 import 'data/firebase_progress_transport.dart';
 import 'data/firebase_subtitle_sync.dart';
 import 'data/firebase_standalone_subtitle_sync.dart';
@@ -135,6 +136,7 @@ final firebaseSyncRuntimeProvider = FutureProvider<FirebaseSyncRuntime?>((
       transport: transport,
       repository: repository,
       mediaStore: files,
+      backgroundDownloads: createBackgroundDownloadPort(),
     ),
     consent: consent,
     repository: repository,

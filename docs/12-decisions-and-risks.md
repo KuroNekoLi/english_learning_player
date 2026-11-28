@@ -43,7 +43,7 @@
 | ADR-036 | ACCEPTED | 首頁顯示最近播放教材與本機續播點；已同意雲端同步的帳號在前景背景循環派送進度 outbox。衝突以 canonical server revision 排序，舊 revision 保留候選供使用者決定 | 不用裝置時間或位置大小判勝負；連線時最後成功提交的 revision 是 canonical，離線/競爭寫入因 baseRevision 過期成為候選，使用者選擇後以新 revision 提交。同步/下載不對正在播放的 session seek。Firebase 真實兩裝置交錯測試待具備兩端登入環境。 |
 | ADR-037 | ACCEPTED（視覺基線）／OPEN（發布驗收） | Editorial Reader v1.0 全平台共用 Theme、語意 Tokens、離線字型與共用元件 | 使用者已回報人工驗證完成；完整平台建置、無障礙、既有 T-FOLDER-08 及 Figma 同步仍待驗。見 [WP-22 交棒](agent/wp-22-editorial-handoff.md)。 |
 | ADR-040 | ACCEPTED | WP-19 查詞快取以帳號本機 `dictionary_words` 作 SSOT；有效命中永久使用本機資料，不因 TTL 自動呼叫 API | API 只在 miss 或本機 JSON/DTO 損壞時回源並修復同一 SQLite row；`last_lookup_at_ms` 僅供最近讀取記錄。無新 schema、無記憶體資料副本、無雲端快取同步。來源更新需明確刷新能力，當前未提供。 |
-| ADR-043 | PROPOSED | 「立即同步」可返回設定頁；頁面離開後 App 仍在執行時繼續。App 關閉期間若要傳輸，採平台原生持久工作 | 本次移除同步中的返回攔截，並以 ViewModel keep-alive 保持已啟動工作；iOS/Android OS 背景下載尚未實作。Android 評估 WorkManager/前景工作；iOS 評估 Background URLSession；需保留 outbox、帳號隔離與 SHA-256 驗證，依 docs/06-cloud-sync.md 驗收。 |
+| ADR-043 | ACCEPTED | 「立即同步」可返回設定頁；App 暫停或系統回收時，Android/iOS 以平台可恢復下載承接已授權媒體，回到前景後再通過身分/同意與完整性驗證入庫 | `background_downloader 9.6.6` Adapter：Android WorkManager、iOS background URLSession；原生 worker 僅寫入 App 私有暫存。保留 UID/同步同意、SHA-256、MIME、大小及 repository 發布檢查。OS 配額、網路與電量會影響排程；Android force-stop 與 iOS 使用者 force-quit 不保證續傳。真機生命週期驗收見 [WP-29 交棒](agent/wp-29-background-download-handoff.md)。 |
 
 ## Stage 1 決策細節（2026-11-10）
 
@@ -262,15 +262,15 @@
 - 決策者：使用者；日期：2026-11-28。
 
 ### ADR-043 — 手動同步返回與 OS 背景下載
-狀態：PROPOSED（返回設定頁已實作；App 關閉期間原生傳輸待獨立工作包）
+狀態：ACCEPTED（使用者要求 Android/iOS 在系統暫停或終止 App 後盡可能繼續下載；實作由 WP-29 追蹤）
 
 - 帳號頁的返回不應被網路工作鎖住。同步開始後保留 ViewModel 至動作結束，讓 route pop 不會 dispose 正在執行的同步；本機 outbox 是重啟後恢復的唯一工作來源，不在記憶體內當 SSOT。
-- 此修正只保證 App process 尚能執行時頁面可返回且工作繼續。現有 Dart HTTP/Storage client 不會在 App process 被 OS 暫停或終止時持續傳輸；App 下次回到前景再從 outbox 恢復。
-- 建議 Android 以唯一 WorkManager 任務承接 durable outbox，使用者主動的大量下載若需立即開始，評估長時間 foreground worker/通知或 User-Initiated Data Transfer；worker 仍可由 OS 中止並重試。
-- 建議 iOS 將 Storage object download 改接固定 identifier 的 background URLSession，將 transfer ID、owner scope 與暫存目的地持久化，App delegate 重啟時重建 session，再驗 SHA-256 並透過 Repository 原子發布。系統因資源回收可重啟 App 接續；使用者 force quit 會取消工作。BGProcessingTask 只用於系統可延後的補同步，不作按鈕操作的即時保證。
-- 不得讓原生 worker 接收未驗證的絕對檔案路徑、略過 Firebase Auth/裝置同意、跨 UID 使用暫存檔或直接改寫 UI 專用資料。須測試重複排程、App 重啟、帳號切換、撤回同意、網路中斷、hash 不符與取消後重試。
+- Android/iOS 使用 `background_downloader 9.6.6` 作為原生傳輸 Adapter：Android 持久 WorkManager + `TransferHint.largeFile`，iOS background URLSession。Dart 的 `CloudMaterialDownloadService` 保留身分/同意檢查、路徑驗證、hash/MIME/大小驗證及 MediaStore 原子發布；Adapter 只寫入 app-private staging file。
+- Flutter 初始化不自動重排所有孤兒任務；下載服務先通過目前 UID 與裝置同意檢查，然後以 UID/material/hash stable task ID 取得或啟動工作。退出帳號或撤回同意時按雲端 UID group 取消工作。系統完成下載而 App 尚未恢復時，檔案留在私有暫存；App 下次同步才驗證並發布到教材資料庫。
+- 插件序列化工作參數時會在 App 私有持久工作記錄中保存下載 request 的短效 Firebase ID token，因為 OS 需要帶授權 header 的可恢復請求；不存 refresh token、不記錄 token。已知風險是短效 bearer token 在裝置本機 App 沙盒中可讀；安全審查需確認平台 at-rest protection、token 有效期、owner-scoped path 和登出/撤權取消。若未來要避免此風險，需由伺服器提供受限、短效且可撤銷的下載票據再另行設計，不可改成公開 Firebase download token。
+- 不得讓原生 worker 接收未驗證的絕對檔案路徑、略過 Firebase Auth/裝置同意、跨 UID 發布暫存檔或直接改寫 UI 專用資料。WP-29 測試重複重接、App 重啟、帳號切換、撤回同意、網路中斷、hash 不符、失敗重試與取消。iOS force-quit、Android force-stop 以及 OS 配額/資源回收都不承諾傳輸繼續。
 - 官方依據：[Android WorkManager 長時間工作](https://developer.android.com/develop/background-work/background-tasks/persistent/how-to/long-running)、[Apple Background URLSession](https://developer.apple.com/documentation/foundation/urlsessionconfiguration/background%28withidentifier%3A%29)、[Apple 背景下載](https://developer.apple.com/documentation/foundation/downloading-files-in-the-background)、[Apple BGProcessingTask](https://developer.apple.com/documentation/backgroundtasks/bgprocessingtask)。
-- 決策者：待使用者確認是否把 App 被關閉時繼續下載列入正式需求；日期：2026-11-28。
+- 決策者：使用者；日期：2026-11-28。
 
 ## 風險清單
 | 風險 | 嚴重度 | 失敗形態 | 降低方式 / 檢驗 |

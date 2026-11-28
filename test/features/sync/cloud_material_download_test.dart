@@ -16,6 +16,7 @@ import 'package:english_learning_player/features/player/services/material_playba
 import 'package:english_learning_player/features/progress/data/sqlite_progress_repository.dart';
 import 'package:english_learning_player/features/progress/services/progress_sync_coordinator.dart';
 import 'package:english_learning_player/features/sync/services/cloud_material_download_service.dart';
+import 'package:english_learning_player/features/sync/data/background_download_contracts.dart';
 import 'package:english_learning_player/features/sync/services/cloud_sync_coordinator.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -231,6 +232,95 @@ void main() {
     expect(await receiver.listMaterials(), isEmpty);
     expect(await receiverFiles.mediaDirectory(scope).list().toList(), isEmpty);
   });
+
+  test(
+    'native download staging is verified then removed after local publish',
+    () async {
+      final fileBytes = List<int>.from(bytes);
+      final staged = _StagedDownload(fileBytes);
+      final port = _FakeBackgroundDownloadPort(staged);
+      final transport = _BackgroundDownloadTransport(downloadTransport);
+      final nativeDownload = CloudMaterialDownloadService(
+        scope: scope,
+        identityProvider: session,
+        consentProvider: consent,
+        transport: transport,
+        repository: receiver,
+        mediaStore: AppMediaStore(storage: receiverFiles, scope: scope),
+        backgroundDownloads: port,
+      );
+
+      final material = await nativeDownload.download(metadata(scope.ownerId));
+
+      expect(material.id, 'lesson');
+      expect(port.requests, 1);
+      expect(transport.reads, 0);
+      expect(staged.disposed, isTrue);
+      expect(port.lastRequest?.group, 'owner-cloud-group');
+      expect(port.lastRequest?.url.host, 'storage.example.test');
+      expect(
+        port.lastRequest?.headers['Authorization'],
+        'Firebase short-lived',
+      );
+    },
+  );
+
+  test(
+    'native download staging is discarded when account changes mid-copy',
+    () async {
+      final staged = _StagedDownload(
+        bytes,
+        afterRead: () {
+          session.identity = const SyncIdentity('different-account');
+        },
+      );
+      final nativeDownload = CloudMaterialDownloadService(
+        scope: scope,
+        identityProvider: session,
+        consentProvider: consent,
+        transport: _BackgroundDownloadTransport(downloadTransport),
+        repository: receiver,
+        mediaStore: AppMediaStore(storage: receiverFiles, scope: scope),
+        backgroundDownloads: _FakeBackgroundDownloadPort(staged),
+      );
+
+      await expectLater(
+        nativeDownload.download(metadata(scope.ownerId)),
+        throwsA(isA<SyncFailure>()),
+      );
+      expect(staged.disposed, isTrue);
+      expect(await receiver.listMaterials(), isEmpty);
+    },
+  );
+
+  test(
+    'oversized native response is bounded and staging is discarded',
+    () async {
+      final staged = _StagedDownload([...bytes, 5]);
+      final nativeDownload = CloudMaterialDownloadService(
+        scope: scope,
+        identityProvider: session,
+        consentProvider: consent,
+        transport: _BackgroundDownloadTransport(downloadTransport),
+        repository: receiver,
+        mediaStore: AppMediaStore(storage: receiverFiles, scope: scope),
+        backgroundDownloads: _FakeBackgroundDownloadPort(staged),
+      );
+
+      await expectLater(
+        nativeDownload.download(metadata(scope.ownerId)),
+        throwsA(
+          isA<SyncFailure>().having(
+            (error) => error.code,
+            'code',
+            'download_integrity_mismatch',
+          ),
+        ),
+      );
+      expect(staged.disposed, isTrue);
+      expect(await receiver.listMaterials(), isEmpty);
+    },
+  );
 }
 
 final class _DownloadTransport implements CloudMaterialDownloadTransport {
@@ -249,4 +339,78 @@ final class _DownloadTransport implements CloudMaterialDownloadTransport {
     yield bytes;
     afterBytes?.call();
   }
+}
+
+final class _BackgroundDownloadTransport
+    implements
+        CloudMaterialDownloadTransport,
+        BackgroundCloudMaterialDownloadTransport {
+  _BackgroundDownloadTransport(this.delegate);
+
+  final _DownloadTransport delegate;
+  int reads = 0;
+
+  @override
+  Future<BackgroundDownloadRequest> backgroundDownloadRequest({
+    required String uid,
+    required String materialId,
+    required String sha256,
+    required String extension,
+    required String storagePath,
+  }) async => BackgroundDownloadRequest(
+    taskId: 'stable-task-id',
+    group: 'owner-cloud-group',
+    url: Uri.https('storage.example.test', '/$storagePath'),
+    headers: const {'Authorization': 'Firebase short-lived'},
+    filename: 'asset.$extension',
+    directory: 'pending/$uid',
+  );
+
+  @override
+  Stream<List<int>> readAudio({
+    required String uid,
+    required String storagePath,
+  }) {
+    reads++;
+    return delegate.readAudio(uid: uid, storagePath: storagePath);
+  }
+}
+
+final class _FakeBackgroundDownloadPort implements BackgroundDownloadPort {
+  _FakeBackgroundDownloadPort(this.staged);
+
+  final _StagedDownload staged;
+  int requests = 0;
+  BackgroundDownloadRequest? lastRequest;
+
+  @override
+  Future<BackgroundDownloadedFile> download(
+    BackgroundDownloadRequest request, {
+    void Function(double progress)? onProgress,
+  }) async {
+    requests++;
+    lastRequest = request;
+    onProgress?.call(1);
+    return staged;
+  }
+
+  @override
+  Future<void> cancelOwner(String ownerUid) async {}
+}
+
+final class _StagedDownload implements BackgroundDownloadedFile {
+  _StagedDownload(this.bytes, {this.afterRead});
+
+  final List<int> bytes;
+  final void Function()? afterRead;
+  bool disposed = false;
+
+  @override
+  Stream<List<int>> openRead() async* {
+    yield bytes;
+    afterRead?.call();
+  }
+
+  @override
+  Future<void> dispose() async => disposed = true;
 }

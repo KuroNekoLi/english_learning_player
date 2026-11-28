@@ -1,11 +1,12 @@
 import 'dart:convert';
 
-import 'package:crypto/crypto.dart';
+import 'package:crypto/crypto.dart' as crypto;
 import 'package:uuid/uuid.dart';
 
 import '../../../core/sync/sync_contracts.dart';
 import '../../auth/data/firebase_identity_session.dart';
 import '../../../core/firebase/firebase_endpoint.dart';
+import 'background_download_contracts.dart';
 
 final class FirebaseStorageObjects {
   const FirebaseStorageObjects(this.endpoint, this.session, this.http);
@@ -104,7 +105,7 @@ final class FirebaseStorageObjects {
     }
 
     var length = 0;
-    final digest = await sha256
+    final digest = await crypto.sha256
         .bind(
           readObject(uid, path).map((chunk) {
             length += chunk.length;
@@ -138,6 +139,42 @@ final class FirebaseStorageObjects {
     );
     await http.requireSuccess(response);
     yield* http.read(response);
+  }
+
+  Future<BackgroundDownloadRequest> backgroundDownloadRequest({
+    required String uid,
+    required String materialId,
+    required String sha256,
+    required String extension,
+    required String path,
+  }) async {
+    if (!path.startsWith('users/$uid/') ||
+        !RegExp(r'^[a-f0-9]{64}$').hasMatch(sha256)) {
+      throw const SyncFailure(
+        SyncFailureKind.permissionDenied,
+        'invalid_owner_path',
+      );
+    }
+    final requestId = crypto.sha256
+        .convert('$uid|$materialId|$sha256'.codeUnits)
+        .toString();
+    final uidHash = crypto.sha256.convert(uid.codeUnits).toString();
+    final requestUid = session.uid;
+    if (requestUid == null) {
+      throw const SyncFailure(
+        SyncFailureKind.unauthenticated,
+        'firebase_sign_in_required',
+      );
+    }
+    final token = await session.tokenFor(requestUid);
+    return BackgroundDownloadRequest(
+      taskId: 'elp-$requestId',
+      group: 'elp-cloud-$uidHash',
+      url: endpoint.storage(object: path, query: const {'alt': 'media'}),
+      headers: {'Authorization': 'Firebase $token'},
+      filename: '$requestId.$extension',
+      directory: 'elp-cloud-downloads/$uidHash',
+    );
   }
 
   Future<void> putSubtitleObject({

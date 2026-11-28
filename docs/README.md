@@ -8,6 +8,8 @@
 
 > 2026-11-27：新增產品功能盤點及競品研究；下一功能優先候選為每日智慧複習，完成後再研究與實作成熟競品的 AI 能力。此為產品研究及開發意向，尚非核准工作包。
 
+> 2026-11-28：新增 WP-29 原生背景下載，Android WorkManager 與 iOS background URLSession 只處理已同意的雲端媒體下載；OS 實機生命週期驗收依交棒文件追蹤。
+
 ## 文件地圖與閱讀順序
 
 | 文件 | 唯一責任 | 主要讀者 |
@@ -53,3 +55,4 @@
 - [WP-23 交棒](agent/wp-23-handoff.md) 記錄播放紀錄、教材卡字幕軌摘要及字幕分類行為與驗收。
 - [WP-24 單字庫多段原句與回填](agent/wp-24-multi-context-handoff.md) 記錄逐帳號字幕掃描、本機回填、append-only 雲端同步與唯讀規則。
 - [WP-28 本機資料權威與 Repository 收斂](agent/wp-28-local-data-ssot.md) 記錄資料來源、同步投影、持久化邊界與驗收。
+- [WP-29 原生背景下載](agent/wp-29-background-download-handoff.md) 記錄 Android/iOS 原生下載 Adapter、權限與同意邊界、測試和實機驗收狀態。

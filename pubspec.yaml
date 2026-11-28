@@ -52,6 +52,7 @@ dependencies:
   flutter_secure_storage: ^11.2.0
   flutter_tts: ^4.2.5
   shared_preferences: ^2.5.3
+  background_downloader: 9.6.6
 dev_dependencies:
   flutter_test:
     sdk: flutter

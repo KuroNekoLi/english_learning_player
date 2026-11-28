@@ -75,10 +75,11 @@ Web 與原生版共用教材佇列、Firestore 資料格式、Storage 路徑和 
 ### 手動同步離開頁面與 OS 背景傳輸
 
 - 使用者在「帳號與同步」按「立即同步」後，可返回教材庫。返回只離開設定頁；本機 durable outbox 保留待辦，根層 `SyncLanding` 和同步 ViewModel 在 App 仍執行時繼續派送，不因 route dispose 而取消。
-- 目前 Flutter Firebase REST 傳輸不是 OS 背景工作。App 進入背景時，作業系統可能暫停 Dart isolate；強制關閉後只保證待辦留在本機，下一次啟動/回到前景再續傳，不能保證關閉期間完成下載。
-- Android 建議以 WorkManager 排程可重試工作；使用者剛要求的大型傳輸若需持續執行，需評估長時間 foreground worker／持續通知或 User-Initiated Data Transfer，並遵守系統執行時間與工作配額。這些原生工作尚未實作。[Android WorkManager 長時間工作](https://developer.android.com/develop/background-work/background-tasks/persistent/how-to/long-running)、[Android 背景工作選擇](https://developer.android.com/develop/background-work/background-tasks)
-- iOS 對檔案下載建議用具固定識別碼的 background `URLSession`，讓系統程序在 App 暫停或被系統終止時繼續傳輸；App 重啟時重建 session 並核對暫存檔後再匯入。使用者從多工畫面強制結束會取消傳輸，不能承諾此時仍下載。`BGProcessingTask` 受系統排程且可被中斷，不適合作為按下按鈕後即時完成的保證。[Apple Background URLSession](https://developer.apple.com/documentation/foundation/urlsessionconfiguration/background%28withidentifier%3A%29)、[Apple 背景下載](https://developer.apple.com/documentation/foundation/downloading-files-in-the-background)、[Apple BGProcessingTask](https://developer.apple.com/documentation/backgroundtasks/bgprocessingtask)
-- 原生工作需從本機帳號 scoped outbox 取得工作，沿用 UID/同意檢查、SHA-256 驗證、原子檔案發布及既有重試語意；下載完成不得繞過 Repository。這是後續工作包，不屬於本次返回按鈕修正。
+- 原生 Android/iOS 以 `background_downloader 9.6.6` 作為檔案傳輸 Adapter：Android 使用持久 WorkManager 工作，`TransferHint.largeFile` 啟用可暫停與工作時間限制後續接續；iOS 使用系統 background URLSession。這只承接已登入、已同意同步且已驗證的雲端音檔下載，不在原生 worker 內改寫 Drift 或教材狀態。
+- 工作啟動前仍由 `CloudMaterialDownloadService` 驗證 UID、雲端 owner UID、裝置同意、Storage path、媒體類型、大小與 SHA-256 格式。原生下載只寫 App 私有 Application Support 暫存；App 恢復時再由既有 MediaStore 驗 SHA-256、大小、MIME 並原子發布。使用穩定的 UID/material/hash 任務 ID 避免重複排程；已完成但尚未匯入的工作在重新整理時重接並入庫。
+- 同步同意撤回及登出會取消該雲端 UID 的原生下載工作。初始化只恢復原生追蹤，不在身分與同意確認前重排孤兒工作。登入 token 會隨系統請求保存在插件的 App 私有工作記錄中供下載重接；不保存 refresh token、不寫 log。這仍是受 OS 沙盒保護的短效 bearer token，需納入後續安全審查；重試會重新取得當前 ID token。
+- 系統終止 App 時，iOS URLSession 與 Android WorkManager 可在平台條件允許時繼續或重試。iOS 使用者從多工畫面強制結束、Android 使用者強制停止、撤銷網路/背景限制、裝置重開或 OS 配額/資源限制時，不保證持續；下次開啟 App 會重查並恢復工作。Android 長任務受 WorkManager 執行時間限制而暫停後重跑；本版不使用需要通知權限的 UIDT/前景服務，因此不宣稱無限時立即傳輸。[Android WorkManager 長時間工作](https://developer.android.com/develop/background-work/background-tasks/persistent/how-to/long-running)、[Apple Background URLSession](https://developer.apple.com/documentation/foundation/urlsessionconfiguration/background%28withidentifier%3A%29)、[Apple 背景下載](https://developer.apple.com/documentation/foundation/downloading-files-in-the-background)
+- 本機 fake 測試與平台 builds 不等於 OS 實機驗收。各平台實際暫停 App、系統終止、完成後重啟入庫、force-stop/force-quit 邊界仍要依 WP-29 的裝置步驟逐項記錄。
 
 ## 8. 教材分類、名稱與刪除同步
 

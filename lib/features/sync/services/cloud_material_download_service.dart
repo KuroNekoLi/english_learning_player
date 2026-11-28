@@ -1,6 +1,7 @@
 import '../../../core/db/account_scope.dart';
 import '../../../core/files/media_store.dart';
 import '../../../core/sync/sync_contracts.dart';
+import '../data/background_download_contracts.dart';
 import '../../library/domain/audio_import_source.dart';
 import '../../library/material_repository.dart';
 
@@ -8,6 +9,16 @@ abstract interface class CloudMaterialDownloadTransport {
   /// The adapter must authenticate the caller and read only this UID's object.
   Stream<List<int>> readAudio({
     required String uid,
+    required String storagePath,
+  });
+}
+
+abstract interface class BackgroundCloudMaterialDownloadTransport {
+  Future<BackgroundDownloadRequest> backgroundDownloadRequest({
+    required String uid,
+    required String materialId,
+    required String sha256,
+    required String extension,
     required String storagePath,
   });
 }
@@ -21,6 +32,7 @@ final class CloudMaterialDownloadService {
     required this._transport,
     required this._repository,
     required this._mediaStore,
+    this.backgroundDownloads,
   }) : _identity = identityProvider,
        _consent = consentProvider;
 
@@ -31,6 +43,7 @@ final class CloudMaterialDownloadService {
   final CloudMaterialDownloadTransport _transport;
   final CloudMaterialCacheRepository _repository;
   final MediaStore _mediaStore;
+  final BackgroundDownloadPort? backgroundDownloads;
 
   String get _ownerUid => remoteOwnerUid ?? _scope.ownerId;
 
@@ -57,51 +70,91 @@ final class CloudMaterialDownloadService {
       throw const SyncFailure(SyncFailureKind.invalidData, 'invalid_metadata');
     }
     await _checkAccess();
-    final audio = await _mediaStore.copyAndHash(
-      AudioImportSource(
-        sourceKey: metadata.materialId,
-        name: 'download.$extension',
-        openRead: () => _boundedRead(metadata, onProgress),
-      ),
-      verifyBeforePublish: (audio) async {
-        if (audio.sha256 != metadata.sha256 ||
-            audio.byteLength != metadata.byteLength ||
-            audio.mediaType != metadata.mediaType) {
-          throw const SyncFailure(
-            SyncFailureKind.invalidData,
-            'download_integrity_mismatch',
-          );
-        }
+    BackgroundDownloadedFile? backgroundFile;
+    try {
+      final transport = _transport;
+      final port = backgroundDownloads;
+      if (port != null &&
+          transport is BackgroundCloudMaterialDownloadTransport) {
+        final backgroundTransport =
+            transport as BackgroundCloudMaterialDownloadTransport;
+        final request = await backgroundTransport.backgroundDownloadRequest(
+          uid: _ownerUid,
+          materialId: metadata.materialId,
+          sha256: metadata.sha256,
+          extension: extension,
+          storagePath: metadata.storagePath,
+        );
         await _checkAccess();
-      },
-    );
-    await _checkAccess();
-    final material = await _repository.cacheCloudAudio(
-      materialId: metadata.materialId,
-      title: metadata.title,
-      cachedAt: DateTime.now().toUtc(),
-      asset: StoredAudioAsset(
-        id: metadata.assetId,
-        sha256: audio.sha256,
-        byteLength: audio.byteLength,
-        mediaType: audio.mediaType,
-        relativePath: audio.relativePath,
-      ),
-    );
-    onAudioCached?.call();
-    return material;
+        backgroundFile = await port.download(
+          request,
+          onProgress: (progress) => onProgress?.call(
+            (progress * metadata.byteLength).round(),
+            metadata.byteLength,
+          ),
+        );
+      }
+      final audio = await _mediaStore.copyAndHash(
+        AudioImportSource(
+          sourceKey: metadata.materialId,
+          name: 'download.$extension',
+          openRead: () => backgroundFile == null
+              ? _boundedRead(metadata, onProgress)
+              : _boundedReadStream(
+                  metadata,
+                  backgroundFile.openRead(),
+                  onProgress,
+                ),
+        ),
+        verifyBeforePublish: (audio) async {
+          if (audio.sha256 != metadata.sha256 ||
+              audio.byteLength != metadata.byteLength ||
+              audio.mediaType != metadata.mediaType) {
+            throw const SyncFailure(
+              SyncFailureKind.invalidData,
+              'download_integrity_mismatch',
+            );
+          }
+          await _checkAccess();
+        },
+      );
+      await _checkAccess();
+      final material = await _repository.cacheCloudAudio(
+        materialId: metadata.materialId,
+        title: metadata.title,
+        cachedAt: DateTime.now().toUtc(),
+        asset: StoredAudioAsset(
+          id: metadata.assetId,
+          sha256: audio.sha256,
+          byteLength: audio.byteLength,
+          mediaType: audio.mediaType,
+          relativePath: audio.relativePath,
+        ),
+      );
+      onAudioCached?.call();
+      return material;
+    } finally {
+      await backgroundFile?.dispose();
+    }
   }
 
   Stream<List<int>> _boundedRead(
     CloudMaterialMetadata metadata,
     void Function(int bytesDownloaded, int totalBytes)? onProgress,
+  ) => _boundedReadStream(
+    metadata,
+    _transport.readAudio(uid: _ownerUid, storagePath: metadata.storagePath),
+    onProgress,
+  );
+
+  Stream<List<int>> _boundedReadStream(
+    CloudMaterialMetadata metadata,
+    Stream<List<int>> source,
+    void Function(int bytesDownloaded, int totalBytes)? onProgress,
   ) async* {
     var length = 0;
     onProgress?.call(0, metadata.byteLength);
-    await for (final chunk in _transport.readAudio(
-      uid: _ownerUid,
-      storagePath: metadata.storagePath,
-    )) {
+    await for (final chunk in source) {
       length += chunk.length;
       if (length > metadata.byteLength) {
         throw const SyncFailure(

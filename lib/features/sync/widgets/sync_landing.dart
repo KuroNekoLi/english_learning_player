@@ -4,9 +4,11 @@ import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/db/account_database_providers.dart';
 import '../firebase_sync_dependencies.dart';
 import '../firebase_sync_view_model.dart';
 import '../sync_preference.dart';
+import '../data/background_download_port.dart';
 
 /// Keeps the first sync choice on the account screen after the sign-in route is
 /// replaced. The media runner lives with the app, independently of this screen.
@@ -103,6 +105,10 @@ final class _SyncLandingState extends ConsumerState<SyncLanding>
         WidgetsBinding.instance.addPostFrameCallback((_) => unawaited(_tick()));
       } else if (after.asData?.value == SyncPreference.disabled &&
           before?.asData?.value == SyncPreference.enabled) {
+        unawaited(
+          cancelBackgroundDownloads(ref.read(accountScopeProvider).cloudUid)
+              .catchError((_) {}),
+        );
         ref
             .read(firebaseSyncViewModelProvider.notifier)
             .clearDownloadProgress();

@@ -2,11 +2,15 @@ import '../../../core/sync/sync_contracts.dart';
 import '../../auth/data/firebase_identity_session.dart';
 import '../../../core/firebase/firebase_endpoint.dart';
 import '../services/cloud_material_download_service.dart';
+import 'background_download_contracts.dart';
 import 'firebase_documents.dart';
 import 'firebase_storage_objects.dart';
 
 final class FirebaseMaterialTransport
-    implements CloudSyncTransport, CloudMaterialDownloadTransport {
+    implements
+        CloudSyncTransport,
+        CloudMaterialDownloadTransport,
+        BackgroundCloudMaterialDownloadTransport {
   FirebaseMaterialTransport(
     FirebaseEndpoint endpoint,
     FirebaseIdentitySession session,
@@ -118,6 +122,21 @@ final class FirebaseMaterialTransport
     required String uid,
     required String storagePath,
   }) => objects.readObject(uid, storagePath);
+
+  @override
+  Future<BackgroundDownloadRequest> backgroundDownloadRequest({
+    required String uid,
+    required String materialId,
+    required String sha256,
+    required String extension,
+    required String storagePath,
+  }) => objects.backgroundDownloadRequest(
+    uid: uid,
+    materialId: materialId,
+    sha256: sha256,
+    extension: extension,
+    path: storagePath,
+  );
 
   static Never _invalidAsset() => throw const SyncFailure(
     SyncFailureKind.invalidData,
