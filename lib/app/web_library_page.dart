@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../core/db/account_database_providers.dart';
 import '../core/design_system/editorial_components.dart';
 
 import '../features/dictionary/widgets/word_bank_page.dart';
@@ -70,6 +71,7 @@ final class _WebLibraryPageState extends ConsumerState<WebLibraryPage> {
 
   @override
   Widget build(BuildContext context) {
+    final account = ref.watch(accountScopeProvider);
     final library = ref.watch(libraryViewModelProvider);
     final folders = ref.watch(libraryFoldersProvider);
     final assigned =
@@ -119,6 +121,7 @@ final class _WebLibraryPageState extends ConsumerState<WebLibraryPage> {
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 1000),
           child: LibraryMaterialList(
+            key: ValueKey(account.ownerId),
             library: library,
             heading: const EditorialPageHeading(
               eyebrow: "LISTENING LIBRARY",
@@ -137,6 +140,10 @@ final class _WebLibraryPageState extends ConsumerState<WebLibraryPage> {
             onOpenFolder: (folder) => openLibraryFolder(context, folder),
             onFolderAction: (folder, action) =>
                 handleFolderLibraryAction(context, ref, folder, action),
+            onDeleteSelected: account.ownerId == account.cloudUid
+                ? (selected) =>
+                      handleSelectedMaterialsDeletion(context, ref, selected)
+                : null,
             onMaterialAction: (material, action) =>
                 handleMaterialLibraryAction(context, ref, material, action),
             onRetryFolders: folders.hasError

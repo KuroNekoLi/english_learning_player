@@ -84,4 +84,11 @@ final class FakeLibraryFolderRepository implements LibraryFolderRepository {
     deleted.add(materialId);
     await moveMaterial(materialId, null);
   }
+
+  @override
+  Future<void> deleteMaterials(Set<String> materialIds) async {
+    for (final id in materialIds) {
+      await deleteMaterial(id);
+    }
+  }
 }

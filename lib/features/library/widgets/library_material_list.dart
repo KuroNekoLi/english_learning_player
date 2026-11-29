@@ -1,9 +1,8 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/design_system/editorial_components.dart';
-
-import 'package:flutter_riverpod/flutter_riverpod.dart';
-
+import '../../../core/design_system/editorial_tokens.dart';
 import '../../../core/sync/sync_contracts.dart';
 import '../library_folder_repository.dart';
 import '../material_repository.dart';
@@ -25,6 +24,7 @@ final class LibraryMaterialList extends StatefulWidget {
     this.onOpenFolder,
     this.onFolderAction,
     this.onMaterialAction,
+    this.onDeleteSelected,
     this.onRetryFolders,
     this.heading,
     this.emptyMessage = '目前沒有教材',
@@ -42,6 +42,7 @@ final class LibraryMaterialList extends StatefulWidget {
   final ValueChanged<LibraryFolder>? onOpenFolder;
   final void Function(LibraryFolder, LibraryItemAction)? onFolderAction;
   final void Function(LearningMaterial, LibraryItemAction)? onMaterialAction;
+  final Future<bool> Function(List<LearningMaterial>)? onDeleteSelected;
   final VoidCallback? onRetryFolders;
   final String emptyMessage;
   final Widget? heading;
@@ -54,9 +55,11 @@ final class LibraryMaterialList extends StatefulWidget {
 
 final class _LibraryMaterialListState extends State<LibraryMaterialList> {
   bool _selecting = false;
+  bool _deleting = false;
   final Set<String> _selectedMaterialIds = {};
 
   void _toggleSelection(LearningMaterial material) {
+    if (_deleting) return;
     setState(() {
       if (!_selectedMaterialIds.add(material.id)) {
         _selectedMaterialIds.remove(material.id);
@@ -76,6 +79,25 @@ final class _LibraryMaterialListState extends State<LibraryMaterialList> {
       _selecting = false;
       _selectedMaterialIds.clear();
     });
+  }
+
+  @override
+  void didUpdateWidget(covariant LibraryMaterialList oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.library.hasValue) {
+      _selectedMaterialIds.retainAll(widget.materials.map((item) => item.id));
+    }
+  }
+
+  Future<void> _deleteSelection(List<LearningMaterial> materials) async {
+    final delete = widget.onDeleteSelected;
+    if (_deleting || delete == null || materials.isEmpty) return;
+    setState(() => _deleting = true);
+    try {
+      if (await delete(materials) && mounted) _stopSelection();
+    } finally {
+      if (mounted) setState(() => _deleting = false);
+    }
   }
 
   @override
@@ -145,16 +167,45 @@ final class _LibraryMaterialListState extends State<LibraryMaterialList> {
             itemBuilder: (context, index) => _itemAt(index, pendingDownloads),
           );
     if (!_selecting) return list;
+    final selected = widget.materials
+        .where((item) => _selectedMaterialIds.contains(item.id))
+        .toList(growable: false);
     return Column(
       children: [
         Material(
           color: Theme.of(context).colorScheme.secondaryContainer,
-          child: ListTile(
-            dense: true,
-            title: Text('已選取 ${_selectedMaterialIds.length} 個教材'),
-            trailing: TextButton(
-              onPressed: _stopSelection,
-              child: const Text('完成'),
+          child: SizedBox(
+            width: double.infinity,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(
+                horizontal: EditorialSpacing.lg,
+              ),
+              child: Wrap(
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: EditorialSpacing.sm,
+                children: [
+                  Text('已選取 ${selected.length} 個教材'),
+                  Wrap(
+                    children: [
+                      if (widget.onDeleteSelected != null)
+                        TextButton(
+                          style: TextButton.styleFrom(
+                            foregroundColor: EditorialColors.of(context).error,
+                          ),
+                          onPressed: _deleting || selected.isEmpty
+                              ? null
+                              : () => _deleteSelection(selected),
+                          child: const Text('刪除所選'),
+                        ),
+                      TextButton(
+                        onPressed: _deleting ? null : _stopSelection,
+                        child: const Text('完成'),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
             ),
           ),
         ),
@@ -279,7 +330,7 @@ final class _LibraryMaterialListState extends State<LibraryMaterialList> {
         .firstOrNull,
     selecting: _selecting,
     selected: _selectedMaterialIds.contains(material.id),
-    onSelected: () => _toggleSelection(material),
+    onSelected: _deleting ? null : () => _toggleSelection(material),
     onAction: (action) {
       if (action == LibraryItemAction.multiSelect) {
         _startSelection(material);
@@ -307,7 +358,7 @@ final class _MaterialTile extends StatelessWidget {
   final CloudDownloadProgress? downloadProgress;
   final bool selecting;
   final bool selected;
-  final VoidCallback onSelected;
+  final VoidCallback? onSelected;
   final ValueChanged<LibraryItemAction> onAction;
   final VoidCallback onTap;
 
@@ -317,7 +368,11 @@ final class _MaterialTile extends StatelessWidget {
       onTap: onTap,
       minVerticalPadding: 12,
       leading: selecting
-          ? Checkbox(value: selected, onChanged: (_) => onSelected())
+          ? Checkbox(
+              value: selected,
+              semanticLabel: material.title,
+              onChanged: onSelected == null ? null : (_) => onSelected!(),
+            )
           : _leading(context),
       title: Text(material.title),
       subtitle: Text(

@@ -1,9 +1,8 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../core/db/account_database_providers.dart';
 import '../core/design_system/editorial_components.dart';
-
-import 'package:flutter_riverpod/flutter_riverpod.dart';
-
 import '../features/dictionary/widgets/word_bank_page.dart';
 import '../features/bookmarks/bookmarks_page.dart';
 import '../core/platform/folder_access_gateway.dart';
@@ -143,6 +142,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
 
   @override
   Widget build(BuildContext context) {
+    final account = ref.watch(accountScopeProvider);
     final library = ref.watch(libraryViewModelProvider);
     final folderSource = ref.watch(folderSourceViewModelProvider);
     final folders = ref.watch(libraryFoldersProvider);
@@ -223,6 +223,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
             children: [
               Expanded(
                 child: LibraryMaterialList(
+                  key: ValueKey(account.ownerId),
                   library: library,
                   heading: const EditorialPageHeading(
                     eyebrow: "LISTENING LIBRARY",
@@ -246,6 +247,13 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                   onOpenFolder: (folder) => openLibraryFolder(context, folder),
                   onFolderAction: (folder, action) =>
                       handleFolderLibraryAction(context, ref, folder, action),
+                  onDeleteSelected: account.ownerId == account.cloudUid
+                      ? (selected) => handleSelectedMaterialsDeletion(
+                          context,
+                          ref,
+                          selected,
+                        )
+                      : null,
                   onMaterialAction: (material, action) =>
                       handleMaterialLibraryAction(
                         context,

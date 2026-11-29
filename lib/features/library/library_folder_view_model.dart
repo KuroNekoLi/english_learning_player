@@ -86,6 +86,20 @@ final class LibraryFolderViewModel extends AsyncNotifier<List<LibraryFolder>> {
     expectedOwner: item.ownerId,
   );
 
+  Future<void> deleteMaterials(List<LearningMaterial> items) async {
+    final scope = ref.read(accountScopeProvider);
+    if (items.isEmpty ||
+        scope.ownerId != scope.cloudUid ||
+        items.any((item) => item.ownerId != scope.ownerId)) {
+      return;
+    }
+    await _write(
+      (repository) =>
+          repository.deleteMaterials({for (final item in items) item.id}),
+      expectedOwner: scope.ownerId,
+    );
+  }
+
   Future<void> _write(
     Future<void> Function(LibraryFolderRepository) action, {
     String? expectedOwner,

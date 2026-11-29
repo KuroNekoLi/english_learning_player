@@ -173,19 +173,78 @@ void main() {
       hasLength(1),
     );
   });
+  test(
+    'bulk deletion queues only selected materials in the active account',
+    () async {
+      final db = LocalDatabase(NativeDatabase.memory());
+      addTearDown(db.close);
+      final scope = AccountScope('owner');
+      final folders = SqliteLibraryFolderRepository(scope, db);
+      final materials = SqliteMaterialRepository(scope: scope, database: db);
+      final other = SqliteMaterialRepository(
+        scope: AccountScope('other-owner'),
+        database: db,
+      );
+      final changes = SqliteLibraryChanges(db, scope.ownerId);
+      await _insert(materials, id: 'first');
+      await _insert(materials, id: 'second');
+      await _insert(materials, id: 'third');
+      await _insert(other, id: 'other');
+
+      await expectLater(
+        folders.deleteMaterials({'first', 'other'}),
+        throwsStateError,
+      );
+      expect(await materials.listMaterials(), hasLength(3));
+      expect(await changes.read(pendingOnly: true), isEmpty);
+
+      await folders.deleteMaterials({'first', 'second'});
+      expect((await materials.listMaterials()).single.id, 'third');
+      expect((await other.listMaterials()).single.id, 'other');
+      final pending = await changes.read(pendingOnly: true);
+      expect(
+        pending.map((change) => change.id),
+        unorderedEquals(['first', 'second']),
+      );
+      expect(
+        pending.every(
+          (change) =>
+              change.field == LibraryField.materialDeleted &&
+              change.value == '1',
+        ),
+        isTrue,
+      );
+      expect(
+        await db.customSelect('SELECT id FROM materials').get(),
+        hasLength(4),
+      );
+      expect(
+        await db.customSelect('SELECT id FROM media_assets').get(),
+        hasLength(2),
+      );
+
+      await folders.deleteMaterials({'first', 'second'});
+      expect(
+        (await changes.read(pendingOnly: true)).map((change) => change.opId),
+        orderedEquals(pending.map((change) => change.opId)),
+      );
+    },
+  );
 }
 
-Future<void> _insert(SqliteMaterialRepository repository) =>
-    repository.insertAudio(
-      asset: const StoredAudioAsset(
-        id: 'asset',
-        sha256: 'hash',
-        byteLength: 10,
-        mediaType: 'audio/mpeg',
-        relativePath: 'media/lesson.mp3',
-      ),
-      sourceKey: 'lesson-source',
-      title: 'Lesson',
-      materialId: 'lesson',
-      createdAt: DateTime.utc(2026),
-    );
+Future<void> _insert(
+  SqliteMaterialRepository repository, {
+  String id = 'lesson',
+}) => repository.insertAudio(
+  asset: const StoredAudioAsset(
+    id: 'asset',
+    sha256: 'hash',
+    byteLength: 10,
+    mediaType: 'audio/mpeg',
+    relativePath: 'media/lesson.mp3',
+  ),
+  sourceKey: '$id-source',
+  title: 'Lesson',
+  materialId: id,
+  createdAt: DateTime.utc(2026),
+);

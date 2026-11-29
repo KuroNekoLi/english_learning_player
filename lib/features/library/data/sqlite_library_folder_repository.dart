@@ -184,6 +184,20 @@ final class SqliteLibraryFolderRepository implements LibraryFolderRepository {
   Future<void> deleteMaterial(String materialId) =>
       _editMaterial(materialId, LibraryField.materialDeleted, '1');
 
+  @override
+  Future<void> deleteMaterials(Set<String> materialIds) =>
+      _database.transaction(() async {
+        if (materialIds.isEmpty) return;
+        final structure = await _structure();
+        final activeIds = materialIds.difference(structure.removedMaterials);
+        if (!(await _localIds()).containsAll(activeIds)) {
+          throw StateError('Material unavailable');
+        }
+        for (final id in activeIds) {
+          await _changes.edit(LibraryField.materialDeleted, id, '1');
+        }
+      });
+
   Future<void> _editMaterial(String id, LibraryField field, String value) =>
       _database.transaction(() async {
         await _requireMaterial(await _structure(), id);

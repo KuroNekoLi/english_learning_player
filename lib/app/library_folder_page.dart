@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../core/db/account_database_providers.dart';
 import '../features/library/library_folder_repository.dart';
 import '../features/library/library_folder_view_model.dart';
 import '../features/library/library_view_model.dart';
@@ -108,6 +109,7 @@ final class _LibraryFolderPageState extends ConsumerState<LibraryFolderPage> {
 
   @override
   Widget build(BuildContext context) {
+    final account = ref.watch(accountScopeProvider);
     final provider = folderMaterialsProvider(widget.folder.id);
     final materials = ref.watch(provider);
     final folders = ref.watch(libraryFoldersProvider);
@@ -141,6 +143,7 @@ final class _LibraryFolderPageState extends ConsumerState<LibraryFolderPage> {
         ],
       ),
       body: LibraryMaterialList(
+        key: ValueKey(account.ownerId),
         library: materials,
         materials: materials.value ?? const [],
         gridMode: false,
@@ -153,6 +156,10 @@ final class _LibraryFolderPageState extends ConsumerState<LibraryFolderPage> {
         emptyMessage: '此資料夾尚無教材',
         onFolderAction: (folder, action) =>
             handleFolderLibraryAction(context, ref, folder, action),
+        onDeleteSelected: account.ownerId == account.cloudUid
+            ? (selected) =>
+                  handleSelectedMaterialsDeletion(context, ref, selected)
+            : null,
         onMaterialAction: (material, action) => handleMaterialLibraryAction(
           context,
           ref,
