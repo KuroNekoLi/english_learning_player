@@ -106,4 +106,5 @@ Web 與原生版共用教材佇列、Firestore 資料格式、Storage 路徑和 
 - 舊收藏仍放在 `users/{uid}/wordBank/{word}`；每段原句另放 `users/{uid}/wordContexts/{contextId}`，context 文件 append-only。其 ID 是 `OriginalWordContext.dedupeKey` 的 SHA-256；REST create-only 重試需讀回並比對 owner、詞、ID 與 payload，不能覆寫衝突文件。
 - context payload 只含原句快照、翻譯、教材引用和 offset 修正後的音訊毫秒區間；字幕原始 bytes/cue 仍遵守原教材同步規則，不新增遠端字幕文字索引。新資料以 owner UID 路徑保存。
 - owner 拉取收藏後，以該 owner 本機字幕軌掃描已存詞，將其他命中句排入 contexts 待送表。字幕 track/cue 變更版本會在下次同步重新掃描，即使沒有 wordBank outbox；同一 cue 冪等去重。先有單字或先有字幕都可補配。
+- 單字庫同步會對已有例句的教材核對遠端字幕。遠端字幕的語言、雜湊和版本確認後，以同一教材的最新例句取代顯示中的舊快照，包含只有中文翻譯更動，或新版已無該字的情況。帳號本機快取保存最近驗證結果，未下載音檔與唯讀帳號也能更新。既有 Firestore 例句是發現教材的相容來源。
 - 有 `elpReadOnlyOwnerUid` claim 的 reader 使用 claim 指定的 owner 路徑讀取 context，但不發布其本機補配。Rules 必須先部署才可啟用新同步；未更新 Rules 的正式環境可能拒絕新增 context。生產資料回填僅能由已同意同步的可寫 owner 裝置執行，且需本機具備對應字幕軌。詳見 [WP-24](agent/wp-24-multi-context-handoff.md)。

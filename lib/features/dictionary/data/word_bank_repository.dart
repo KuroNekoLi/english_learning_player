@@ -13,6 +13,7 @@ import '../domain/word.dart';
 import 'dictionary_repository.dart';
 import 'mapper/word_mapper.dart';
 import 'model/word_response_dto.dart';
+import 'sqlite_word_context_projection.dart';
 
 typedef WordBankChange = ({
   String word,
@@ -36,7 +37,60 @@ final class WordBankRepository {
   final LocalDatabase _database;
   final String ownerId;
 
+  SqliteWordContextProjection get _remoteProjections =>
+      SqliteWordContextProjection(_database, ownerId);
+
   Future<List<SavedDictionaryWord>> list() => _database.transaction(() async {
+    final saved = await _snapshotEntries();
+    if (saved.isEmpty) return saved;
+    final projections = await _remoteProjections.load();
+    if (projections.isEmpty) return saved;
+    return [
+      for (final entry in saved)
+        SavedDictionaryWord(
+          word: entry.word,
+          originalContexts: [
+            for (final context in entry.originalContexts)
+              if (!projections.containsKey(context.materialId)) context,
+            for (final projection in projections.values)
+              ...?projection.contexts[normalizeOriginalContextWord(entry.key)],
+          ],
+        ),
+    ];
+  });
+
+  Future<
+    ({
+      List<SavedDictionaryWord> snapshots,
+      Map<String, WordContextProjection> projections,
+    })
+  >
+  remoteContextInputs() => _database.transaction(
+    () async => (
+      snapshots: await _snapshotEntries(),
+      projections: await _remoteProjections.load(),
+    ),
+  );
+
+  Future<void> replaceRemoteContexts(
+    String materialId,
+    String subtitleVersion,
+    String inputKey,
+    Map<String, List<OriginalWordContext>> contexts,
+  ) => _remoteProjections.replace(
+    materialId,
+    subtitleVersion,
+    inputKey,
+    contexts,
+  );
+
+  Future<bool> hasRemoteContextProjection(String payload) async {
+    final context = OriginalWordContext.tryParse(jsonDecode(payload));
+    return context != null &&
+        await _remoteProjections.contains(context.materialId);
+  }
+
+  Future<List<SavedDictionaryWord>> _snapshotEntries() async {
     final rows = await _database.customSelect('''
       SELECT word, payload_json FROM dictionary_saved_words
       WHERE payload_json != '' ORDER BY saved_at_ms DESC, word ASC
@@ -52,7 +106,7 @@ final class WordBankRepository {
           contexts[row.read<String>('word')] ?? const [],
         ),
     ];
-  });
+  }
 
   Future<void> save(Word word, {OriginalWordContext? context}) =>
       _database.transaction(() async {

@@ -113,6 +113,7 @@ final firebaseSyncRuntimeProvider = FutureProvider<FirebaseSyncRuntime?>((
       local: wordBank,
       consent: consent,
       readOnly: session.isReadOnly,
+      subtitles: subtitles,
     ),
     transport: transport,
     coordinator: session.isReadOnly

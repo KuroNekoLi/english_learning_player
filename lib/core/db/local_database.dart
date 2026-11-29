@@ -10,7 +10,7 @@ class LocalDatabase extends GeneratedDatabase {
   LocalDatabase(super.executor);
 
   @override
-  int get schemaVersion => 18;
+  int get schemaVersion => 19;
 
   @override
   Iterable<TableInfo<Table, Object?>> get allSchemaEntities => const [];
@@ -81,6 +81,7 @@ class LocalDatabase extends GeneratedDatabase {
       await _createStandaloneSubtitleFilesSchema();
       await _createFolderImportChoicesSchema();
       await _createPlaybackHistoryVisibilitySchema();
+      await _createRemoteWordContextSchema();
     },
     onUpgrade: (migrator, from, to) async {
       if (from < 2) await _createSubtitleSchema();
@@ -109,6 +110,7 @@ class LocalDatabase extends GeneratedDatabase {
       if (from < 16) await _createStandaloneSubtitleFilesSchema();
       if (from < 17) await _createFolderImportChoicesSchema();
       if (from < 18) await _createPlaybackHistoryVisibilitySchema();
+      if (from < 19) await _createRemoteWordContextSchema();
     },
     beforeOpen: (details) async {
       await customStatement('PRAGMA foreign_keys = ON');
@@ -280,6 +282,17 @@ class LocalDatabase extends GeneratedDatabase {
       revision INTEGER NOT NULL DEFAULT 0,
       pending INTEGER NOT NULL DEFAULT 0,
       op_id TEXT NOT NULL DEFAULT ''
+    )
+  ''');
+
+  Future<void> _createRemoteWordContextSchema() => customStatement('''
+    CREATE TABLE IF NOT EXISTS dictionary_remote_context_projections (
+      owner_id TEXT NOT NULL,
+      material_id TEXT NOT NULL,
+      subtitle_version TEXT NOT NULL,
+      input_key TEXT NOT NULL,
+      payload_json TEXT NOT NULL,
+      PRIMARY KEY (owner_id, material_id)
     )
   ''');
 

@@ -658,6 +658,59 @@ void main() {
         downloaded.id,
       );
       expect(previousTracks, hasLength(2));
+      final ownerWords = WordBankRepository(senderDb, ownerId: uid);
+      await ownerWords.save(
+        const Word(
+          word: 'cloud',
+          pronunciations: WordPronunciations(),
+          entries: [],
+        ),
+      );
+      await FirebaseWordBankSync(
+        uid: uid,
+        documents: sending.documents,
+        local: ownerWords,
+        consent: consent,
+        readOnly: false,
+      ).run(refresh: false);
+      final wordsDb = LocalDatabase(NativeDatabase.memory());
+      addTearDown(wordsDb.close);
+      final wordsOnly = WordBankRepository(
+        wordsDb,
+        ownerId: 'word-reader-cache',
+      );
+      final readerWordsSync = FirebaseWordBankSync(
+        uid: uid,
+        documents: receiving.documents,
+        local: wordsOnly,
+        consent: consent,
+        readOnly: true,
+        subtitles: receivingSubtitles,
+      );
+      await readerWordsSync.run(refresh: true);
+      expect(
+        (await wordsOnly.list()).single.originalContexts.single.translations,
+        ['雲端字幕'],
+      );
+      await subtitleImport.importBilingualBytes(
+        ownerId: uid,
+        materialId: downloaded.id,
+        sourceName: 'synthetic-bilingual.srt',
+        bytes: utf8.encode(
+          '1\n00:00:00,300 --> 00:00:03,500\nCloud sentence\n新版譯文。\n',
+        ),
+        manual: true,
+        revision: 2,
+        offsetMs: 100,
+      );
+      await publishingSubtitles.publish(downloaded.id);
+      await readerWordsSync.run(refresh: true);
+      final translated =
+          (await wordsOnly.list()).single.originalContexts.single;
+      expect(translated.english, 'Cloud sentence');
+      expect(translated.translations, ['新版譯文。']);
+      expect(await wordsOnly.pendingContexts(), isEmpty);
+
       final corrected = utf8.encode(
         '1\n00:00:01,000 --> 00:00:02,000\n'
         'A corrected line.\n這是一句修正後的字幕。\n',
@@ -669,7 +722,7 @@ void main() {
             sourceName: 'firebase-lesson.srt',
             bytes: corrected,
             manual: true,
-            revision: 2,
+            revision: 3,
           );
       await publishingSubtitles.publish(downloaded.id);
       await receivingSubtitles.download(downloaded.id);
@@ -678,13 +731,18 @@ void main() {
         downloaded.id,
       );
       expect(updatedTracks, hasLength(2));
-      expect(updatedTracks.every((track) => track.revision == 2), isTrue);
+      expect(updatedTracks.every((track) => track.revision == 3), isTrue);
       expect(updatedTracks.every((track) => track.isSelected), isTrue);
       expect(
         updatedTracks.map((track) => track.cues.single.text),
         unorderedEquals(['A corrected line.', '這是一句修正後的字幕。']),
       );
       expect(await phoneProgress.resumePosition(downloaded.id), 2400);
+      await readerWordsSync.run(refresh: true);
+      await readerWordsSync.run(refresh: true);
+      final keptWord = (await wordsOnly.list()).single;
+      expect(keptWord.word.word, 'cloud');
+      expect(keptWord.originalContexts, isEmpty);
 
       final otherEmail = 'other-$stamp@example.test';
       final otherUid = await register(otherEmail);
