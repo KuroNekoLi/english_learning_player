@@ -31,6 +31,7 @@ abstract interface class ProgressRepository {
   Future<int?> resumePosition(String materialId);
   Future<LocalPlaybackPosition?> mostRecentlyPlayed();
   Future<List<LocalPlaybackPosition>> recentlyPlayed({int limit = 100});
+  Future<void> removeLocalPlaybackHistory(Set<String> materialIds);
   Future<void> mergeRemoteCanonical({
     required ProgressCheckpoint checkpoint,
     required int revision,

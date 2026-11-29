@@ -7,6 +7,7 @@ final class FakeProgressRepository implements ProgressRepository {
   final List<ProgressCheckpoint> checkpoints = [];
   CanonicalProgress? savedCanonical;
   final Map<String, LocalPlaybackPosition> localPositions = {};
+  final Set<String> _hiddenHistory = {};
 
   @override
   Future<String> deviceId() async => device;
@@ -26,6 +27,9 @@ final class FakeProgressRepository implements ProgressRepository {
       baseRevision: savedCanonical?.revision ?? 0,
     );
     checkpoints.add(checkpoint);
+    if (state == CheckpointState.playing) {
+      _hiddenHistory.remove(stream.materialId);
+    }
     localPositions[stream.materialId] = LocalPlaybackPosition(
       materialId: stream.materialId,
       positionMs: positionMs,
@@ -47,17 +51,21 @@ final class FakeProgressRepository implements ProgressRepository {
 
   @override
   Future<LocalPlaybackPosition?> mostRecentlyPlayed() async =>
-      localPositions.values.isEmpty
-      ? null
-      : localPositions.values.reduce(
-          (a, b) => a.lastPlayedAtMs >= b.lastPlayedAtMs ? a : b,
-        );
+      (await recentlyPlayed(limit: 1)).firstOrNull;
 
   @override
   Future<List<LocalPlaybackPosition>> recentlyPlayed({int limit = 100}) async {
-    final positions = localPositions.values.toList()
-      ..sort((a, b) => b.lastPlayedAtMs.compareTo(a.lastPlayedAtMs));
+    final positions =
+        localPositions.values
+            .where((position) => !_hiddenHistory.contains(position.materialId))
+            .toList()
+          ..sort((a, b) => b.lastPlayedAtMs.compareTo(a.lastPlayedAtMs));
     return positions.take(limit).toList(growable: false);
+  }
+
+  @override
+  Future<void> removeLocalPlaybackHistory(Set<String> materialIds) async {
+    _hiddenHistory.addAll(materialIds.where(localPositions.containsKey));
   }
 
   @override

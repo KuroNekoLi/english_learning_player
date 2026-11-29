@@ -38,6 +38,11 @@ final class SqlitePlaybackResumeState {
           '''SELECT material_id, position_ms, last_played_at_ms
              FROM playback_resume_state
              WHERE owner_id = ? AND last_played_at_ms > 0
+               AND NOT EXISTS (
+                 SELECT 1 FROM playback_history_hidden AS hidden
+                 WHERE hidden.owner_id = playback_resume_state.owner_id
+                   AND hidden.material_id = playback_resume_state.material_id
+               )
              ORDER BY last_played_at_ms DESC, updated_at_ms DESC, material_id
              LIMIT ?''',
           variables: [
@@ -56,6 +61,19 @@ final class SqlitePlaybackResumeState {
       ),
     );
   }
+
+  Future<void> removeFromHistory(
+    Set<String> materialIds,
+  ) => _db.transaction(() async {
+    for (final id in materialIds) {
+      await _db.customStatement(
+        '''INSERT OR IGNORE INTO playback_history_hidden (owner_id, material_id)
+               SELECT owner_id, material_id FROM playback_resume_state
+               WHERE owner_id = ? AND material_id = ?''',
+        [_scope.ownerId, id],
+      );
+    }
+  });
 
   Future<void> recordLocal(ProgressCheckpoint checkpoint, int nowMs) async {
     final previous = await _db
@@ -106,6 +124,12 @@ final class SqlitePlaybackResumeState {
         updatedAt,
       ],
     );
+    if (checkpoint.state == CheckpointState.playing) {
+      await _db.customStatement(
+        'DELETE FROM playback_history_hidden WHERE owner_id = ? AND material_id = ?',
+        [_scope.ownerId, checkpoint.stream.materialId],
+      );
+    }
   }
 
   Future<void> applyRemoteCanonical(

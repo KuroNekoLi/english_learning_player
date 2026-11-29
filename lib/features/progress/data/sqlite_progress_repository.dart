@@ -141,6 +141,10 @@ final class SqliteProgressRepository implements ProgressRepository {
       _resume.recentlyPlayed(limit: limit);
 
   @override
+  Future<void> removeLocalPlaybackHistory(Set<String> materialIds) =>
+      _resume.removeFromHistory(materialIds);
+
+  @override
   Future<void> mergeRemoteCanonical({
     required ProgressCheckpoint checkpoint,
     required int revision,

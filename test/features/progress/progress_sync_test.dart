@@ -175,6 +175,84 @@ void main() {
   );
 
   test(
+    'removing one or several history rows preserves synced resume data',
+    () async {
+      final second = await _importMaterial(
+        storage,
+        scope,
+        materials,
+        sourceKey: 'history-second',
+        name: 'second.mp3',
+      );
+      final third = await _importMaterial(
+        storage,
+        scope,
+        materials,
+        sourceKey: 'history-third',
+        name: 'third.mp3',
+      );
+      final time = now.millisecondsSinceEpoch;
+      await database.customStatement('DROP TABLE playback_history_hidden');
+      await database.customStatement('PRAGMA user_version = 17');
+      await materials.close();
+      database = await storage.open(scope);
+      materials = SqliteMaterialRepository(scope: scope, database: database);
+      progress = SqliteProgressRepository(scope: scope, db: database);
+
+      Future<void> merge(int revision, int position) =>
+          progress.mergeRemoteCanonical(
+            checkpoint: ProgressCheckpoint(
+              stream: stream(device: 'iphone'),
+              positionMs: position,
+              state: CheckpointState.paused,
+              sequence: revision,
+              baseRevision: revision - 1,
+            ),
+            revision: revision,
+            nowMs: time + revision,
+          );
+      await merge(1, 3000);
+      for (final id in [second, third]) {
+        await progress.recordCheckpoint(
+          stream: (
+            ownerId: scope.ownerId,
+            materialId: id,
+            deviceId: 'mac',
+            sessionId: id,
+          ),
+          positionMs: 1200,
+          state: CheckpointState.playing,
+          nowMs: time,
+        );
+      }
+      expect(await progress.recentlyPlayed(), hasLength(3));
+      await progress.removeLocalPlaybackHistory({second});
+      expect(await progress.recentlyPlayed(), hasLength(2));
+      await progress.removeLocalPlaybackHistory({third, materialId});
+      expect(await progress.mostRecentlyPlayed(), isNull);
+
+      await materials.close();
+      database = await storage.open(scope);
+      materials = SqliteMaterialRepository(scope: scope, database: database);
+      progress = SqliteProgressRepository(scope: scope, db: database);
+      await merge(2, 5400);
+      expect(await progress.recentlyPlayed(), isEmpty);
+      expect(await progress.resumePosition(materialId), 5400);
+      expect((await progress.canonical(materialId))?.revision, 2);
+      expect(await progress.resumePosition(second), 1200);
+      expect(await materials.listMaterials(), hasLength(3));
+
+      await progress.recordCheckpoint(
+        stream: stream(),
+        positionMs: 5400,
+        state: CheckpointState.playing,
+        nowMs: time + 3,
+      );
+      expect((await progress.recentlyPlayed()).single.materialId, materialId);
+    },
+  );
+
+  test(
     'coordinator commits canonical progress and sequence advances',
     () async {
       await progress.recordCheckpoint(
