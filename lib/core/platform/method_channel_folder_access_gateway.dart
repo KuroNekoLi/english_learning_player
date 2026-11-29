@@ -10,7 +10,8 @@ const folderAccessEventChannel = EventChannel(
 );
 
 /// macOS implementation. Native code owns bookmarks and scopes every access.
-final class MethodChannelFolderAccessGateway implements FolderAccessGateway {
+final class MethodChannelFolderAccessGateway
+    implements FolderAccessGateway, FolderSourceInventoryGateway {
   const MethodChannelFolderAccessGateway({
     this._methods = folderAccessMethodChannel,
     this._events = folderAccessEventChannel,
@@ -49,23 +50,46 @@ final class MethodChannelFolderAccessGateway implements FolderAccessGateway {
     final values = await _invoke<List<Object?>>('scan', {
       'bindingId': bindingId,
     });
-    return List.unmodifiable(
-      values.map((value) {
-        final entry = value! as Map<Object?, Object?>;
-        final modifiedAtMs = entry['modifiedAtMs'] as int?;
-        return (
-          relativePath: entry['relativePath']! as String,
-          status: entry['status'] == 'pendingDownload'
-              ? FolderEntryStatus.pendingDownload
-              : FolderEntryStatus.available,
-          byteLength: entry['byteLength'] as int?,
-          modifiedAt: modifiedAtMs == null
-              ? null
-              : DateTime.fromMillisecondsSinceEpoch(modifiedAtMs),
-        );
-      }),
+    return _parseEntries(values);
+  }
+
+  @override
+  Future<FolderSourceInventory> scanSource(String bindingId) async {
+    final value = await _invoke<Map<Object?, Object?>>('scanSource', {
+      'bindingId': bindingId,
+    });
+    final identity = value['sourceIdentity'];
+    final label = value['displayLabel'];
+    final entries = value['entries'];
+    if (identity is! String ||
+        !RegExp(r'^[0-9a-f]{64}$').hasMatch(identity) ||
+        label is! String ||
+        entries is! List<Object?>) {
+      throw const FolderAccessException(FolderFailure.transientIo);
+    }
+    return (
+      sourceIdentity: identity,
+      displayLabel: label,
+      entries: _parseEntries(entries),
     );
   }
+
+  List<FolderEntry> _parseEntries(List<Object?> values) => List.unmodifiable(
+    values.map((value) {
+      final entry = value! as Map<Object?, Object?>;
+      final modifiedAtMs = entry['modifiedAtMs'] as int?;
+      return (
+        relativePath: entry['relativePath']! as String,
+        status: entry['status'] == 'pendingDownload'
+            ? FolderEntryStatus.pendingDownload
+            : FolderEntryStatus.available,
+        byteLength: entry['byteLength'] as int?,
+        modifiedAt: modifiedAtMs == null
+            ? null
+            : DateTime.fromMillisecondsSinceEpoch(modifiedAtMs),
+      );
+    }),
+  );
 
   @override
   Stream<void> watch(String bindingId) => _events

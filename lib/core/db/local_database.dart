@@ -10,7 +10,7 @@ class LocalDatabase extends GeneratedDatabase {
   LocalDatabase(super.executor);
 
   @override
-  int get schemaVersion => 16;
+  int get schemaVersion => 17;
 
   @override
   Iterable<TableInfo<Table, Object?>> get allSchemaEntities => const [];
@@ -79,6 +79,7 @@ class LocalDatabase extends GeneratedDatabase {
       await _createWordBankSchema();
       await _createDictionaryContextSchema();
       await _createStandaloneSubtitleFilesSchema();
+      await _createFolderImportChoicesSchema();
     },
     onUpgrade: (migrator, from, to) async {
       if (from < 2) await _createSubtitleSchema();
@@ -105,6 +106,7 @@ class LocalDatabase extends GeneratedDatabase {
       }
       if (from < 15) await _upgradeMediaAssetTypes();
       if (from < 16) await _createStandaloneSubtitleFilesSchema();
+      if (from < 17) await _createFolderImportChoicesSchema();
     },
     beforeOpen: (details) async {
       await customStatement('PRAGMA foreign_keys = ON');
@@ -221,6 +223,17 @@ class LocalDatabase extends GeneratedDatabase {
       payload_json TEXT NOT NULL,
       cached_at_ms INTEGER NOT NULL,
       last_lookup_at_ms INTEGER NOT NULL
+    )
+  ''');
+
+  Future<void> _createFolderImportChoicesSchema() => customStatement('''
+    CREATE TABLE IF NOT EXISTS folder_import_choices (
+      owner_id TEXT NOT NULL,
+      binding_id TEXT NOT NULL,
+      relative_path TEXT NOT NULL,
+      kind TEXT NOT NULL,
+      selection TEXT NOT NULL,
+      PRIMARY KEY (owner_id, binding_id, relative_path, kind)
     )
   ''');
 

@@ -25,6 +25,16 @@ typedef FolderEntry = ({
   DateTime? modifiedAt,
 });
 
+typedef FolderSourceInventory = ({
+  String sourceIdentity,
+  String displayLabel,
+  List<FolderEntry> entries,
+});
+
+abstract interface class FolderSourceInventoryGateway {
+  Future<FolderSourceInventory> scanSource(String bindingId);
+}
+
 /// macOS adapter owns bookmark bytes and coordinates source reads.
 abstract interface class FolderAccessGateway {
   /// Returns null on cancellation. The caller supplies a fresh local binding ID.

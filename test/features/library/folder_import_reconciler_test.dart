@@ -11,7 +11,10 @@ import 'package:english_learning_player/core/files/app_media_store.dart';
 import 'package:english_learning_player/features/bookmarks/data/sqlite_bookmark_repository.dart';
 import 'package:english_learning_player/features/bookmarks/domain/bookmark.dart';
 import 'package:english_learning_player/features/library/data/sqlite_material_repository.dart';
+import 'package:english_learning_player/features/library/data/sqlite_folder_import_choices.dart';
 import 'package:english_learning_player/features/library/data/sqlite_library_folder_repository.dart';
+import 'package:english_learning_player/features/library/domain/audio_import_source.dart';
+import 'package:english_learning_player/features/library/domain/folder_import_choice.dart';
 import 'package:english_learning_player/features/library/services/audio_import_service.dart';
 import 'package:english_learning_player/features/library/services/folder_import_reconciler.dart';
 import 'package:english_learning_player/features/subtitles/services/subtitle_import_service.dart';
@@ -47,17 +50,163 @@ void main() {
     await root.delete(recursive: true);
   });
 
-  FolderImportReconciler reconciler() => FolderImportReconciler(
-    gateway: gateway,
+  AudioImportService importer() => AudioImportService(
     repository: materials,
-    materials: materials,
-    audioImporter: AudioImportService(
-      repository: materials,
-      mediaStore: AppMediaStore(storage: storage, scope: scope),
-    ),
-    subtitleImporter: SubtitleImportService(repository: materials),
-    standaloneSubtitles: materials,
-    ownerId: scope.ownerId,
+    mediaStore: AppMediaStore(storage: storage, scope: scope),
+  );
+
+  FolderImportReconciler reconciler({bool merge = false}) =>
+      FolderImportReconciler(
+        gateway: gateway,
+        repository: materials,
+        materials: materials,
+        audioImporter: importer(),
+        subtitleImporter: SubtitleImportService(repository: materials),
+        standaloneSubtitles: materials,
+        ownerId: scope.ownerId,
+        libraryFolders: merge
+            ? SqliteLibraryFolderRepository(scope, database)
+            : null,
+        choiceRepository: merge
+            ? SqliteFolderImportChoices(scope, database)
+            : null,
+      );
+
+  Future<FolderReconciliationResult> scan({String source = 'source-a'}) async =>
+      reconciler(merge: true).reconcileInventory(
+        await gateway.scan('primary-icloud-source'),
+        sourceFolderName: '英文學習',
+        sourceIdentity: source,
+      );
+
+  Future<String> addManual(String name, List<int> bytes, String folder) async {
+    final result = await importer().importAudio(
+      AudioImportSource(
+        sourceKey: 'manual-$folder-$name',
+        name: name,
+        openRead: () => Stream.value(bytes),
+      ),
+    );
+    await SqliteLibraryFolderRepository(
+      scope,
+      database,
+    ).addMaterial(folder, result.material.id);
+    return result.material.id;
+  }
+
+  test(
+    'existing manual hierarchy and media IDs are reused when SRT arrives',
+    () async {
+      final folders = SqliteLibraryFolderRepository(scope, database);
+      await folders.createFolder('英文學習', id: 'root');
+      await folders.createFolder('娛樂與媒體', id: 'media', parentId: 'root');
+      await folders.createFolder('娛樂與媒體', id: 'different-tree');
+      final a = await addManual('A.mp3', [1, 2, 3], 'media');
+      final b = await addManual('B.mp3', [4, 5, 6], 'media');
+      await folders.renameMaterial(a, '保留我的教材標題');
+      gateway.put('娛樂與媒體/A.mp3', [1, 2, 3]);
+      gateway.put('娛樂與媒體/B.mp3', [4, 5, 6]);
+      gateway.put('娛樂與媒體/A.en.srt', _srt('Hello'));
+
+      final result = await scan();
+      expect(result.conflicts, isEmpty);
+      expect(result.importedAudio, 0);
+      expect(result.duplicateAudio, 2);
+      expect(result.importedSubtitles, 1);
+      expect(await folders.materialIds('media'), {a, b});
+      expect(await folders.materialIds('different-tree'), isEmpty);
+      expect(await folders.listFolders(), hasLength(3));
+      expect(await materials.listMaterials(), hasLength(2));
+      expect(await materials.listSubtitleTracks(a), hasLength(1));
+      expect(await materials.listSubtitleTracks(b), isEmpty);
+      expect((await scan()).importedSubtitles, 0);
+    },
+  );
+
+  test(
+    'ambiguous folder choice survives v16 upgrade, reopen and source switch',
+    () async {
+      var folders = SqliteLibraryFolderRepository(scope, database);
+      await folders.createFolder('英文學習', id: 'root');
+      await folders.createFolder('娛樂與媒體', id: 'a', parentId: 'root');
+      await folders.createFolder('娛樂與媒體', id: 'b', parentId: 'root');
+      final existing = await addManual('Lesson.mp3', [1, 2, 3], 'b');
+      gateway.put('娛樂與媒體/Lesson.mp3', [1, 2, 3]);
+      await database.customStatement('DROP TABLE folder_import_choices');
+      await database.customStatement('PRAGMA user_version = 16');
+      await materials.close();
+      database = await storage.open(scope);
+      materials = SqliteMaterialRepository(scope: scope, database: database);
+      final conflict = (await scan()).conflicts.single;
+      expect(conflict.options.keys.toSet(), {'a', 'b'});
+      expect(await materials.listMaterials(), hasLength(1));
+      await SqliteFolderImportChoices(
+        scope,
+        database,
+      ).remember(conflict.bindingId, conflict.key, 'b');
+      await materials.close();
+      database = await storage.open(scope);
+      materials = SqliteMaterialRepository(scope: scope, database: database);
+      folders = SqliteLibraryFolderRepository(scope, database);
+      expect((await scan()).conflicts, isEmpty);
+      expect(await folders.materialIds('b'), {existing});
+      expect(await folders.materialIds('a'), isEmpty);
+      expect(
+        (await scan(source: 'source-b')).conflicts.single.options.keys,
+        containsAll(['a', 'b']),
+      );
+      expect((await scan()).importedAudio, 0);
+    },
+  );
+
+  test('same name with different content waits for a decision', () async {
+    final folders = SqliteLibraryFolderRepository(scope, database);
+    await folders.createFolder('英文學習', id: 'root');
+    final previous = await addManual('Lesson.mp3', [1, 2, 3], 'root');
+    gateway.put('Lesson.mp3', [4, 5, 6]);
+    gateway.put('Lesson.en.srt', _srt('New version'));
+    final conflict = (await scan()).conflicts.single;
+    expect(conflict.isFolder, isFalse);
+    expect(
+      conflict.options.keys,
+      containsAll([
+        FolderImportConflict.skipMedia,
+        FolderImportConflict.importSeparately,
+      ]),
+    );
+    expect(await folders.materialIds('root'), {previous});
+    expect(await materials.listSubtitleTracks(previous), isEmpty);
+
+    await SqliteFolderImportChoices(scope, database).remember(
+      conflict.bindingId,
+      conflict.key,
+      FolderImportConflict.importSeparately,
+    );
+    expect((await scan()).importedAudio, 1);
+    final ids = await folders.materialIds('root');
+    expect(ids, hasLength(2));
+    expect(
+      await materials.listSubtitleTracks(ids.difference({previous}).single),
+      hasLength(1),
+    );
+    expect(await materials.listSubtitleTracks(previous), isEmpty);
+    expect((await scan()).importedAudio, 0);
+  });
+
+  test(
+    'a fresh source nests its first-level folders under the selected root',
+    () async {
+      gateway.put('娛樂與媒體/A.mp3', [1, 2, 3]);
+      await scan();
+      final folders = await SqliteLibraryFolderRepository(
+        scope,
+        database,
+      ).listFolders();
+      final root = folders.singleWhere((folder) => folder.title == '英文學習');
+      final child = folders.singleWhere((folder) => folder.title == '娛樂與媒體');
+      expect(child.parentId, root.id);
+      expect(child.materialCount, 1);
+    },
   );
 
   test(

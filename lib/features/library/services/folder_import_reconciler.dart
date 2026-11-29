@@ -4,15 +4,18 @@ import 'dart:io';
 import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
 
+import '../../../core/files/audio_file_type.dart';
 import '../../../core/platform/folder_access_gateway.dart';
 import '../../subtitles/domain/subtitle_filename_matcher.dart';
 import '../../subtitles/domain/subtitle_models.dart';
 import '../../subtitles/standalone_subtitle_file_repository.dart';
 import '../../subtitles/services/subtitle_import_service.dart';
 import '../domain/audio_import_source.dart';
+import '../domain/folder_import_choice.dart';
 import '../library_folder_repository.dart';
 import '../material_repository.dart';
 import 'audio_import_service.dart';
+import 'folder_import_destinations.dart';
 import 'media_selection_import_service.dart';
 
 typedef FolderImportProgressCallback = void Function(
@@ -29,6 +32,7 @@ final class FolderImportReconciler {
     required this._standaloneSubtitles,
     required this.ownerId,
     this.libraryFolders,
+    this.choiceRepository,
     this.bindingId = 'primary-icloud-source',
     this.playlistTitle = 'iCloud 資料夾',
   });
@@ -41,6 +45,7 @@ final class FolderImportReconciler {
   final StandaloneSubtitleFileRepository _standaloneSubtitles;
   final String ownerId;
   final LibraryFolderRepository? libraryFolders;
+  final FolderImportChoiceRepository? choiceRepository;
   final String bindingId;
   final String playlistTitle;
   final SubtitleFilenameMatcher _matcher = const SubtitleFilenameMatcher();
@@ -51,11 +56,18 @@ final class FolderImportReconciler {
   Future<FolderReconciliationResult> reconcileInventory(
     List<FolderEntry> inventory, {
     String? sourceFolderName,
+    String? sourceIdentity,
     FolderImportProgressCallback? onProgress,
   }) async {
     // A failed scan cannot imply source deletion. Mark absent only after a
     // complete inventory has been returned successfully.
-    final previous = await _repository.listFolderSources(bindingId);
+    final choiceRepository = this.choiceRepository;
+    final catalogBinding = sourceIdentity == null || choiceRepository == null
+        ? bindingId
+        : await choiceRepository.resolveBinding(bindingId, sourceIdentity);
+    final choices = await choiceRepository?.choices(catalogBinding) ?? {};
+    final conflicts = <FolderImportConflict>[];
+    final previous = await _repository.listFolderSources(catalogBinding);
     final knownMaterials = {
       for (final material in await _materials.listMaterials())
         material.id: material,
@@ -69,10 +81,26 @@ final class FolderImportReconciler {
     final subtitleEntries = inventory
         .where((entry) => _isSubtitle(entry.relativePath))
         .toList();
-    final folderIds = await _ensureImportedFolders(
-      inventory,
-      sourceFolderName: sourceFolderName,
-    );
+    final folders = libraryFolders;
+    final folderIds = folders == null
+        ? const <String, String>{}
+        : await resolveFolderImportDestinations(
+            repository: folders,
+            choiceRepository: choiceRepository,
+            choices: choices,
+            bindingId: catalogBinding,
+            relativePaths: inventory.map((entry) => entry.relativePath),
+            sourceName: sourceFolderName,
+            fallbackName: playlistTitle,
+            materialTitles: {
+              for (final material in knownMaterials.values)
+                material.id: material.title,
+            },
+            conflicts: conflicts,
+          );
+    final originalTitles =
+        await choiceRepository?.originalMaterialTitles() ?? {};
+    final folderMembers = <String, Set<String>>{};
     final currentAudioPaths = audioEntries
         .map((entry) => entry.relativePath)
         .toSet();
@@ -99,11 +127,14 @@ final class FolderImportReconciler {
         onProgress?.call(List.unmodifiable(importProgress));
 
     for (final entry in audioEntries) {
+      final directory = p.posix.dirname(entry.relativePath);
+      final folderId = folderIds[directory == '.' ? '' : directory];
+      if (folders != null && folderId == null) continue;
       final oldAtPath = previousByPath[entry.relativePath];
       if (oldAtPath != null) {
         // The inventory proves source presence even when staging/import fails.
         await _repository.saveFolderSource(
-          bindingId: bindingId,
+          bindingId: catalogBinding,
           relativePath: entry.relativePath,
           materialId: oldAtPath.materialId,
           contentSha256: oldAtPath.contentSha256,
@@ -137,7 +168,7 @@ final class FolderImportReconciler {
             material = knownMaterials[previous.materialId];
             if (material == null) {
               await _repository.saveFolderSource(
-                bindingId: bindingId,
+                bindingId: catalogBinding,
                 relativePath: entry.relativePath,
                 materialId: previous.materialId,
                 contentSha256: contentHash,
@@ -146,6 +177,64 @@ final class FolderImportReconciler {
               continue;
             }
             renamed++;
+          }
+        }
+        if (material == null && folderId != null && folders != null) {
+          final members = folderMembers[folderId] ??= await folders.materialIds(
+            folderId,
+          );
+          final fileName = p.posix.basename(entry.relativePath);
+          final stem = folderImportName(
+            p.posix.basenameWithoutExtension(fileName),
+          );
+          final mediaType = AudioFileType.fromName(fileName).mimeType;
+          final sameName = <LearningMaterial>[];
+          final exact = <LearningMaterial>[];
+          for (final id in members) {
+            final candidate = knownMaterials[id];
+            if (candidate == null ||
+                (id != oldAtPath?.materialId &&
+                    folderImportName(originalTitles[id] ?? candidate.title) !=
+                        stem)) {
+              continue;
+            }
+            final asset = await _materials.audioAssetForMaterial(id);
+            if (asset == null || asset.mediaType != mediaType) continue;
+            sameName.add(candidate);
+            if (asset.sha256 == contentHash &&
+                !assignedMaterials.contains(id)) {
+              exact.add(candidate);
+            }
+          }
+          final key = (
+            relativePath: entry.relativePath,
+            kind: 'media:$contentHash',
+          );
+          final selection = choices[key];
+          if (selection == FolderImportConflict.skipMedia) continue;
+          if (selection != FolderImportConflict.importSeparately) {
+            final explicitlySelected = exact
+                .where((it) => it.id == selection)
+                .firstOrNull;
+            if (explicitlySelected != null || exact.length == 1) {
+              material = explicitlySelected ?? exact.single;
+              duplicates++;
+            } else if (sameName.isNotEmpty) {
+              conflicts.add(
+                FolderImportConflict(
+                  bindingId: catalogBinding,
+                  key: key,
+                  options: {
+                    for (final (index, item) in exact.indexed)
+                      item.id:
+                          '沿用「${item.title}」（${index + 1}，${item.createdAt.toLocal().toString().split('.').first}）',
+                    FolderImportConflict.skipMedia: '保留現有教材，略過來源檔',
+                    FolderImportConflict.importSeparately: '另外匯入為新教材',
+                  },
+                ),
+              );
+              continue;
+            }
           }
         }
         if (material == null) {
@@ -159,7 +248,11 @@ final class FolderImportReconciler {
           publishProgress();
           final result = await _audioImporter.importAudio(
             AudioImportSource(
-              sourceKey: _sourceKey(entry.relativePath),
+              sourceKey: sha256
+                  .convert(
+                    utf8.encode('$catalogBinding\u0000${entry.relativePath}'),
+                  )
+                  .toString(),
               name: p.basename(entry.relativePath),
               byteLength: entry.byteLength,
               openRead: file.openRead,
@@ -188,20 +281,18 @@ final class FolderImportReconciler {
         assignedMaterials.add(material.id);
         materialByAudioPath[entry.relativePath] = material;
         await _repository.saveFolderSource(
-          bindingId: bindingId,
+          bindingId: catalogBinding,
           relativePath: entry.relativePath,
           materialId: material.id,
           contentSha256: contentHash,
         );
         await _repository.addToFolderPlaylist(
-          bindingId: bindingId,
+          bindingId: catalogBinding,
           materialId: material.id,
           title: playlistTitle,
         );
-        final directory = p.posix.dirname(entry.relativePath);
-        final folderId = folderIds[directory == '.' ? '' : directory];
         if (folderId != null) {
-          await libraryFolders?.addMaterial(folderId, material.id);
+          await folders?.addMaterial(folderId, material.id);
         }
       } catch (_) {
         failures++;
@@ -364,7 +455,7 @@ final class FolderImportReconciler {
         final file = stagedFile = File.fromUri(staged);
         final bytes = await file.readAsBytes();
         await _standaloneSubtitles.importFolderSubtitle(
-          bindingId: bindingId,
+          bindingId: catalogBinding,
           relativePath: entry.relativePath,
           bytes: bytes,
           sha256: sha256.convert(bytes).toString(),
@@ -378,7 +469,7 @@ final class FolderImportReconciler {
     }
 
     await _repository.finishFolderScan(
-      bindingId: bindingId,
+      bindingId: catalogBinding,
       inventoryPaths: inventory.map((entry) => entry.relativePath).toSet(),
     );
 
@@ -390,6 +481,7 @@ final class FolderImportReconciler {
       pendingDownload: pending,
       ambiguousSubtitles: ambiguousSubtitles,
       failures: failures,
+      conflicts: List.unmodifiable(conflicts),
       missingSourceEntries: previous
           .where(
             (record) =>
@@ -400,59 +492,6 @@ final class FolderImportReconciler {
     );
   }
 
-  Future<Map<String, String>> _ensureImportedFolders(
-    List<FolderEntry> inventory, {
-    String? sourceFolderName,
-  }) async {
-    final repository = libraryFolders;
-    if (repository == null) return const {};
-
-    final directories = <String>{''};
-    for (final entry in inventory) {
-      var directory = p.posix.dirname(entry.relativePath);
-      while (directory != '.' && directory.isNotEmpty) {
-        directories.add(directory);
-        directory = p.posix.dirname(directory);
-      }
-    }
-    final ordered = directories.toList()
-      ..sort((left, right) {
-        final depthOrder = left
-            .split('/')
-            .length
-            .compareTo(right.split('/').length);
-        return depthOrder != 0 ? depthOrder : left.compareTo(right);
-      });
-    final existingFolders = {
-      for (final folder in await repository.listFolders()) folder.id: folder,
-    };
-    final ids = <String, String>{};
-    for (final directory in ordered) {
-      final isRoot = directory.isEmpty;
-      final parentPath = isRoot ? null : p.posix.dirname(directory);
-      final parentId = parentPath == null || parentPath == '.'
-          ? null
-          : ids[parentPath];
-      final id = _importedFolderId(directory);
-      final existing = existingFolders[id];
-      final title = isRoot
-          ? (sourceFolderName?.trim().isNotEmpty == true
-                ? sourceFolderName!.trim()
-                : existing?.title ?? playlistTitle)
-          : p.posix.basename(directory);
-      if (existing == null ||
-          existing.title != title ||
-          existing.parentId != parentId) {
-        await repository.createFolder(title, id: id, parentId: parentId);
-      }
-      ids[directory] = id;
-    }
-    return ids;
-  }
-
-  String _importedFolderId(String relativeDirectory) =>
-      'import-${sha256.convert(utf8.encode('$bindingId\u0000$relativeDirectory')).toString().substring(0, 32)}';
-
   Future<void> _deleteStaging(File? file) async {
     try {
       await file?.delete();
@@ -460,9 +499,6 @@ final class FolderImportReconciler {
       // Staging cleanup must not undo a committed import.
     }
   }
-
-  String _sourceKey(String relativePath) =>
-      sha256.convert(utf8.encode('$bindingId\u0000$relativePath')).toString();
 
   SubtitleLanguage? _language(String tag) {
     final lower = tag.toLowerCase();
@@ -497,6 +533,7 @@ final class FolderReconciliationResult {
     required this.ambiguousSubtitles,
     required this.failures,
     required this.missingSourceEntries,
+    this.conflicts = const [],
   });
 
   final int importedAudio;
@@ -507,4 +544,5 @@ final class FolderReconciliationResult {
   final int ambiguousSubtitles;
   final int failures;
   final int missingSourceEntries;
+  final List<FolderImportConflict> conflicts;
 }

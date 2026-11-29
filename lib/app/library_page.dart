@@ -116,6 +116,16 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
       if (message != null) {
         ScaffoldMessenger.of(context)
             .showSnackBar(SnackBar(content: Text(message)));
+      } else if (result.conflicts.isNotEmpty) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('有 ${result.conflicts.length} 項匯入衝突等待處理'),
+            action: SnackBarAction(
+              label: '查看',
+              onPressed: _openSourceManagement,
+            ),
+          ),
+        );
       } else if (result.grantStatus == GrantStatus.valid) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(

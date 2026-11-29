@@ -8,6 +8,8 @@ import '../../core/platform/folder_access_gateway.dart';
 import '../../core/platform/folder_access_gateway_provider.dart';
 import '../subtitles/services/subtitle_import_service.dart';
 import '../subtitles/standalone_subtitle_file_repository.dart';
+import 'data/sqlite_folder_import_choices.dart';
+import 'domain/folder_import_choice.dart';
 import 'material_repository.dart';
 import 'services/folder_import_reconciler.dart';
 import 'services/media_selection_import_service.dart';
@@ -22,6 +24,13 @@ String folderBindingForAccount(AccountScope scope) =>
     ? macFolderBindingId
     : '$macFolderBindingId-${scope.storageKey}';
 
+final folderImportChoiceRepositoryProvider =
+    FutureProvider<FolderImportChoiceRepository>((ref) async {
+      final scope = ref.watch(accountScopeProvider);
+      final database = await ref.watch(localDatabaseProvider.future);
+      return SqliteFolderImportChoices(scope, database);
+    });
+
 final reconcileFolderInventoryProvider =
     Provider<
       Future<FolderReconciliationResult> Function(String, List<FolderEntry>)
@@ -35,9 +44,8 @@ final reconcileFolderInventoryProvider =
         final materials = ref.read(materialRepositoryProvider.future);
         final importer = ref.read(audioImportServiceProvider.future);
         final libraryFolders = ref.read(libraryFolderRepositoryProvider.future);
-        final sourceFolderName = ref
-            .read(folderSourceViewModelProvider)
-            .displayLabel;
+        final choices = ref.read(folderImportChoiceRepositoryProvider.future);
+        final source = ref.read(folderSourceViewModelProvider);
         final repository = await materials;
         return FolderImportReconciler(
           gateway: gateway,
@@ -49,9 +57,13 @@ final reconcileFolderInventoryProvider =
           ownerId: scope.ownerId,
           bindingId: bindingId,
           libraryFolders: await libraryFolders,
+          choiceRepository: await choices,
         ).reconcileInventory(
           entries,
-          sourceFolderName: sourceFolderName,
+          sourceFolderName: source.displayLabel == '已授權資料夾'
+              ? null
+              : source.displayLabel,
+          sourceIdentity: source.sourceIdentity,
           onProgress: (progress) {
             if (ref.mounted &&
                 bindingId ==
@@ -74,20 +86,24 @@ final class FolderSourceState {
   const FolderSourceState({
     this.grantStatus = GrantStatus.missing,
     this.displayLabel,
+    this.sourceIdentity,
     this.entries = const [],
     this.isBusy = false,
     this.error,
     this.reconciliationSummary,
     this.importProgress = const [],
+    this.conflicts = const [],
   });
 
   final GrantStatus grantStatus;
   final String? displayLabel;
+  final String? sourceIdentity;
   final List<FolderEntry> entries;
   final bool isBusy;
   final String? error;
   final String? reconciliationSummary;
   final List<MediaFileImportProgress> importProgress;
+  final List<FolderImportConflict> conflicts;
 
   int get availableCount => entries
       .where((entry) => entry.status == FolderEntryStatus.available)
@@ -99,6 +115,7 @@ final class FolderSourceState {
   FolderSourceState copyWith({
     GrantStatus? grantStatus,
     String? displayLabel,
+    String? sourceIdentity,
     List<FolderEntry>? entries,
     bool? isBusy,
     String? error,
@@ -107,9 +124,11 @@ final class FolderSourceState {
     bool clearSummary = false,
     List<MediaFileImportProgress>? importProgress,
     bool clearImportProgress = false,
+    List<FolderImportConflict>? conflicts,
   }) => FolderSourceState(
     grantStatus: grantStatus ?? this.grantStatus,
     displayLabel: displayLabel ?? this.displayLabel,
+    sourceIdentity: sourceIdentity ?? this.sourceIdentity,
     entries: entries ?? this.entries,
     isBusy: isBusy ?? this.isBusy,
     error: clearError ? null : error ?? this.error,
@@ -119,6 +138,7 @@ final class FolderSourceState {
     importProgress: clearImportProgress
         ? const []
         : importProgress ?? this.importProgress,
+    conflicts: conflicts ?? this.conflicts,
   );
 }
 
@@ -132,6 +152,7 @@ final class FolderSourceViewModel extends Notifier<FolderSourceState> {
   bool _rescanRequested = false;
   bool _showScanProgress = false;
   bool _disconnecting = false;
+  bool _pickingSource = false;
   DateTime? _lastAutomaticScan;
 
   @override
@@ -149,9 +170,14 @@ final class FolderSourceViewModel extends Notifier<FolderSourceState> {
   }
 
   Future<void> connect() async {
+    if (_pickingSource || _disconnecting) return;
     final binding = _bindingId;
+    _pickingSource = true;
+    _rescanRequested = false;
     state = state.copyWith(isBusy: true, clearError: true);
     try {
+      await _refreshing;
+      if (!_ownsBinding(binding) || _disconnecting) return;
       final folder = await _gateway.pickFolder(binding);
       if (!_ownsBinding(binding)) return;
       if (folder == null) {
@@ -161,8 +187,10 @@ final class FolderSourceViewModel extends Notifier<FolderSourceState> {
       state = state.copyWith(
         grantStatus: GrantStatus.valid,
         displayLabel: folder.displayLabel,
+        conflicts: const [],
       );
       await _startWatching(binding);
+      _pickingSource = false;
       if (_ownsBinding(binding)) await refresh();
     } on FolderAccessException catch (error) {
       if (!_ownsBinding(binding)) return;
@@ -170,11 +198,38 @@ final class FolderSourceViewModel extends Notifier<FolderSourceState> {
     } catch (_) {
       if (!_ownsBinding(binding)) return;
       state = state.copyWith(isBusy: false, error: '無法授權資料夾');
+    } finally {
+      _pickingSource = false;
+    }
+  }
+
+  Future<void> resolveConflict(
+    FolderImportConflict conflict,
+    String selection,
+  ) async {
+    final binding = _bindingId;
+    if (_pickingSource ||
+        _disconnecting ||
+        !state.conflicts.contains(conflict) ||
+        !conflict.options.containsKey(selection)) {
+      return;
+    }
+    try {
+      final repository = await ref.read(
+        folderImportChoiceRepositoryProvider.future,
+      );
+      if (!_ownsBinding(binding) || !state.conflicts.contains(conflict)) return;
+      await repository.remember(conflict.bindingId, conflict.key, selection);
+      if (_ownsBinding(binding)) await refresh();
+    } catch (_) {
+      if (_ownsBinding(binding)) {
+        state = state.copyWith(error: '無法儲存匯入選擇，請稍後重試');
+      }
     }
   }
 
   Future<void> refresh({bool showProgress = true}) {
-    if (!ref.mounted || _disconnecting) return Future.value();
+    if (!ref.mounted || _disconnecting || _pickingSource) return Future.value();
     if (!showProgress) {
       final now = DateTime.now();
       final lastScan = _lastAutomaticScan;
@@ -279,10 +334,18 @@ final class FolderSourceViewModel extends Notifier<FolderSourceState> {
   Future<void> _refresh({required bool showProgress}) async {
     final binding = _bindingId;
     try {
-      final entries = await _gateway.scan(binding);
+      final gateway = _gateway;
+      final snapshot = gateway is FolderSourceInventoryGateway
+          ? await (gateway as FolderSourceInventoryGateway).scanSource(binding)
+          : null;
+      final entries = snapshot?.entries ?? await gateway.scan(binding);
       if (_disconnecting || !_ownsBinding(binding)) return;
-      if (state.importProgress.isNotEmpty) {
-        state = state.copyWith(clearImportProgress: true);
+      if (snapshot != null || state.importProgress.isNotEmpty) {
+        state = state.copyWith(
+          displayLabel: snapshot?.displayLabel,
+          sourceIdentity: snapshot?.sourceIdentity,
+          clearImportProgress: true,
+        );
       }
       final result = await ref.read(reconcileFolderInventoryProvider)(
         binding,
@@ -295,6 +358,7 @@ final class FolderSourceViewModel extends Notifier<FolderSourceState> {
       state = state.copyWith(
         grantStatus: GrantStatus.valid,
         entries: entries,
+        conflicts: result.conflicts,
         reconciliationSummary:
             result.importedAudio +
                     result.importedSubtitles +

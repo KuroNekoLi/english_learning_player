@@ -1,4 +1,5 @@
 import Cocoa
+import CryptoKit
 import FlutterMacOS
 
 final class FolderAccessPlugin: NSObject, FlutterStreamHandler {
@@ -44,13 +45,22 @@ final class FolderAccessPlugin: NSObject, FlutterStreamHandler {
           }
         }
       }
-    case "scan":
+    case "scan", "scanSource":
+      let includeSource = call.method == "scanSource"
       DispatchQueue.global(qos: .utility).async {
         do {
-          let entries = try self.bookmarks.withResolvedGrant(bindingId: bindingId) { root, _ in
-            try self.inventory.scan(root: root)
+          let inventory = try self.bookmarks.withResolvedGrant(bindingId: bindingId) { root, _ -> Any in
+            let entries = try self.inventory.scan(root: root)
+            guard includeSource else { return entries }
+            let identity = SHA256.hash(data: Data(root.standardizedFileURL.path.utf8))
+              .map { String(format: "%02x", $0) }.joined()
+            return [
+              "sourceIdentity": identity,
+              "displayLabel": root.lastPathComponent,
+              "entries": entries
+            ]
           }
-          DispatchQueue.main.async { result(entries) }
+          DispatchQueue.main.async { result(inventory) }
         } catch let failure as FolderAccessError {
           DispatchQueue.main.async { result(failure.flutterError) }
         } catch {

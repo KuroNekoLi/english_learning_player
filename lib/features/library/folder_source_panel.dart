@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/platform/folder_access_gateway.dart';
+import 'domain/folder_import_choice.dart';
 import 'folder_source_view_model.dart';
 
 final class FolderSourcePanel extends ConsumerWidget {
@@ -44,6 +45,26 @@ final class FolderSourcePanel extends ConsumerWidget {
                             : '來源唯讀；授權留存在這台 Mac'),
                     style: Theme.of(context).textTheme.bodySmall,
                   ),
+                  if (state.conflicts.isNotEmpty)
+                    TextButton(
+                      onPressed: state.isBusy
+                          ? null
+                          : () async {
+                              final conflict = state.conflicts.first;
+                              final selection = await _chooseImport(
+                                context,
+                                conflict,
+                                state.displayLabel,
+                              );
+                              if (context.mounted && selection != null) {
+                                await viewModel.resolveConflict(
+                                  conflict,
+                                  selection,
+                                );
+                              }
+                            },
+                      child: Text('處理匯入衝突（${state.conflicts.length}）'),
+                    ),
                 ],
               ),
             ),
@@ -69,4 +90,37 @@ final class FolderSourcePanel extends ConsumerWidget {
       ),
     );
   }
+
+  Future<String?> _chooseImport(
+    BuildContext context,
+    FolderImportConflict conflict,
+    String? sourceName,
+  ) => showDialog<String>(
+    context: context,
+    builder: (context) {
+      final path = conflict.key.relativePath;
+      return AlertDialog(
+        title: Text(conflict.isFolder ? '選擇要沿用的資料夾' : '處理同名教材'),
+        scrollable: true,
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(path.isEmpty ? sourceName ?? '來源資料夾' : path),
+            for (final option in conflict.options.entries)
+              ListTile(
+                title: Text(option.value),
+                onTap: () => Navigator.pop(context, option.key),
+              ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('稍後處理'),
+          ),
+        ],
+      );
+    },
+  );
 }

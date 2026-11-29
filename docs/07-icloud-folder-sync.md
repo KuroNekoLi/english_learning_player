@@ -49,6 +49,8 @@ WP-12 本機 reconciliation：完整 inventory 成功返回後才將舊來源目
 
 雲端資產目前統一限制為 200 MiB，接受 `audio/mp4`、`audio/mpeg`、`video/webm`。瀏覽器 multipart 路徑會在記憶體組合最多一個 200 MiB 資產；大檔上傳的記憶體與網路中斷風險仍需納入後續效能驗收。
 
+來源匯入會逐層比對同一父分類下的名稱，沿用唯一符合的既有分類。對應分類內原始檔名與 SHA-256 一致的教材沿用原 ID，可以補字幕並保留播放進度、收藏和手動指定的字幕。多個資料夾候選、同名異內容或多份相同教材需在「設定與來源管理」處理。資料夾選擇保存在本機帳號資料庫，媒體處理決定另綁定目前檔案的 SHA-256。重新掃描或重開後會沿用。來源切換各自保存對應，書籤只提供原生唯讀授權。
+
 字幕軌沿用既有教材 subtitle manifest；所有來源 SRT 另外寫入 `users/{uid}/standaloneSubtitleFiles/{fileId}`，原始 bytes 儲存在 `users/{uid}/subtitles/standalone-{fileId}/{sha256}`。Firestore 和 Storage Rules 只允許同一 UID 存取，拒絕唯讀 reader 寫入，且不允許刪除獨立來源 SRT。完整決策與版本衝突裁決見 [ADR-042](12-decisions-and-risks.md)。
 
 使用者也可在任一教材分類（包含巢狀子資料夾）直接執行「匯入媒體至此資料夾」；選取後匯入的音訊會加入目前分類，並沿用單檔匯入進度及結果提示。這是手動選檔匯入，不會建立或更改 iCloud 來源授權。教材庫頂端的「匯入資料夾」只在 macOS 啟用；每次成功授權/掃描後都顯示來源名稱與 inventory 數量，拒權或掃描失敗時顯示可辨識錯誤。Android、iOS、Web 明確標示此功能僅 macOS，點擊會說明平台限制與「匯入媒體」替代方式；Web 仍使用手動多檔選取。
