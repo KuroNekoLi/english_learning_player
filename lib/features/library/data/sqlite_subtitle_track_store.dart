@@ -11,6 +11,61 @@ final class SqliteSubtitleTrackStore {
   final AccountScope _scope;
   final LocalDatabase _database;
 
+  Future<SubtitleTrack> replaceDownloadedTrack(SubtitleTrack track) async {
+    if (!track.isDownloadedReplica) {
+      return saveSubtitleTrack(
+        track,
+        manual: false,
+        queueForPublication: false,
+      );
+    }
+    if (track.ownerId != _scope.ownerId) {
+      throw ArgumentError.value(track.ownerId, 'track.ownerId');
+    }
+    final language = _languageKey(track.languageTag);
+    return _database.transaction(() async {
+      final obsolete = await _database
+          .customSelect(
+            '''
+        SELECT id, is_selected, selection_mode
+        FROM subtitle_tracks WHERE owner_id = ? AND material_id = ?
+          AND id != ? AND (lower(language_tag) = ? OR lower(language_tag) LIKE ?)
+          AND source_name = 'cloud-' || lower(language_tag) || '.srt'
+          AND length(id) = 36 AND substr(id, 15, 1) = '5'
+        ''',
+            variables: [
+              Variable.withString(_scope.ownerId),
+              Variable.withString(track.materialId),
+              Variable.withString(track.id),
+              Variable.withString(language),
+              Variable.withString('$language-%'),
+            ],
+          )
+          .get();
+      // Explicit selection of the previous cloud copy follows the same
+      // remote slot. A separately imported manual SRT keeps its priority.
+      final selectedManually = obsolete.any(
+        (row) =>
+            row.read<int>('is_selected') == 1 &&
+            row.read<String>('selection_mode') == 'manual',
+      );
+      final saved = await saveSubtitleTrack(
+        track,
+        manual: selectedManually,
+        queueForPublication: false,
+      );
+      await _database.batch((batch) {
+        for (final row in obsolete) {
+          batch.customStatement(
+            'DELETE FROM subtitle_tracks WHERE owner_id = ? AND material_id = ? AND id = ?',
+            [_scope.ownerId, track.materialId, row.read<String>('id')],
+          );
+        }
+      });
+      return saved;
+    });
+  }
+
   Future<SubtitleTrack> saveSubtitleTrack(
     SubtitleTrack track, {
     required bool manual,

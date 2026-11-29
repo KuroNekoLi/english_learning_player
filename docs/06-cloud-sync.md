@@ -12,6 +12,9 @@
 iCloud 來源中的每個 `.srt` 另以 `standaloneSubtitleFiles` 保存原始 bytes、來源 binding、完整相對路徑、SHA-256 和版本，不要求它能解析或配對到教材。其 outbox 與 Storage/Firestore manifest 獨立於 subtitle track；字幕工作優先於大型媒體工作。接收端重新整理目錄時拉取所有 SRT manifest，先驗證 UID、路徑、大小及 SHA-256，再寫入當前本機帳號的 Drift scope。修改同路徑檔案依 `revision`、`updatedAtMs`，最後以 SHA-256 字典序作穩定平手裁決；採較新版本，遠端副本不排回傳工作。來源 SRT 單檔上限 2 MiB，雲端不提供刪除；iCloud 源檔移除不會刪除已同步的 SRT。
 
 ## 2. 可靠性契約
+
+- 接收端比較教材 ID 與已快取的 SHA-256，已下載的教材收到同 ID 的新版媒體時會排入下載。新檔通過雜湊、大小、媒體類型及遠端當前版本檢查後，更新原教材的音訊引用。教材 ID、分類、續播與收藏沿用。待上傳的本機媒體受保護。
+- 雲端播放字幕依教材及語言取代先前下載的快取版本。下載時先核對內容及當前 manifest，再原子更新字幕軌和 cue。獨立手動匯入的字幕仍可選擇，手動選取同一雲端字幕時選取狀態會隨新版更新。原始獨立 SRT 沿用來源路徑的既有紀錄。
 - 每項 outbox 有 `opId`（冪等）、`entityId`、`revision`、`attempts`、`nextRetryAt`、`lastError`。
 - 連線錯誤採 exponential backoff + jitter，認證錯誤暫停待登入；對明確不可重試的權限錯誤展示原因。
 - 媒體先上傳校驗 SHA-256、內容型態與大小，再發佈 `cloudReady` metadata；不可先寫可下載但缺檔案的資料。

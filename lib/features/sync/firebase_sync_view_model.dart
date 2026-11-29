@@ -217,20 +217,21 @@ final class FirebaseSyncViewModel extends Notifier<FirebaseSyncViewState> {
     FirebaseSyncRuntime runtime,
     List<CloudMaterialMetadata> catalog,
   ) async {
-    final localIds = (await runtime.repository.listMaterials())
-        .map((material) => material.id)
-        .toSet();
+    final cachedHashes = {
+      for (final material in await runtime.repository.listMaterials())
+        material.id: material.audioSha256,
+    };
     if (!await _canPresent(runtime)) return;
-    final catalogIds = catalog.map((item) => item.materialId).toSet();
     final missing = catalog
-        .where((material) => !localIds.contains(material.materialId))
+        .where(
+          (material) => cachedHashes[material.materialId] != material.sha256,
+        )
         .toList();
+    final missingIds = missing.map((item) => item.materialId).toSet();
     final progress = Map<String, CloudDownloadProgress>.of(
       state.downloadProgress,
     );
-    progress.removeWhere(
-      (id, _) => !catalogIds.contains(id) || localIds.contains(id),
-    );
+    progress.removeWhere((id, _) => !missingIds.contains(id));
     for (final material in missing) {
       final key = _downloadKey(runtime.uid, material.materialId);
       final retryAt = _downloadRetryAfter[key];
@@ -339,11 +340,10 @@ final class FirebaseSyncViewModel extends Notifier<FirebaseSyncViewState> {
       }
       var cached = false;
       try {
-        cached =
-            await runtime.repository.audioAssetForMaterial(
-              metadata.materialId,
-            ) !=
-            null;
+        final asset = await runtime.repository.audioAssetForMaterial(
+          metadata.materialId,
+        );
+        cached = asset?.sha256 == metadata.sha256;
       } catch (_) {
         // Keep the visible failure state if the local cache query also fails.
       }

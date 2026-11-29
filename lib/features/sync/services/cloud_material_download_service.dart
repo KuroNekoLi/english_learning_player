@@ -23,6 +23,10 @@ abstract interface class BackgroundCloudMaterialDownloadTransport {
   });
 }
 
+abstract interface class CloudMaterialVersionReader {
+  Future<bool> isCurrentAudio(String uid, CloudMaterialMetadata metadata);
+}
+
 final class CloudMaterialDownloadService {
   const CloudMaterialDownloadService({
     required this._scope,
@@ -113,6 +117,16 @@ final class CloudMaterialDownloadService {
             throw const SyncFailure(
               SyncFailureKind.invalidData,
               'download_integrity_mismatch',
+            );
+          }
+          if (transport is CloudMaterialVersionReader &&
+              !await (transport as CloudMaterialVersionReader).isCurrentAudio(
+                uid,
+                metadata,
+              )) {
+            throw const SyncFailure(
+              SyncFailureKind.transient,
+              'cloud_audio_changed_during_download',
             );
           }
           await _checkAccess();

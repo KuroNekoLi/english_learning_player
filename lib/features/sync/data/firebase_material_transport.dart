@@ -10,6 +10,7 @@ final class FirebaseMaterialTransport
     implements
         CloudSyncTransport,
         CloudMaterialDownloadTransport,
+        CloudMaterialVersionReader,
         BackgroundCloudMaterialDownloadTransport {
   FirebaseMaterialTransport(
     FirebaseEndpoint endpoint,
@@ -122,6 +123,28 @@ final class FirebaseMaterialTransport
     required String uid,
     required String storagePath,
   }) => objects.readObject(uid, storagePath);
+
+  @override
+  Future<bool> isCurrentAudio(
+    String uid,
+    CloudMaterialMetadata metadata,
+  ) async {
+    final current = await documents.readDocument(uid, [
+      'users',
+      uid,
+      'materials',
+      metadata.materialId,
+    ]);
+    return current != null &&
+        current['ownerId'] == uid &&
+        current['materialId'] == metadata.materialId &&
+        current['status'] == 'cloudReady' &&
+        current['audioAssetId'] == metadata.assetId &&
+        current['assetSha256'] == metadata.sha256 &&
+        current['byteLength'] == metadata.byteLength &&
+        current['mediaType'] == metadata.mediaType &&
+        current['storagePath'] == metadata.storagePath;
+  }
 
   @override
   Future<BackgroundDownloadRequest> backgroundDownloadRequest({

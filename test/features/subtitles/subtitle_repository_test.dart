@@ -10,6 +10,7 @@ import 'package:english_learning_player/features/library/material_repository.dar
 import 'package:english_learning_player/features/subtitles/domain/subtitle_models.dart';
 import 'package:english_learning_player/features/subtitles/services/subtitle_import_service.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:uuid/uuid.dart';
 
 void main() {
   driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
@@ -33,6 +34,67 @@ void main() {
     await repository.close();
     await root.delete(recursive: true);
   });
+
+  test(
+    'a fresh cloud subtitle replaces old replicas and keeps manual imports',
+    () async {
+      final material = (await repository.listMaterials()).single;
+      SubtitleTrack replica(int revision, String text) => SubtitleTrack(
+        id: const Uuid().v5(Namespace.url.value, 'cloud-track-$revision'),
+        ownerId: scope.ownerId,
+        materialId: material.id,
+        languageTag: 'en',
+        sourceName: 'cloud-en.srt',
+        originalBytes: _srt(text),
+        revision: revision,
+        offsetMs: 250,
+        selectionMode: SubtitleSelectionMode.automatic,
+        isSelected: false,
+        cues: [
+          SubtitleCue(
+            id: text,
+            sequence: 1,
+            startMs: 0,
+            endMs: 1000,
+            text: text,
+          ),
+        ],
+      );
+      final first = replica(1, 'Old sentence');
+      final stale = replica(2, 'Earlier cached sentence');
+      await repository.saveSubtitleTrack(first, manual: false);
+      await repository.saveSubtitleTrack(stale, manual: false);
+      final manual = await _importer(repository).importBytes(
+        ownerId: scope.ownerId,
+        materialId: material.id,
+        languageTag: 'en',
+        sourceName: 'cloud-en.srt',
+        bytes: _srt('Manual alternative'),
+        manual: true,
+      );
+      final edition = replica(3, 'Latest sentence');
+      await repository.saveDownloadedSubtitleTrack(edition);
+      await repository.saveDownloadedSubtitleTrack(edition);
+
+      await repository.close();
+      repository = SqliteMaterialRepository(
+        scope: scope,
+        database: await storage.open(scope),
+      );
+      final tracks = await repository.listSubtitleTracks(material.id);
+      expect(
+        tracks.map((track) => track.id),
+        unorderedEquals([edition.id, manual.track.id]),
+      );
+      expect(
+        tracks.singleWhere((track) => track.isSelected).id,
+        manual.track.id,
+      );
+      final cloud = tracks.singleWhere((track) => track.isDownloadedReplica);
+      expect(cloud.cues.single.text, 'Latest sentence');
+      expect(cloud.offsetMs, 250);
+    },
+  );
 
   test(
     'manual source rejects unreadable tracks and saves both bilingual tracks',

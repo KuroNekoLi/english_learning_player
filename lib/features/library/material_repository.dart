@@ -17,6 +17,7 @@ final class LearningMaterial {
     required this.audioAssetId,
     required this.status,
     required this.createdAt,
+    this.audioSha256,
     this.durationMs,
     this.subtitleTracks = const [],
   });
@@ -27,6 +28,7 @@ final class LearningMaterial {
   final String audioAssetId;
   final MaterialStatus status;
   final DateTime createdAt;
+  final String? audioSha256;
   final int? durationMs;
   final List<MaterialSubtitleTrackSummary> subtitleTracks;
 }

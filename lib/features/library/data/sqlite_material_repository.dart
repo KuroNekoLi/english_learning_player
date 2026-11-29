@@ -126,7 +126,7 @@ final class SqliteMaterialRepository
               '''
       SELECT m.id, m.owner_id, m.title, m.audio_asset_id,
              COALESCE(ms.state, m.status) AS status,
-             m.created_at_ms
+             m.created_at_ms, a.sha256
       FROM materials AS m
       JOIN media_assets AS a
         ON a.owner_id = m.owner_id AND a.id = m.audio_asset_id
@@ -175,6 +175,7 @@ final class SqliteMaterialRepository
                     row.read<String>('title'),
                   ),
                   audioAssetId: row.read<String>('audio_asset_id'),
+                  audioSha256: row.read<String>('sha256'),
                   status: MaterialStatus.values.byName(
                     row.read<String>('status'),
                   ),
@@ -378,12 +379,48 @@ final class SqliteMaterialRepository
         )
         .getSingleOrNull();
     if (existing != null) {
-      if (existing.read<String>('sha256') != asset.sha256 ||
-          existing.read<int>('byte_length') != asset.byteLength ||
-          existing.read<String>('media_type') != asset.mediaType) {
+      if (existing.read<String>('sha256') == asset.sha256) {
+        if (existing.read<int>('byte_length') != asset.byteLength ||
+            existing.read<String>('media_type') != asset.mediaType) {
+          throw StateError('Downloaded material conflicts with local media.');
+        }
+        return _materialFromRow(existing);
+      }
+      final pending = await _database
+          .customSelect(
+            '''SELECT 1 FROM sync_outbox WHERE owner_id = ? AND entity_id = ?
+           AND entity_type = 'material' AND state != 'completed' LIMIT 1''',
+            variables: [
+              Variable.withString(_scope.ownerId),
+              Variable.withString(materialId),
+            ],
+          )
+          .getSingleOrNull();
+      if (existing.read<String>('status') != 'cloudReady' || pending != null) {
         throw StateError('Downloaded material conflicts with local media.');
       }
-      return _materialFromRow(existing);
+      final replacementId = await _ensureAsset(
+        asset,
+        cachedAt,
+        requireMatchingMetadata: true,
+      );
+      await _database.customStatement(
+        '''UPDATE materials SET audio_asset_id = ?
+           WHERE owner_id = ? AND id = ?''',
+        [replacementId, _scope.ownerId, materialId],
+      );
+      return LearningMaterial(
+        id: materialId,
+        ownerId: _scope.ownerId,
+        title: existing.read<String>('title'),
+        audioAssetId: replacementId,
+        audioSha256: asset.sha256,
+        status: MaterialStatus.cloudReady,
+        createdAt: DateTime.fromMillisecondsSinceEpoch(
+          existing.read<int>('created_at_ms'),
+          isUtc: true,
+        ),
+      );
     }
 
     final assetId = await _ensureAsset(
@@ -416,6 +453,7 @@ final class SqliteMaterialRepository
       ownerId: _scope.ownerId,
       title: title,
       audioAssetId: assetId,
+      audioSha256: asset.sha256,
       status: MaterialStatus.cloudReady,
       createdAt: cachedAt,
     );
@@ -444,11 +482,7 @@ final class SqliteMaterialRepository
 
   @override
   Future<SubtitleTrack> saveDownloadedSubtitleTrack(SubtitleTrack track) =>
-      _subtitles.saveSubtitleTrack(
-        track,
-        manual: false,
-        queueForPublication: false,
-      );
+      _subtitles.replaceDownloadedTrack(track);
 
   @override
   Future<List<SubtitleTrack>> listSubtitleTracks(String materialId) =>

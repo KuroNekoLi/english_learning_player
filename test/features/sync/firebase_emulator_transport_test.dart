@@ -654,6 +654,38 @@ void main() {
       );
       expect(await phoneProgress.unresolvedCandidates(downloaded.id), isEmpty);
 
+      final previousTracks = await receiverRepository.listSubtitleTracks(
+        downloaded.id,
+      );
+      expect(previousTracks, hasLength(2));
+      final corrected = utf8.encode(
+        '1\n00:00:01,000 --> 00:00:02,000\n'
+        'A corrected line.\n這是一句修正後的字幕。\n',
+      );
+      await SubtitleImportService(repository: senderRepository)
+          .importBilingualBytes(
+            ownerId: uid,
+            materialId: downloaded.id,
+            sourceName: 'firebase-lesson.srt',
+            bytes: corrected,
+            manual: true,
+            revision: 2,
+          );
+      await publishingSubtitles.publish(downloaded.id);
+      await receivingSubtitles.download(downloaded.id);
+      await receivingSubtitles.download(downloaded.id);
+      final updatedTracks = await receiverRepository.listSubtitleTracks(
+        downloaded.id,
+      );
+      expect(updatedTracks, hasLength(2));
+      expect(updatedTracks.every((track) => track.revision == 2), isTrue);
+      expect(updatedTracks.every((track) => track.isSelected), isTrue);
+      expect(
+        updatedTracks.map((track) => track.cues.single.text),
+        unorderedEquals(['A corrected line.', '這是一句修正後的字幕。']),
+      );
+      expect(await phoneProgress.resumePosition(downloaded.id), 2400);
+
       final otherEmail = 'other-$stamp@example.test';
       final otherUid = await register(otherEmail);
       await receiver.signIn(otherEmail, password);

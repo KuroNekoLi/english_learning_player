@@ -51,6 +51,11 @@ final class SubtitleTrack {
   final bool isSelected;
   final List<SubtitleCue> cues;
 
+  bool get isDownloadedReplica =>
+      sourceName == 'cloud-${languageTag.toLowerCase()}.srt' &&
+      id.length == 36 &&
+      id[14] == '5';
+
   SubtitleTrack copyWith({
     int? offsetMs,
     SubtitleSelectionMode? selectionMode,

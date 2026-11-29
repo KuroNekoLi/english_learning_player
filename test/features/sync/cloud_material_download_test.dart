@@ -37,16 +37,22 @@ void main() {
   late _DownloadTransport downloadTransport;
   late CloudMaterialDownloadService download;
 
-  CloudMaterialMetadata metadata(String uid, {String mediaType = 'audio/mp4'}) {
-    final digest = sha256.convert(bytes);
+  CloudMaterialMetadata metadata(
+    String uid, {
+    String mediaType = 'audio/mp4',
+    List<int>? content,
+    String assetId = 'asset',
+  }) {
+    final body = content ?? bytes;
+    final digest = sha256.convert(body);
     return CloudMaterialMetadata(
       materialId: 'lesson',
       title: 'Synthetic lesson',
-      assetId: 'asset',
+      assetId: assetId,
       sha256: digest.toString(),
-      byteLength: bytes.length,
+      byteLength: body.length,
       mediaType: mediaType,
-      storagePath: 'users/$uid/assets/asset/$digest',
+      storagePath: 'users/$uid/assets/$assetId/$digest',
       opId: 'fixture',
       payloadHash: 'fixture-hash',
     );
@@ -76,6 +82,58 @@ void main() {
     await receiverDb.close();
     await root.delete(recursive: true);
   });
+
+  test(
+    'a verified change replaces cached audio under the same material ID',
+    () async {
+      final original = metadata(scope.ownerId);
+      await download.download(original);
+      final progress = SqliteProgressRepository(scope: scope, db: receiverDb);
+      await progress.recordCheckpoint(
+        stream: (
+          ownerId: scope.ownerId,
+          materialId: original.materialId,
+          deviceId: 'iphone',
+          sessionId: 'before-refresh',
+        ),
+        positionMs: 2400,
+        state: CheckpointState.paused,
+        nowMs: 100,
+      );
+      final nextBytes = [5, 6, 7];
+      final edition = metadata(
+        scope.ownerId,
+        content: nextBytes,
+        assetId: 'new-asset',
+      );
+      downloadTransport.bytes = nextBytes;
+      downloadTransport.currentHash = original.sha256;
+      await expectLater(
+        download.download(edition),
+        throwsA(
+          isA<SyncFailure>().having(
+            (error) => error.code,
+            'code',
+            'cloud_audio_changed_during_download',
+          ),
+        ),
+      );
+      expect(
+        (await receiver.listMaterials()).single.audioSha256,
+        original.sha256,
+      );
+
+      downloadTransport.currentHash = edition.sha256;
+      await download.download(edition);
+      final material = (await receiver.listMaterials()).single;
+      expect(material.id, original.materialId);
+      expect(material.audioSha256, edition.sha256);
+      expect(await progress.resumePosition(material.id), 2400);
+      final asset = (await receiver.audioAssetForMaterial(material.id))!;
+      final file = receiverFiles.resolveMediaFile(scope, asset.relativePath);
+      expect(await file.readAsBytes(), nextBytes);
+    },
+  );
 
   test('uploaded material opens in the second profile with the same confirmed progress', () async {
     final sourceFiles = AccountDatabaseService(
@@ -323,8 +381,16 @@ void main() {
   );
 }
 
-final class _DownloadTransport implements CloudMaterialDownloadTransport {
+final class _DownloadTransport
+    implements CloudMaterialDownloadTransport, CloudMaterialVersionReader {
   _DownloadTransport(this.bytes);
+  String? currentHash;
+
+  @override
+  Future<bool> isCurrentAudio(
+    String uid,
+    CloudMaterialMetadata metadata,
+  ) async => currentHash == null || currentHash == metadata.sha256;
 
   List<int> bytes;
   void Function()? afterBytes;
