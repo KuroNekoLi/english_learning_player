@@ -33,3 +33,8 @@ abstract interface class AudioPlayerPort {
   Future<void> setLoopEnabled(bool enabled);
   Future<void> dispose();
 }
+
+/// Optional capability; existing fake/local ports remain unchanged.
+abstract interface class RangeAudioPlayerPort {
+  Future<Duration?> loadRange(MediaByteSource source);
+}

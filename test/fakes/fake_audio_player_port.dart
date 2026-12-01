@@ -3,7 +3,8 @@ import 'dart:async';
 import 'package:english_learning_player/core/audio/audio_engine.dart';
 import 'package:english_learning_player/core/audio/audio_player_port.dart';
 
-final class FakeAudioPlayerPort implements AudioPlayerPort {
+final class FakeAudioPlayerPort
+    implements AudioPlayerPort, RangeAudioPlayerPort {
   final _positions = StreamController<Duration>.broadcast(sync: true);
   final _durations = StreamController<Duration?>.broadcast(sync: true);
   final _buffered = StreamController<Duration>.broadcast(sync: true);
@@ -20,6 +21,8 @@ final class FakeAudioPlayerPort implements AudioPlayerPort {
   Future<Duration?> Function(Uri uri)? loadHandler;
   Object? nextError;
   Uri? loadedUri;
+  MediaByteSource? loadedRange;
+  int rangeLoads = 0;
   TimeRange? clip;
   bool loopEnabled = false;
   int playCalls = 0;
@@ -86,6 +89,13 @@ final class FakeAudioPlayerPort implements AudioPlayerPort {
   }
 
   @override
+  Future<Duration?> loadRange(MediaByteSource source) async {
+    rangeLoads++;
+    loadedRange = source;
+    return load(Uri.parse('http://127.0.0.1/range-fixture'));
+  }
+
+  @override
   Future<void> play() async {
     playCalls++;
     _setPlaying(true);
@@ -106,6 +116,7 @@ final class FakeAudioPlayerPort implements AudioPlayerPort {
   @override
   Future<void> clearSource() async {
     loadedUri = null;
+    loadedRange = null;
   }
 
   @override

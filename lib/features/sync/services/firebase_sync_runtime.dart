@@ -1,6 +1,7 @@
 import 'package:uuid/uuid.dart';
 
 import '../../../core/sync/sync_contracts.dart';
+import '../../../core/media_cache/remote_playback_descriptor.dart';
 import '../../../core/sync/progress_policy.dart';
 import '../../dictionary/data/firebase_word_bank_sync.dart';
 import '../../library/data/sqlite_material_repository.dart';
@@ -104,7 +105,20 @@ final class FirebaseSyncRuntime {
     return catalog;
   }
 
-  Future<Uri?> openStream(String materialId) async {
+  Future<Uri?> openStream(String materialId) async =>
+      (await _openPlayback(materialId))?.uri;
+
+  Future<RemotePlaybackDescriptor?> openPlaybackDescriptor(
+    String materialId,
+  ) async {
+    final result = await _openPlayback(materialId);
+    if (result == null) return null;
+    return _descriptor(result.item, result.uri);
+  }
+
+  Future<({CloudMaterialMetadata item, Uri uri})?> _openPlayback(
+    String materialId,
+  ) async {
     final item = await repository.readCloudMaterial(materialId);
     if (item == null || await isMaterialDeleted(materialId)) return null;
     await _checkConsent();
@@ -124,7 +138,66 @@ final class FirebaseSyncRuntime {
       // Use the last verified local subtitle and progress data on failure.
     }
     await _checkConsent();
-    return uri;
+    if (await isMaterialDeleted(materialId)) return null;
+    return (item: item, uri: uri);
+  }
+
+  RemotePlaybackDescriptor _descriptor(CloudMaterialMetadata item, Uri uri) {
+    final raw = uri.queryParameters['X-Goog-Date'];
+    final seconds = int.tryParse(uri.queryParameters['X-Goog-Expires'] ?? '');
+    final match = RegExp(r'^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z$')
+        .firstMatch(raw ?? '');
+    if (match == null || seconds == null || seconds <= 0 || seconds > 604800) {
+      throw const FormatException('Unsupported signed URL expiry');
+    }
+    final signedAt = DateTime.utc(
+      int.parse(match[1]!),
+      int.parse(match[2]!),
+      int.parse(match[3]!),
+      int.parse(match[4]!),
+      int.parse(match[5]!),
+      int.parse(match[6]!),
+    );
+    return RemotePlaybackDescriptor(
+      profileId: scopeId,
+      cloudUid: uid,
+      materialId: item.materialId,
+      sha256: item.sha256,
+      byteLength: item.byteLength,
+      mediaType: item.mediaType,
+      storagePath: item.storagePath,
+      uri: uri,
+      expiresAt: signedAt.add(Duration(seconds: seconds)),
+    );
+  }
+
+  /// Local consent and current catalog guard; remote authorization is checked
+  /// by the signing callable on open and refresh.
+  Future<bool> isPlaybackCurrent(RemotePlaybackDescriptor descriptor) async {
+    if (descriptor.profileId != scopeId ||
+        descriptor.cloudUid != uid ||
+        !await consent.isCloudSyncEnabled(uid) ||
+        await isMaterialDeleted(descriptor.materialId)) {
+      return false;
+    }
+    final item = await repository.readCloudMaterial(descriptor.materialId);
+    return item != null &&
+        item.sha256 == descriptor.sha256 &&
+        item.byteLength == descriptor.byteLength &&
+        item.mediaType == descriptor.mediaType &&
+        item.storagePath == descriptor.storagePath &&
+        await consent.isCloudSyncEnabled(uid);
+  }
+
+  Future<RemotePlaybackDescriptor?> refreshPlaybackDescriptor(
+    RemotePlaybackDescriptor previous,
+  ) async {
+    if (!await isPlaybackCurrent(previous)) return null;
+    final item = await repository.readCloudMaterial(previous.materialId);
+    if (item == null || item.sha256 != previous.sha256) return null;
+    final uri = await transport.requestPlaybackUri(uid, item);
+    if (!await isPlaybackCurrent(previous)) return null;
+    return _descriptor(item, uri);
   }
 
   Future<void> download(

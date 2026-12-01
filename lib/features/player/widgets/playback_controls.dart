@@ -45,6 +45,10 @@ final class _PlaybackControlsState extends State<PlaybackControls> {
     final duration = playback?.durationMs;
     final position = _dragPosition?.round() ?? playback?.positionMs ?? 0;
     final canSeek = state.isReady && duration != null && duration > 0;
+    final buffered = playback?.bufferedMs;
+    final bufferedTrackValue = canSeek && buffered != null
+        ? buffered.toDouble().clamp(0.0, duration.toDouble())
+        : null;
     final learning = state.learning;
     final mode = learning?.playbackMode ?? CuePlaybackMode.continuous;
     final intensive = learning?.mode == LearningMode.intensive;
@@ -218,6 +222,9 @@ final class _PlaybackControlsState extends State<PlaybackControls> {
                     value: canSeek
                         ? position.toDouble().clamp(0, duration.toDouble())
                         : 0,
+                    secondaryTrackValue: bufferedTrackValue,
+                    secondaryActiveColor: theme.colorScheme.onSurfaceVariant
+                        .withValues(alpha: 0.45),
                     semanticFormatterCallback: (value) =>
                         playbackTimeLabel(value.round()),
                     onChanged: canSeek

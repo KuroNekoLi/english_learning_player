@@ -32,6 +32,7 @@
 | WP-28 | 本機資料權威與 Repository 收斂 | WP-12、WP-19、WP-21、WP-23、WP-24 | 帳號範圍的 SQLite 讀寫 → 共用 Repository 和投影 → 教材清單、單字庫、續播紀錄與同步 | 快取命中零 API、DB 重開與帳號隔離、收藏切帳號與唯讀限制、改名及墓碑投影一致、最近播放排序一致。見 [WP-28 交棒](agent/wp-28-local-data-ssot.md)。 |
 | WP-29 | Android/iOS 原生背景下載 | WP-08、WP-14、WP-17、WP-28 | 已同意同步的 owner-scoped 雲端媒體 → Android WorkManager／iOS background URLSession → 私有暫存、SHA-256 驗證、MediaStore/Repository 發布 | App system suspend/termination 可續傳或下次啟動重接；同意撤回/登出取消；hash/大小/MIME/UID 不符不得發布；format/analyze/test、Android/iOS builds 與兩台實機的系統背景生命週期驗收分開記錄。force-stop/force-quit 明確列為不保證。見 [WP-29 交棒](agent/wp-29-background-download-handoff.md)。 |
 | WP-30 | 教材目錄與按需媒體 | WP-08、WP-14、WP-17、WP-28、WP-29 | 完整雲端目錄／SRT／進度落地 → 點擊播放時選擇本機副本或授權串流 → 明確下載時驗證並保存完整檔 | 四平台共用流程、舊資料升級、同帳號／唯讀隔離、串流拒權與到期、離線下載及同 ID 版本替換。 |
+| WP-31 | 持久化串流快取（Native 實作完成，發布待驗收） | WP-04、WP-18、WP-28、WP-29、WP-30 | 帳號與版本授權 → 共用 Media Cache Manager → Native Range Cache → Loopback Gateway 與預載控制 | Native 原型與 Apple 階段驗收完成；真機鎖屏、Android 最新版、弱網與正式 Firebase 驗收仍待完成，旗標預設關閉。WP-31.5 完整儲存 UI、WP-31.6 Web Cache Backend 延後；見 [WP-31 設計](agent/wp-31-media-cache-manager-design.md)。 |
 
 ## 工作包共通 Definition of Done
 1. 產出既有模組介面可使用，不引入未核准的隱藏相依。

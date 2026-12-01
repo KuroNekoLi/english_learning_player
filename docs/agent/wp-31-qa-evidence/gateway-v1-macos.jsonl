@@ -1,0 +1,9 @@
+{"phase":"media_session","time":"2026-12-01T21:25:30.781153","initialized":true}
+{"phase":"start","time":"2026-12-01T21:25:30.785747","platform":"macos","length":21983528}
+{"phase":"direct_loaded","time":"2026-12-01T21:25:33.949319","positionMs":0,"durationMs":1799975,"bufferedMs":1800000,"state":"ready","playing":false,"originRequests":0,"originBytes":0,"hitBytes":0,"serverRequests":5,"serverServedBytes":64558193,"loadMs":3160}
+{"phase":"direct_play","time":"2026-12-01T21:25:38.967978","positionMs":4803,"durationMs":1799975,"bufferedMs":1800000,"state":"ready","playing":true,"originRequests":0,"originBytes":0,"hitBytes":0,"serverRequests":5,"serverServedBytes":64558193}
+{"phase":"direct_play","time":"2026-12-01T21:25:41.974925","positionMs":8003,"durationMs":1799975,"bufferedMs":1800000,"state":"ready","playing":true,"originRequests":0,"originBytes":0,"hitBytes":0,"serverRequests":5,"serverServedBytes":64558193}
+{"phase":"direct_ab_loop","time":"2026-12-01T21:25:47.103398","positionMs":4841,"durationMs":1799975,"bufferedMs":1800000,"state":"ready","playing":true,"originRequests":0,"originBytes":0,"hitBytes":0,"serverRequests":13,"serverServedBytes":172034868}
+{"phase":"direct_ab_loop","time":"2026-12-01T21:25:50.112533","positionMs":4844,"durationMs":1799975,"bufferedMs":1800000,"state":"ready","playing":true,"originRequests":0,"originBytes":0,"hitBytes":0,"serverRequests":13,"serverServedBytes":172034868}
+{"phase":"direct_unloaded","time":"2026-12-01T21:25:50.253343","positionMs":0,"durationMs":null,"bufferedMs":null,"state":"idle","playing":false,"originRequests":0,"originBytes":0,"hitBytes":0,"serverRequests":16,"serverServedBytes":193727286}
+{"phase":"error","time":"2026-12-01T21:25:59.474559","type":"AudioEngineException"}

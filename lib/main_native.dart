@@ -12,6 +12,11 @@ import 'core/audio/audio_media_session_port.dart';
 import 'core/audio/audio_media_session_provider.dart';
 import 'core/audio/english_audio_handler.dart';
 import 'core/audio/just_audio_adapter.dart';
+import 'core/firebase/firebase_endpoint.dart';
+import 'core/media_cache/cache_factory_native.dart';
+import 'core/media_cache/media_cache_playback_gateway.dart';
+import 'core/media_cache/native_cache_playback_gateway.dart';
+import 'features/sync/sync_preference.dart';
 import 'app/library_page.dart';
 import 'core/db/account_scope.dart';
 import 'core/db/account_database_providers.dart';
@@ -50,10 +55,39 @@ Future<void> main() async {
   } catch (_) {
     await candidateHandler.close();
   }
+  final endpoint = FirebaseEndpoint.fromEnvironment();
+  final bucket = endpoint?.bucket;
+  final gateway = bucket == null || endpoint!.isEmulator
+      ? null
+      : NativeCachePlaybackGateway(
+          () => NativeMediaCache.create(bucket: bucket),
+        );
   final container = ProviderContainer(
     overrides: [
       firebaseCredentialStoreProvider.overrideWithValue(
         SecureFirebaseCredentialStore(),
+      ),
+      mediaCachePlaybackGatewayProvider.overrideWithValue(
+        nativeStreamingCacheEnabled ? gateway : null,
+      ),
+      afterSyncDisabledProvider.overrideWith(
+        (ref) => (profileId) async {
+          if (gateway == null) return;
+          try {
+            if (gateway.hasActiveSource(profileId) &&
+                ref.read(accountScopeProvider).ownerId == profileId) {
+              await ref
+                  .read(playerViewModelProvider.notifier)
+                  .closeForAccountChange();
+            }
+          } finally {
+            try {
+              await gateway.revokeProfile(profileId);
+            } catch (_) {
+              // Consent is already revoked; the epoch blocks old sources.
+            }
+          }
+        },
       ),
       beforeAccountChangeProvider.overrideWith(
         (ref) => () async {
@@ -66,9 +100,20 @@ Future<void> main() async {
               // Account change remains available if native cancellation fails.
             }
           }
-          await ref
-              .read(playerViewModelProvider.notifier)
-              .closeForAccountChange();
+          try {
+            await ref
+                .read(playerViewModelProvider.notifier)
+                .closeForAccountChange();
+          } finally {
+            final profile = session.uid;
+            if (profile != null && gateway != null) {
+              try {
+                await gateway.revokeProfile(profile);
+              } catch (_) {
+                // Logout must remain possible; cleanup journal retries on startup.
+              }
+            }
+          }
         },
       ),
       accountScopeProvider.overrideWith((ref) {

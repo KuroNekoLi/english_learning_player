@@ -8,6 +8,12 @@ typedef SyncPreferenceKey = ({String uid, String project});
 
 enum SyncPreference { undecided, enabled, disabled }
 
+/// Native playback may need to stop and clear private streaming cache when
+/// the user revokes synchronization consent. Web defaults to no-op.
+final afterSyncDisabledProvider = Provider<Future<void> Function(String)>(
+  (_) => (_) async {},
+);
+
 final syncPreferenceProvider = AsyncNotifierProvider.autoDispose
     .family<SyncPreferenceController, SyncPreference, SyncPreferenceKey>(
       SyncPreferenceController.new,
@@ -40,6 +46,10 @@ final class SyncPreferenceController extends AsyncNotifier<SyncPreference> {
     final saved = await AsyncValue.guard(() async {
       final store = await _readStore();
       await store.write(key, choice);
+      if (choice == SyncPreference.disabled && ref.mounted) {
+        // Persist the user's decision before optional cleanup.
+        await ref.read(afterSyncDisabledProvider)(key.uid);
+      }
       return choice;
     });
     if (ref.mounted) state = saved;

@@ -24,6 +24,26 @@ void main() {
     },
   );
 
+  test('Android retains 30 seconds without changing forward defaults', () {
+    final control =
+        JustAudioPlayerPort.playbackLoadConfiguration.androidLoadControl!;
+    expect(control.backBufferDuration, const Duration(seconds: 30));
+    expect(control.minBufferDuration, const Duration(seconds: 50));
+    expect(control.maxBufferDuration, const Duration(seconds: 50));
+    expect(
+      control.bufferForPlaybackDuration,
+      const Duration(milliseconds: 2500),
+    );
+    expect(
+      control.bufferForPlaybackAfterRebufferDuration,
+      const Duration(seconds: 5),
+    );
+    expect(
+      JustAudioPlayerPort.playbackLoadConfiguration.darwinLoadControl,
+      isNull,
+    );
+  });
+
   group('JustAudioAdapter', () {
     late FakeAudioPlayerPort player;
     late JustAudioAdapter engine;
@@ -35,6 +55,55 @@ void main() {
 
     tearDown(() async {
       await engine.dispose();
+    });
+
+    test('range source stays leased until unload or replacement', () async {
+      final range = _TestByteSource();
+      var releases = 0;
+      await engine.load(
+        MediaSource(
+          materialId: 'cached',
+          uri: Uri.parse('https://example.test/authorized'),
+          rangeSource: range,
+          release: () {
+            releases++;
+            expect(
+              player.loadedUri,
+              isNot(Uri.parse('http://127.0.0.1/range-fixture')),
+            );
+          },
+        ),
+      );
+      expect(player.loadedRange, same(range));
+      expect(player.rangeLoads, 1);
+      expect(releases, 0);
+      await engine.play();
+      await engine.seekTo(const Duration(seconds: 3));
+      await engine.setSentenceLoop(TimeRange(2000, 4000));
+      expect(player.clip?.startMs, 2000);
+      expect(releases, 0);
+      await engine.unload();
+      expect(releases, 1);
+    });
+
+    test('failed cached load detaches before releasing the lease', () async {
+      var releases = 0;
+      player.nextError = StateError('fixture failure');
+      await expectLater(
+        engine.load(
+          MediaSource(
+            materialId: 'cached',
+            uri: Uri.parse('https://example.test/authorized'),
+            rangeSource: _TestByteSource(),
+            release: () {
+              expect(player.loadedRange, isNull);
+              releases++;
+            },
+          ),
+        ),
+        throwsA(isA<AudioEngineException>()),
+      );
+      expect(releases, 1);
     });
 
     test(
@@ -250,3 +319,19 @@ void main() {
 
 MediaSource _source(String id) =>
     MediaSource(materialId: id, uri: Uri.parse('file:///tmp/$id.m4a'));
+
+final class _TestByteSource implements MediaByteSource {
+  @override
+  int get byteLength => 4;
+  @override
+  String get contentType => 'audio/mp4';
+  @override
+  Future<void> validate() async {}
+  @override
+  Stream<List<int>> read(int start, int endExclusive) async* {
+    yield [1, 2, 3, 4].sublist(start, endExclusive);
+  }
+
+  @override
+  Future<Uri?> fallbackUri() async => null;
+}

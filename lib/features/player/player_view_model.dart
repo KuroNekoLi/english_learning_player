@@ -86,7 +86,10 @@ final class PlayerViewModel extends Notifier<PlayerViewState> {
       if (!_isCurrent(generation)) return;
       final loader = await ref.read(materialPlaybackLoaderProvider.future);
       final bundle = await loader.load(material);
-      if (!_isCurrent(generation)) return;
+      if (!_isCurrent(generation)) {
+        await bundle.source.release?.call();
+        return;
+      }
       _bundle = bundle;
       final progressRepository = await PlayerPlaybackStartup(_audioEngine)
           .prepare(
