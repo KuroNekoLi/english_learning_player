@@ -1,8 +1,11 @@
+import 'dart:convert';
+
 import 'package:drift/drift.dart';
 
 import '../../../core/db/account_scope.dart';
 import '../../../core/db/local_database.dart';
 import '../../../core/sync/sqlite_sync_outbox.dart';
+import '../../../core/sync/sync_contracts.dart';
 import '../material_repository.dart';
 import 'sqlite_folder_source_store.dart';
 import 'sqlite_library_changes.dart';
@@ -101,18 +104,136 @@ final class SqliteMaterialRepository
     title: title,
   );
 
-  Future<Set<String>> uploadedMaterialIds() async {
+  Future<void> replaceCloudCatalog(List<CloudMaterialMetadata> catalog) =>
+      _database.transaction(() async {
+        final now = DateTime.now().toUtc();
+        await _database.customStatement(
+          'DELETE FROM cloud_material_catalog WHERE owner_id = ?',
+          [_scope.ownerId],
+        );
+        for (final item in catalog) {
+          final assetId = await _ensureAsset(
+            StoredAudioAsset(
+              id: item.assetId,
+              sha256: item.sha256,
+              byteLength: item.byteLength,
+              mediaType: item.mediaType,
+              relativePath: '',
+            ),
+            now,
+            requireMatchingMetadata: true,
+          );
+          await _database.customStatement(
+            '''
+            INSERT INTO materials
+              (owner_id, id, audio_asset_id, title, status, created_at_ms)
+            VALUES (?, ?, ?, ?, 'localReady', ?)
+            ON CONFLICT(owner_id, id) DO UPDATE SET
+              audio_asset_id = excluded.audio_asset_id
+              WHERE EXISTS (
+                SELECT 1 FROM media_assets AS a
+                WHERE a.owner_id = materials.owner_id
+                  AND a.id = materials.audio_asset_id AND a.relative_path = ''
+              )
+            ''',
+            [
+              _scope.ownerId,
+              item.materialId,
+              assetId,
+              item.title,
+              now.millisecondsSinceEpoch,
+            ],
+          );
+          await _database.customStatement(
+            '''
+            INSERT INTO material_sync_state
+              (owner_id, material_id, state, last_synced_at_ms)
+            VALUES (?, ?, 'cloudReady', ?)
+            ON CONFLICT(owner_id, material_id) DO NOTHING
+            ''',
+            [_scope.ownerId, item.materialId, now.millisecondsSinceEpoch],
+          );
+          await _database.customStatement(
+            '''
+            INSERT INTO cloud_material_catalog
+              (owner_id, material_id, sha256, payload_json)
+            VALUES (?, ?, ?, ?)
+            ''',
+            [
+              _scope.ownerId,
+              item.materialId,
+              item.sha256,
+              jsonEncode(item.toFirestoreDocument(_scope.cloudUid)),
+            ],
+          );
+        }
+        await _database.customStatement(
+          '''
+          DELETE FROM offline_download_requests AS request
+          WHERE request.owner_id = ? AND NOT EXISTS (
+            SELECT 1 FROM cloud_material_catalog AS catalog
+            WHERE catalog.owner_id = request.owner_id
+              AND catalog.material_id = request.material_id
+              AND catalog.sha256 = request.sha256
+          )
+          ''',
+          [_scope.ownerId],
+        );
+      });
+
+  Future<void> requestOfflineDownload(CloudMaterialMetadata item) =>
+      _database.customStatement(
+        '''
+        INSERT INTO offline_download_requests (owner_id, material_id, sha256)
+        SELECT owner_id, material_id, sha256 FROM cloud_material_catalog
+        WHERE owner_id = ? AND material_id = ? AND sha256 = ?
+        ON CONFLICT(owner_id, material_id) DO UPDATE SET sha256 = excluded.sha256
+        ''',
+        [_scope.ownerId, item.materialId, item.sha256],
+      );
+
+  Future<void> finishOfflineDownload(CloudMaterialMetadata item) =>
+      _database.customStatement(
+        '''
+        DELETE FROM offline_download_requests
+        WHERE owner_id = ? AND material_id = ? AND sha256 = ?
+        ''',
+        [_scope.ownerId, item.materialId, item.sha256],
+      );
+
+  Future<List<CloudMaterialMetadata>> pendingOfflineDownloads() async {
     final rows = await _database
         .customSelect(
-          """
-      SELECT entity_id FROM sync_outbox
-      WHERE owner_id = ? AND entity_type = 'material' AND state = 'completed'
-      """,
+          '''
+      SELECT catalog.payload_json FROM offline_download_requests AS request
+      JOIN cloud_material_catalog AS catalog USING (owner_id, material_id, sha256)
+      WHERE request.owner_id = ?
+      ''',
           variables: [Variable.withString(_scope.ownerId)],
         )
         .get();
-    return rows.map((row) => row.read<String>('entity_id')).toSet();
+    return rows.map(_decodeCloudMaterial).toList(growable: false);
   }
+
+  Future<CloudMaterialMetadata?> readCloudMaterial(String materialId) async {
+    final row = await _database
+        .customSelect(
+          '''SELECT payload_json FROM cloud_material_catalog
+         WHERE owner_id = ? AND material_id = ?''',
+          variables: [
+            Variable.withString(_scope.ownerId),
+            Variable.withString(materialId),
+          ],
+        )
+        .getSingleOrNull();
+    return row == null ? null : _decodeCloudMaterial(row);
+  }
+
+  CloudMaterialMetadata _decodeCloudMaterial(QueryRow row) =>
+      CloudMaterialMetadata.fromDocument(
+        _scope.cloudUid,
+        jsonDecode(row.read<String>('payload_json')) as Map<String, Object?>,
+      );
 
   @override
   Future<List<LearningMaterial>> listMaterials() =>
@@ -126,13 +247,19 @@ final class SqliteMaterialRepository
               '''
       SELECT m.id, m.owner_id, m.title, m.audio_asset_id,
              COALESCE(ms.state, m.status) AS status,
-             m.created_at_ms, a.sha256
+             m.created_at_ms, m.duration_ms, m.downloaded_at_ms,
+             a.sha256, a.byte_length,
+             a.relative_path,
+             c.sha256 AS cloud_sha256,
+             json_extract(c.payload_json, '\$.title') AS cloud_title
       FROM materials AS m
       JOIN media_assets AS a
         ON a.owner_id = m.owner_id AND a.id = m.audio_asset_id
       LEFT JOIN material_sync_state AS ms
         ON ms.owner_id = m.owner_id AND ms.material_id = m.id
-      WHERE m.owner_id = ?
+      LEFT JOIN cloud_material_catalog AS c
+        ON c.owner_id = m.owner_id AND c.material_id = m.id
+      WHERE m.owner_id = ? AND (a.relative_path != '' OR c.material_id IS NOT NULL)
       ORDER BY m.created_at_ms DESC, m.id ASC
       ''',
               variables: [Variable.withString(_scope.ownerId)],
@@ -172,10 +299,18 @@ final class SqliteMaterialRepository
                   ownerId: row.read<String>('owner_id'),
                   title: library.materialTitle(
                     row.read<String>('id'),
-                    row.read<String>('title'),
+                    row.readNullable<String>('cloud_title') ??
+                        row.read<String>('title'),
                   ),
                   audioAssetId: row.read<String>('audio_asset_id'),
                   audioSha256: row.read<String>('sha256'),
+                  byteLength: row.read<int>('byte_length'),
+                  hasOfflineAudio: row.read<String>('relative_path').isNotEmpty,
+                  cloudAudioUpdateAvailable:
+                      row.read<String>('relative_path').isNotEmpty &&
+                      row.readNullable<String>('cloud_sha256') != null &&
+                      row.read<String>('cloud_sha256') !=
+                          row.read<String>('sha256'),
                   status: MaterialStatus.values.byName(
                     row.read<String>('status'),
                   ),
@@ -183,7 +318,10 @@ final class SqliteMaterialRepository
                     row.read<int>('created_at_ms'),
                     isUtc: true,
                   ),
-                  durationMs: null,
+                  downloadedAt: _dateFromNullableMs(
+                    row.readNullable<int>('downloaded_at_ms'),
+                  ),
+                  durationMs: row.readNullable<int>('duration_ms'),
                   subtitleTracks: List.unmodifiable(
                     tracksByMaterial[row.read<String>('id')] ?? const [],
                   ),
@@ -191,6 +329,18 @@ final class SqliteMaterialRepository
               ),
         );
       });
+
+  @override
+  Future<void> saveDuration({
+    required String materialId,
+    required int durationMs,
+  }) async {
+    if (durationMs <= 0) return;
+    await _database.customStatement(
+      'UPDATE materials SET duration_ms = ? WHERE owner_id = ? AND id = ?',
+      [durationMs, _scope.ownerId, materialId],
+    );
+  }
 
   @override
   Future<StoredAudioAsset?> audioAssetForMaterial(String materialId) async {
@@ -237,7 +387,8 @@ final class SqliteMaterialRepository
         .customSelect(
           '''
       SELECT m.id, m.owner_id, m.title, m.audio_asset_id, m.status,
-             m.created_at_ms
+             m.created_at_ms, m.duration_ms, m.downloaded_at_ms,
+             a.sha256, a.byte_length
       FROM material_sources AS s
       JOIN materials AS m
         ON m.owner_id = s.owner_id AND m.id = s.material_id
@@ -263,14 +414,16 @@ final class SqliteMaterialRepository
     await _database.customStatement(
       '''
       INSERT INTO materials
-        (owner_id, id, audio_asset_id, title, status, created_at_ms)
-      VALUES (?, ?, ?, ?, 'localReady', ?)
+        (owner_id, id, audio_asset_id, title, status, created_at_ms,
+         downloaded_at_ms)
+      VALUES (?, ?, ?, ?, 'localReady', ?, ?)
       ''',
       [
         _scope.ownerId,
         materialId,
         assetId,
         title,
+        storedCreatedAt.millisecondsSinceEpoch,
         storedCreatedAt.millisecondsSinceEpoch,
       ],
     );
@@ -302,8 +455,11 @@ final class SqliteMaterialRepository
         ownerId: _scope.ownerId,
         title: title,
         audioAssetId: assetId,
+        audioSha256: asset.sha256,
+        byteLength: asset.byteLength,
         status: MaterialStatus.localReady,
         createdAt: storedCreatedAt,
+        downloadedAt: storedCreatedAt,
       ),
       wasDuplicate: false,
     );
@@ -326,13 +482,23 @@ final class SqliteMaterialRepository
         .get();
     if (assets.isNotEmpty) {
       final existing = assets.single;
+      final id = existing.read<String>('id');
+      final path = existing.read<String>('relative_path');
       if (requireMatchingMetadata &&
           (existing.read<int>('byte_length') != asset.byteLength ||
               existing.read<String>('media_type') != asset.mediaType ||
-              existing.read<String>('relative_path') != asset.relativePath)) {
+              (path.isNotEmpty &&
+                  asset.relativePath.isNotEmpty &&
+                  path != asset.relativePath))) {
         throw StateError('Downloaded asset conflicts with local media.');
       }
-      return existing.read<String>('id');
+      if (path.isEmpty && asset.relativePath.isNotEmpty) {
+        await _database.customStatement(
+          'UPDATE media_assets SET relative_path = ? WHERE owner_id = ? AND id = ?',
+          [asset.relativePath, _scope.ownerId, id],
+        );
+      }
+      return id;
     }
     await _database.customStatement(
       '''
@@ -364,8 +530,9 @@ final class SqliteMaterialRepository
         .customSelect(
           '''
       SELECT m.id, m.owner_id, m.title, m.audio_asset_id, m.created_at_ms,
+             m.duration_ms, m.downloaded_at_ms,
              COALESCE(ms.state, m.status) AS status,
-             a.sha256, a.byte_length, a.media_type
+             a.sha256, a.byte_length, a.media_type, a.relative_path
       FROM materials m JOIN media_assets a
         ON a.owner_id = m.owner_id AND a.id = m.audio_asset_id
       LEFT JOIN material_sync_state ms
@@ -380,9 +547,31 @@ final class SqliteMaterialRepository
         .getSingleOrNull();
     if (existing != null) {
       if (existing.read<String>('sha256') == asset.sha256) {
-        if (existing.read<int>('byte_length') != asset.byteLength ||
-            existing.read<String>('media_type') != asset.mediaType) {
-          throw StateError('Downloaded material conflicts with local media.');
+        await _ensureAsset(asset, cachedAt, requireMatchingMetadata: true);
+        if (existing.read<String>('relative_path').isEmpty) {
+          await _database.customStatement(
+            'UPDATE materials SET downloaded_at_ms = ? '
+            'WHERE owner_id = ? AND id = ? AND downloaded_at_ms IS NULL',
+            [cachedAt.millisecondsSinceEpoch, _scope.ownerId, materialId],
+          );
+          final cached = await _database
+              .customSelect(
+                '''SELECT m.id, m.owner_id, m.title, m.audio_asset_id,
+                      m.created_at_ms, m.duration_ms, m.downloaded_at_ms,
+                      COALESCE(ms.state, m.status) AS status,
+                      a.sha256, a.byte_length
+               FROM materials m JOIN media_assets a
+                 ON a.owner_id = m.owner_id AND a.id = m.audio_asset_id
+               LEFT JOIN material_sync_state ms
+                 ON ms.owner_id = m.owner_id AND ms.material_id = m.id
+               WHERE m.owner_id = ? AND m.id = ?''',
+                variables: [
+                  Variable.withString(_scope.ownerId),
+                  Variable.withString(materialId),
+                ],
+              )
+              .getSingle();
+          return _materialFromRow(cached);
         }
         return _materialFromRow(existing);
       }
@@ -405,9 +594,15 @@ final class SqliteMaterialRepository
         requireMatchingMetadata: true,
       );
       await _database.customStatement(
-        '''UPDATE materials SET audio_asset_id = ?
+        '''UPDATE materials SET audio_asset_id = ?, duration_ms = NULL,
+           downloaded_at_ms = ?
            WHERE owner_id = ? AND id = ?''',
-        [replacementId, _scope.ownerId, materialId],
+        [
+          replacementId,
+          cachedAt.millisecondsSinceEpoch,
+          _scope.ownerId,
+          materialId,
+        ],
       );
       return LearningMaterial(
         id: materialId,
@@ -415,11 +610,13 @@ final class SqliteMaterialRepository
         title: existing.read<String>('title'),
         audioAssetId: replacementId,
         audioSha256: asset.sha256,
+        byteLength: asset.byteLength,
         status: MaterialStatus.cloudReady,
         createdAt: DateTime.fromMillisecondsSinceEpoch(
           existing.read<int>('created_at_ms'),
           isUtc: true,
         ),
+        downloadedAt: cachedAt,
       );
     }
 
@@ -430,14 +627,17 @@ final class SqliteMaterialRepository
     );
     await _database.customStatement(
       '''
-      INSERT INTO materials (owner_id, id, audio_asset_id, title, status, created_at_ms)
-      VALUES (?, ?, ?, ?, 'localReady', ?)
+      INSERT INTO materials
+        (owner_id, id, audio_asset_id, title, status, created_at_ms,
+         downloaded_at_ms)
+      VALUES (?, ?, ?, ?, 'localReady', ?, ?)
       ''',
       [
         _scope.ownerId,
         materialId,
         assetId,
         title,
+        cachedAt.millisecondsSinceEpoch,
         cachedAt.millisecondsSinceEpoch,
       ],
     );
@@ -454,8 +654,10 @@ final class SqliteMaterialRepository
       title: title,
       audioAssetId: assetId,
       audioSha256: asset.sha256,
+      byteLength: asset.byteLength,
       status: MaterialStatus.cloudReady,
       createdAt: cachedAt,
+      downloadedAt: cachedAt,
     );
   });
 
@@ -498,5 +700,15 @@ final class SqliteMaterialRepository
       row.read<int>('created_at_ms'),
       isUtc: true,
     ),
+    downloadedAt: _dateFromNullableMs(
+      row.readNullable<int>('downloaded_at_ms'),
+    ),
+    durationMs: row.readNullable<int>('duration_ms'),
+    audioSha256: row.readNullable<String>('sha256'),
+    byteLength: row.read<int>('byte_length'),
   );
 }
+
+DateTime? _dateFromNullableMs(int? value) => value == null
+    ? null
+    : DateTime.fromMillisecondsSinceEpoch(value, isUtc: true);

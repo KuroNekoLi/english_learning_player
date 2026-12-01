@@ -44,6 +44,7 @@
 | ADR-037 | ACCEPTED（視覺基線）／OPEN（發布驗收） | Editorial Reader v1.0 全平台共用 Theme、語意 Tokens、離線字型與共用元件 | 使用者已回報人工驗證完成；完整平台建置、無障礙、既有 T-FOLDER-08 及 Figma 同步仍待驗。見 [WP-22 交棒](agent/wp-22-editorial-handoff.md)。 |
 | ADR-040 | ACCEPTED | WP-19 查詞快取以帳號本機 `dictionary_words` 作 SSOT；有效命中永久使用本機資料，不因 TTL 自動呼叫 API | API 只在 miss 或本機 JSON/DTO 損壞時回源並修復同一 SQLite row；`last_lookup_at_ms` 僅供最近讀取記錄。無新 schema、無記憶體資料副本、無雲端快取同步。來源更新需明確刷新能力，當前未提供。 |
 | ADR-043 | ACCEPTED | 「立即同步」可返回設定頁；App 暫停或系統回收時，Android/iOS 以平台可恢復下載承接已授權媒體，回到前景後再通過身分/同意與完整性驗證入庫 | `background_downloader 9.6.6` Adapter：Android WorkManager、iOS background URLSession；原生 worker 僅寫入 App 私有暫存。保留 UID/同步同意、SHA-256、MIME、大小及 repository 發布檢查。OS 配額、網路與電量會影響排程；Android force-stop 與 iOS 使用者 force-quit 不保證續傳。真機生命週期驗收見 [WP-29 交棒](agent/wp-29-background-download-handoff.md)。 |
+| ADR-044 | ACCEPTED（同步及播放方式）／OPEN（正式串流驗收） | 同步共同目錄、SRT 與進度；媒體用短效簽署 URL 串流，完整離線副本由使用者明確下載 | SQLite v20 用同一教材 ID 關聯雲端版本、進度及下載。Callable 從已驗證身分解析 owner，驗證當前音訊物件及刪除標記後，只簽發單一物件的 GET。詳見 [WP-30 交棒](agent/wp-30-on-demand-media-handoff.md)。 |
 
 ## Stage 1 決策細節（2026-11-10）
 
@@ -271,6 +272,13 @@
 - 不得讓原生 worker 接收未驗證的絕對檔案路徑、略過 Firebase Auth/裝置同意、跨 UID 發布暫存檔或直接改寫 UI 專用資料。WP-29 測試重複重接、App 重啟、帳號切換、撤回同意、網路中斷、hash 不符、失敗重試與取消。iOS force-quit、Android force-stop 以及 OS 配額/資源回收都不承諾傳輸繼續。
 - 官方依據：[Android WorkManager 長時間工作](https://developer.android.com/develop/background-work/background-tasks/persistent/how-to/long-running)、[Apple Background URLSession](https://developer.apple.com/documentation/foundation/urlsessionconfiguration/background%28withidentifier%3A%29)、[Apple 背景下載](https://developer.apple.com/documentation/foundation/downloading-files-in-the-background)、[Apple BGProcessingTask](https://developer.apple.com/documentation/backgroundtasks/bgprocessingtask)。
 - 決策者：使用者；日期：2026-11-28。
+
+### ADR-044 — 教材目錄與按需媒體
+
+- 打開同步的接收裝置先保存目錄和子資料夾歸屬，再同步原始 SRT、教材字幕軌與 canonical 進度。App 透過帳號範圍的 Drift 查詢呈現。單檔更新沿用教材 ID、資料夾、既有進度與收藏。
+- 續播進度沿用伺服器 revision 處理衝突。正式專案確認 `syncProgress` 位於 `us-central1`，客戶端未提供自訂區域時使用此區域。
+- 串流 Callable 驗證 Firebase ID token 與唯讀 claim，伺服器從同一個 Firestore 唯讀交易檢查刪除標記、教材和音檔資產，再簽一小時的單物件 Google Cloud Storage V4 GET URL。原生與 Web 沿用 AudioEngine。URL 只在記憶體中使用；已發出的 URL 在時限內仍可使用。播放器遇到串流錯誤時可從保存的位置重試並取得新 URL。[Google Cloud Storage 簽署 URL](https://docs.cloud.google.com/storage/docs/access-control/signed-urls)
+- 已發布清單和媒體版本分開。線上有新版時串流目前版本；未更新的離線裝置仍可播放當時保存的版本。手動下載檢查 SHA-256、大小、MIME、UID、同意和當前資產，成功才切換本機參照。保留已下載副本，並重接明確選擇、版本仍有效的未完成下載。
 
 ## 風險清單
 | 風險 | 嚴重度 | 失敗形態 | 降低方式 / 檢驗 |

@@ -20,6 +20,7 @@ import '../features/player/widgets/playback_history_page.dart';
 import '../features/player/widgets/recent_playback_mini_player.dart';
 import '../features/library/widgets/library_subtitle_grouping_menu.dart';
 import '../features/sync/firebase_sync_view_model.dart';
+import '../features/sync/widgets/sync_activity_banner.dart';
 import 'library_folder_page.dart';
 
 class LibraryPage extends ConsumerStatefulWidget {
@@ -148,10 +149,9 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
     final folders = ref.watch(libraryFoldersProvider);
     final assigned =
         ref.watch(libraryAssignedMaterialsProvider).value ?? const <String>{};
-    final downloadProgress = ref.watch(
-      firebaseSyncViewModelProvider.select(
-        (state) => state.downloadProgress.values.toList(growable: false),
-      ),
+    final syncState = ref.watch(firebaseSyncViewModelProvider);
+    final downloadProgress = syncState.downloadProgress.values.toList(
+      growable: false,
     );
     final materials = library.asData?.value ?? const <LearningMaterial>[];
     final query = _searchController.text.trim().toLowerCase();
@@ -221,6 +221,10 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
         builder: (context, constraints) {
           final body = Column(
             children: [
+              SyncActivityBanner(
+                syncing: syncState.syncing,
+                downloading: syncState.isDownloading,
+              ),
               Expanded(
                 child: LibraryMaterialList(
                   key: ValueKey(account.ownerId),

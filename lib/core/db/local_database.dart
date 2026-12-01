@@ -10,7 +10,7 @@ class LocalDatabase extends GeneratedDatabase {
   LocalDatabase(super.executor);
 
   @override
-  int get schemaVersion => 19;
+  int get schemaVersion => 22;
 
   @override
   Iterable<TableInfo<Table, Object?>> get allSchemaEntities => const [];
@@ -45,6 +45,10 @@ class LocalDatabase extends GeneratedDatabase {
           title TEXT NOT NULL,
           status TEXT NOT NULL CHECK (status = 'localReady'),
           created_at_ms INTEGER NOT NULL,
+          duration_ms INTEGER CHECK (duration_ms IS NULL OR duration_ms > 0),
+          downloaded_at_ms INTEGER CHECK (
+            downloaded_at_ms IS NULL OR downloaded_at_ms > 0
+          ),
           PRIMARY KEY (owner_id, id),
           FOREIGN KEY (owner_id, audio_asset_id)
             REFERENCES media_assets (owner_id, id)
@@ -82,6 +86,7 @@ class LocalDatabase extends GeneratedDatabase {
       await _createFolderImportChoicesSchema();
       await _createPlaybackHistoryVisibilitySchema();
       await _createRemoteWordContextSchema();
+      await _createCloudCatalogSchema();
     },
     onUpgrade: (migrator, from, to) async {
       if (from < 2) await _createSubtitleSchema();
@@ -111,11 +116,77 @@ class LocalDatabase extends GeneratedDatabase {
       if (from < 17) await _createFolderImportChoicesSchema();
       if (from < 18) await _createPlaybackHistoryVisibilitySchema();
       if (from < 19) await _createRemoteWordContextSchema();
+      if (from < 20) await _createCloudCatalogSchema();
+      if (from < 21) {
+        await _ensureMaterialDurationColumn();
+      }
+      if (from < 22) {
+        await _ensureMaterialDownloadedAtColumn();
+      }
     },
     beforeOpen: (details) async {
       await customStatement('PRAGMA foreign_keys = ON');
     },
   );
+
+  Future<void> _ensureMaterialDurationColumn() async {
+    final columns = await customSelect('PRAGMA table_info(materials)').get();
+    if (columns.any((column) => column.read<String>('name') == 'duration_ms')) {
+      return;
+    }
+    await customStatement(
+      'ALTER TABLE materials ADD COLUMN duration_ms INTEGER '
+      'CHECK (duration_ms IS NULL OR duration_ms > 0)',
+    );
+  }
+
+  Future<void> _ensureMaterialDownloadedAtColumn() async {
+    final columns = await customSelect('PRAGMA table_info(materials)').get();
+    if (columns.any(
+      (column) => column.read<String>('name') == 'downloaded_at_ms',
+    )) {
+      return;
+    }
+    await customStatement(
+      'ALTER TABLE materials ADD COLUMN downloaded_at_ms INTEGER '
+      'CHECK (downloaded_at_ms IS NULL OR downloaded_at_ms > 0)',
+    );
+    await customStatement('''
+      UPDATE materials
+      SET downloaded_at_ms = (
+        SELECT media_assets.created_at_ms
+        FROM media_assets
+        WHERE media_assets.owner_id = materials.owner_id
+          AND media_assets.id = materials.audio_asset_id
+          AND media_assets.relative_path != ''
+      )
+      WHERE downloaded_at_ms IS NULL
+    ''');
+  }
+
+  Future<void> _createCloudCatalogSchema() async {
+    await customStatement('''
+      CREATE TABLE IF NOT EXISTS cloud_material_catalog (
+        owner_id TEXT NOT NULL,
+        material_id TEXT NOT NULL,
+        sha256 TEXT NOT NULL,
+        payload_json TEXT NOT NULL,
+        PRIMARY KEY (owner_id, material_id),
+        FOREIGN KEY (owner_id, material_id)
+          REFERENCES materials (owner_id, id) ON DELETE CASCADE
+      )
+    ''');
+    await customStatement('''
+      CREATE TABLE IF NOT EXISTS offline_download_requests (
+        owner_id TEXT NOT NULL,
+        material_id TEXT NOT NULL,
+        sha256 TEXT NOT NULL,
+        PRIMARY KEY (owner_id, material_id),
+        FOREIGN KEY (owner_id, material_id)
+          REFERENCES materials (owner_id, id) ON DELETE CASCADE
+      )
+    ''');
+  }
 
   Future<void> _upgradeMediaAssetTypes() async {
     await customStatement('PRAGMA foreign_keys = OFF');

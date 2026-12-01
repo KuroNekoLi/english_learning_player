@@ -155,10 +155,6 @@ final class FirebaseStorageObjects {
         'invalid_owner_path',
       );
     }
-    final requestId = crypto.sha256
-        .convert('$uid|$materialId|$sha256'.codeUnits)
-        .toString();
-    final uidHash = crypto.sha256.convert(uid.codeUnits).toString();
     final requestUid = session.uid;
     if (requestUid == null) {
       throw const SyncFailure(
@@ -166,6 +162,10 @@ final class FirebaseStorageObjects {
         'firebase_sign_in_required',
       );
     }
+    final requestId = crypto.sha256
+        .convert('$requestUid|$uid|$materialId|$sha256'.codeUnits)
+        .toString();
+    final uidHash = crypto.sha256.convert(uid.codeUnits).toString();
     final token = await session.tokenFor(requestUid);
     return BackgroundDownloadRequest(
       taskId: 'elp-$requestId',

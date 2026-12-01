@@ -90,32 +90,50 @@ final class FirebaseMaterialTransport
       uid,
       'materials',
     ]);
-    final materials = <CloudMaterialMetadata>[];
-    for (final json in records) {
-      if (json['ownerId'] != uid ||
-          json['status'] != 'cloudReady' ||
-          json['schemaVersion'] != 1) {
-        continue;
-      }
-      try {
-        materials.add(
-          CloudMaterialMetadata(
-            materialId: json['materialId'] as String,
-            title: json['title'] as String,
-            assetId: json['audioAssetId'] as String,
-            sha256: json['assetSha256'] as String,
-            byteLength: json['byteLength'] as int,
-            mediaType: json['mediaType'] as String,
-            storagePath: json['storagePath'] as String,
-            opId: json['opId'] as String,
-            payloadHash: json['payloadHash'] as String,
-          ),
-        );
-      } on TypeError {
-        continue;
-      }
+    return List.unmodifiable(
+      records.map((record) => CloudMaterialMetadata.fromDocument(uid, record)),
+    );
+  }
+
+  Future<Uri> requestPlaybackUri(String uid, CloudMaterialMetadata item) async {
+    final endpoint = documents.endpoint;
+    final session = documents.session;
+    final http = documents.http;
+    final caller = session.uid;
+    if (caller == null || session.cloudUid != uid) {
+      throw const SyncFailure(
+        SyncFailureKind.unauthenticated,
+        'account_changed',
+      );
     }
-    return List.unmodifiable(materials);
+    final response = await http.send(
+      'POST',
+      endpoint.mediaPlaybackFunction,
+      authorization: () async => 'Bearer ${await session.tokenFor(caller)}',
+      contentType: 'application/json',
+      bytes: FirebaseHttp.encode({
+        'data': {'materialId': item.materialId, 'sha256': item.sha256},
+      }),
+    );
+    await http.requireSuccess(response);
+    final result = (await http.json(response))['result'];
+    final raw = result is Map ? result['url'] : null;
+    final uri = raw is String ? Uri.tryParse(raw) : null;
+    if (uri == null ||
+        uri.scheme != 'https' ||
+        uri.host != 'storage.googleapis.com' ||
+        uri.port != 443 ||
+        uri.userInfo.isNotEmpty ||
+        uri.pathSegments.join('/') !=
+            '${endpoint.bucket}/${item.storagePath}' ||
+        uri.queryParameters['X-Goog-Algorithm'] != 'GOOG4-RSA-SHA256' ||
+        uri.queryParameters['X-Goog-Signature']?.isNotEmpty != true) {
+      throw const SyncFailure(
+        SyncFailureKind.invalidData,
+        'invalid_playback_url',
+      );
+    }
+    return uri;
   }
 
   @override

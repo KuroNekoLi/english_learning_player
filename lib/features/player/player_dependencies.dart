@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/db/account_database_providers.dart';
 import '../library/library_dependencies.dart';
+import '../sync/firebase_sync_dependencies.dart';
 import 'services/material_playback_loader.dart';
 import 'services/player_subtitles.dart';
 
@@ -14,6 +15,11 @@ final materialPlaybackLoaderProvider = FutureProvider<MaterialPlaybackLoader>((
     repository: await repository,
     storage: await ref.watch(mediaStoreProvider.future),
     scope: scope,
+    openStream: (id) async {
+      final runtime = await ref.read(firebaseSyncRuntimeProvider.future);
+      if (!ref.mounted || runtime?.scopeId != scope.ownerId) return null;
+      return runtime?.openStream(id);
+    },
   );
 }, retry: (_, _) => null);
 

@@ -122,6 +122,9 @@ void main() {
                 ),
               ),
             ),
+            materialRepositoryProvider.overrideWith(
+              (ref) async => _FakeMaterialRepository(material, tracks),
+            ),
           ],
           child: MaterialApp(
             theme: EditorialTheme.light,
@@ -817,6 +820,12 @@ final class _FakeMaterialRepository implements MaterialRepository {
 
   @override
   Future<List<LearningMaterial>> listMaterials() async => [material];
+
+  @override
+  Future<void> saveDuration({
+    required String materialId,
+    required int durationMs,
+  }) async {}
 
   @override
   Future<List<SubtitleTrack>> listSubtitleTracks(String materialId) async =>

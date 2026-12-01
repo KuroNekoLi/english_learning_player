@@ -67,13 +67,15 @@ Web 與原生版共用教材佇列、Firestore 資料格式、Storage 路徑和 
 
 啟用後，App 或網頁處於使用狀態時每五秒讀取本機待送佇列。有到期的音檔或字幕工作才進行上傳前的 Firestore 權限檢查和傳輸。App 重開或回到前景後會重查，傳輸重試以持久化佇列為準。系統暫停程式後，由下次啟動或回到前景接續。「立即同步」仍可手動觸發，與自動上傳共用傳輸工作。
 
-接收裝置用同帳號在本機開啟同步後，自動載入雲端清單。帳號頁可按需下載音檔及已發布的字幕。使用中每兩分鐘重新整理，並補抓已下載教材晚發布的字幕。播放器下次開啟教材時讀取本機更新的字幕。
+接收裝置開啟同步後，每次刷新會先保存雲端教材名稱、版本與資料夾階層，並以既有教材 ID 顯示在首頁與資料夾中。接著取得教材配對的 SRT 原始內容、獨立 SRT 與已確認的續播進度。使用中每兩分鐘刷新；已下載過的教材也會取得新版字幕和進度。已開啟的播放工作保留目前播放位置。
 
-自動同步已開啟時，每次目錄刷新會比對本機教材；缺少的雲端教材會自動下載音檔、字幕與進度。教材庫以音訊匯入相同的教材卡片和圓形進度呈現下載；音檔完成後，字幕仍在取得時會在該教材卡片標示字幕下載狀態。傳輸錯誤保留失敗狀態，並在後續目錄刷新重試；沒有自動同步同意時不會下載。
+教材從現有離線副本播放；缺少副本或發現有新版時，經授權從 Firebase Storage 串流。舊版離線副本可以在離線時使用，更新離線檔後會替換同一教材的離線版。只有從教材更多選單選擇「下載供離線播放」或「更新離線檔」時，才請求並驗證完整的媒體檔。圓形進度與重試入口都在對應教材列。
+
+Android 與 iOS 原生工作從前景接續時，只恢復這個本機帳號曾明確請求且 SHA-256 仍符合目錄的下載。正式串流發布及 IAM 前置條件見 [WP-30 交棒](agent/wp-30-on-demand-media-handoff.md)。
 
 瀏覽器從 OPFS 或 IndexedDB 讀取媒體，逐段讀取後在送出前組合一個 multipart Blob，並取得目前 UID 的 Firebase ID token。上傳單檔限制為 200 MiB，Web 暫存 Blob 會使用相近的記憶體；目標瀏覽器仍需驗收峰值記憶體與大檔失敗復原。下載串流經原有校驗後寫入瀏覽器私有儲存。接受 `audio/mp4`、`audio/mpeg` 與 `video/webm`。
 
-本機驗收以 demo Firebase Emulator 的合成音訊驗證。正式環境需要同一 Firebase 專案中的 Firestore `(default)` 資料庫、已部署的 `firestore.rules` 和既有 Storage bucket。正式專案的 Firestore 和 Storage 先前已就緒，Web 開發來源 `http://localhost:7357` 已設定 Storage CORS。正式雙裝置收送仍待驗。進度同步另外需要已部署的 `syncProgress` Callable 與對應區域設定。
+本機驗收以 demo Firebase Emulator 的合成音訊驗證。正式環境需要同一 Firebase 專案中的 Firestore `(default)` 資料庫、已部署的 `firestore.rules` 和既有 Storage bucket。正式專案的 Firestore 和 Storage 先前已就緒，Web 開發來源 `http://localhost:7357` 已設定 Storage CORS。進度同步使用已部署的 `syncProgress` Callable，區域預設為 `us-central1`，可用 `ELP_FIREBASE_PROGRESS_REGION` 覆寫。
 
 ### 手動同步離開頁面與 OS 背景傳輸
 

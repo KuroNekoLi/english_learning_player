@@ -5,6 +5,7 @@ enum LibraryItemAction {
   rename,
   move,
   importSubtitles,
+  downloadOffline,
   generateSubtitles,
   delete,
   information,
@@ -23,16 +24,23 @@ final class LibraryItemMenu extends StatelessWidget {
       LibraryItemAction.information,
     },
     this.folder = false,
+    this.showOfflineDownload = false,
+    this.offlineDownloadInProgress = false,
+    this.offlineUpdateAvailable = false,
   });
 
   final ValueChanged<LibraryItemAction> onSelected;
   final Set<LibraryItemAction> availableActions;
   final bool folder;
+  final bool showOfflineDownload;
+  final bool offlineDownloadInProgress;
+  final bool offlineUpdateAvailable;
 
   static const _items = <(LibraryItemAction, IconData, String)>[
     (LibraryItemAction.multiSelect, Icons.checklist, '多選'),
     (LibraryItemAction.rename, Icons.edit_outlined, '重新命名'),
     (LibraryItemAction.move, Icons.drive_file_move_outlined, '移動'),
+    (LibraryItemAction.downloadOffline, Icons.download_outlined, '下載供離線播放'),
     (LibraryItemAction.importSubtitles, Icons.subtitles_outlined, '匯入字幕'),
     (LibraryItemAction.generateSubtitles, Icons.auto_awesome, '產生字幕'),
     (LibraryItemAction.delete, Icons.delete_outline, '刪除'),
@@ -46,16 +54,20 @@ final class LibraryItemMenu extends StatelessWidget {
     onSelected: onSelected,
     itemBuilder: (context) => [
       for (final (action, icon, label) in _items)
-        if (!folder ||
-            const {
-              LibraryItemAction.rename,
-              LibraryItemAction.move,
-              LibraryItemAction.delete,
-              LibraryItemAction.information,
-            }.contains(action))
+        if (action == LibraryItemAction.downloadOffline
+            ? !folder && showOfflineDownload
+            : !folder ||
+                  const {
+                    LibraryItemAction.rename,
+                    LibraryItemAction.move,
+                    LibraryItemAction.delete,
+                    LibraryItemAction.information,
+                  }.contains(action))
           PopupMenuItem<LibraryItemAction>(
             value: action,
-            enabled: availableActions.contains(action),
+            enabled: action == LibraryItemAction.downloadOffline
+                ? !offlineDownloadInProgress
+                : availableActions.contains(action),
             labelTextStyle: action == LibraryItemAction.delete
                 ? WidgetStateProperty.resolveWith(
                     (states) =>
@@ -77,7 +89,12 @@ final class LibraryItemMenu extends StatelessWidget {
                       : null,
                 ),
                 const SizedBox(width: 16),
-                Text(label),
+                Text(
+                  action == LibraryItemAction.downloadOffline &&
+                          offlineUpdateAvailable
+                      ? '更新離線檔'
+                      : label,
+                ),
               ],
             ),
           ),

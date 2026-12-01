@@ -42,6 +42,7 @@ final class FirebaseSyncRuntime {
   final FirebaseWordBankSync? wordBank;
   final Future<bool> Function(DateTime now) hasDueMedia;
   Future<SyncRunResult>? _mediaPass;
+  Future<List<CloudMaterialMetadata>>? _catalogPass;
   final FirebaseMaterialTransport transport;
   final CloudSyncCoordinator? coordinator;
   final CloudMaterialDownloadService downloader;
@@ -53,25 +54,77 @@ final class FirebaseSyncRuntime {
   final FirebaseProgressTransport? progressTransport;
   final ProgressSyncCoordinator? progressCoordinator;
 
-  Future<List<CloudMaterialMetadata>> refresh() async {
+  Future<List<CloudMaterialMetadata>> refresh({void Function()? onCatalog}) =>
+      _catalogPass ??= _refresh(onCatalog).whenComplete(() {
+        _catalogPass = null;
+      });
+
+  Future<List<CloudMaterialMetadata>> _refresh(
+    void Function()? onCatalog,
+  ) async {
     await _checkConsent();
     await library?.pull();
-    await standaloneSubtitles?.downloadAll();
     final rawCatalog = await transport.listMaterials(uid);
     final catalog = await library?.project(rawCatalog) ?? rawCatalog;
-    final local = (await repository.listMaterials())
-        .map((item) => item.id)
-        .toSet();
-    final authored = await repository.uploadedMaterialIds();
-    for (final item in catalog.where(
-      (item) => local.contains(item.materialId),
-    )) {
-      if (!authored.contains(item.materialId)) {
-        await subtitles.download(item.materialId);
+    await _checkConsent();
+    await repository.replaceCloudCatalog(catalog);
+    onCatalog?.call();
+    const batchSize = 6;
+    SyncFailure? syncIssue;
+    Future<void> hydrate(Future<void> Function() action) async {
+      try {
+        await action();
+      } on SyncFailure catch (error) {
+        if (error.kind == SyncFailureKind.unauthenticated ||
+            error.code == 'consent_required') {
+          rethrow;
+        }
+        syncIssue ??= error;
       }
-      await _pullProgress(item.materialId);
+    }
+
+    try {
+      for (var start = 0; start < catalog.length; start += batchSize) {
+        await Future.wait(
+          catalog.skip(start).take(batchSize).map((item) async {
+            await Future.wait([
+              hydrate(() => subtitles.download(item.materialId)),
+              hydrate(() => _pullProgress(item.materialId)),
+            ]);
+          }),
+        );
+      }
+      if (standaloneSubtitles case final source?) {
+        await hydrate(source.downloadAll);
+      }
+      if (syncIssue case final error?) throw error;
+    } finally {
+      onCatalog?.call();
     }
     return catalog;
+  }
+
+  Future<Uri?> openStream(String materialId) async {
+    final item = await repository.readCloudMaterial(materialId);
+    if (item == null || await isMaterialDeleted(materialId)) return null;
+    await _checkConsent();
+    final uri = await transport.requestPlaybackUri(uid, item);
+    try {
+      // A learner can open a row as soon as the catalog is visible, before the
+      // background pass reaches this lesson's subtitles and resume position.
+      await Future.wait([
+        subtitles.download(materialId),
+        _pullProgress(materialId),
+      ]);
+    } on SyncFailure catch (error) {
+      if (error.kind == SyncFailureKind.unauthenticated ||
+          error.code == 'consent_required') {
+        rethrow;
+      }
+      // Use the last verified local subtitle and progress data on failure.
+    }
+    await _checkConsent();
+    return uri;
   }
 
   Future<void> download(
@@ -81,6 +134,10 @@ final class FirebaseSyncRuntime {
     void Function(CloudDownloadPhase phase)? onPhaseChanged,
   }) async {
     if (await isMaterialDeleted(metadata.materialId)) return;
+    await _checkConsent();
+    if (!await transport.isCurrentAudio(uid, metadata)) {
+      throw const SyncFailure(SyncFailureKind.transient, 'cloud_audio_updated');
+    }
     onPhaseChanged?.call(CloudDownloadPhase.audio);
     await downloader.download(
       metadata,

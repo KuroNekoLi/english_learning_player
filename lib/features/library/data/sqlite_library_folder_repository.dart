@@ -23,7 +23,15 @@ final class SqliteLibraryFolderRepository implements LibraryFolderRepository {
   Future<Set<String>> _localIds() async {
     final rows = await _database
         .customSelect(
-          'SELECT id FROM materials WHERE owner_id = ?',
+          '''
+          SELECT m.id FROM materials AS m
+          JOIN media_assets AS a
+            ON a.owner_id = m.owner_id AND a.id = m.audio_asset_id
+          LEFT JOIN cloud_material_catalog AS c
+            ON c.owner_id = m.owner_id AND c.material_id = m.id
+          WHERE m.owner_id = ?
+            AND (a.relative_path != '' OR c.material_id IS NOT NULL)
+          ''',
           variables: [Variable.withString(_scope.ownerId)],
         )
         .get();

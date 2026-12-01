@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/db/account_database_providers.dart';
 import '../../subtitles/services/subtitle_import_service.dart';
+import '../../sync/firebase_sync_view_model.dart';
 import '../library_dependencies.dart';
 import '../library_folder_repository.dart';
 import '../library_folder_view_model.dart';
@@ -52,6 +53,16 @@ Future<void> handleMaterialLibraryAction(
   final owner = ref.read(accountScopeProvider).ownerId;
   if (owner != material.ownerId) return;
   switch (action) {
+    case LibraryItemAction.downloadOffline:
+      try {
+        await ref
+            .read(firebaseSyncViewModelProvider.notifier)
+            .downloadOffline(material.id);
+      } catch (_) {
+        if (context.mounted && _isCurrent(ref, owner)) {
+          _showMessage(context, '無法下載教材，請確認網路連線並開啟教材同步。');
+        }
+      }
     case LibraryItemAction.importSubtitles:
       try {
         final count = await ref.read(librarySubtitleImportProvider)(material);

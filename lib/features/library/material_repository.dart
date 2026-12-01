@@ -17,7 +17,12 @@ final class LearningMaterial {
     required this.audioAssetId,
     required this.status,
     required this.createdAt,
+    this.downloadedAt,
     this.audioSha256,
+    this.byteLength = 0,
+    this.audioTrackCount = 1,
+    this.hasOfflineAudio = true,
+    this.cloudAudioUpdateAvailable = false,
     this.durationMs,
     this.subtitleTracks = const [],
   });
@@ -28,7 +33,12 @@ final class LearningMaterial {
   final String audioAssetId;
   final MaterialStatus status;
   final DateTime createdAt;
+  final DateTime? downloadedAt;
   final String? audioSha256;
+  final int byteLength;
+  final int audioTrackCount;
+  final bool hasOfflineAudio;
+  final bool cloudAudioUpdateAvailable;
   final int? durationMs;
   final List<MaterialSubtitleTrackSummary> subtitleTracks;
 }
@@ -50,6 +60,11 @@ final class MaterialSubtitleTrackSummary {
 /// Local read boundary. Each instance is scoped to one local profile or UID.
 abstract interface class MaterialRepository {
   Future<List<LearningMaterial>> listMaterials();
+
+  Future<void> saveDuration({
+    required String materialId,
+    required int durationMs,
+  });
 
   Future<StoredAudioAsset?> audioAssetForMaterial(String materialId);
 

@@ -37,19 +37,16 @@ final class SyncConsentControls extends ConsumerWidget {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          Text('開啟教材同步？', style: Theme.of(context).textTheme.titleLarge),
           Text(
-            readOnly ? '開啟教材下載？' : '開啟教材同步？',
-            style: Theme.of(context).textTheme.titleLarge,
-          ),
-          Text(
-            readOnly ? '開啟後會自動讀取此 Google 帳號的音檔、字幕與單字庫。此登入方式是唯讀。' : '開啟後，這個帳號的音檔、字幕與單字庫會同步至 Firebase。其他裝置使用同一帳號登入並開啟同步後，就能取得這些資料。',
+            readOnly ? '開啟後會讀取此 Google 帳號的教材清單、字幕與續播進度。點擊教材可串流，也可自行下載供離線播放。' : '開啟後會將本機匯入的音檔與字幕上傳至 Firebase。其他裝置會同步教材清單、字幕與續播進度，可串流播放或自行下載音檔。',
           ),
           Wrap(
             spacing: 12,
             children: [
               FilledButton(
                 onPressed: busy ? null : () => choose(SyncPreference.enabled),
-                child: Text(readOnly ? '開啟自動下載' : '開啟同步'),
+                child: const Text('開啟同步'),
               ),
               TextButton(
                 onPressed: busy ? null : () => choose(SyncPreference.disabled),
@@ -64,14 +61,14 @@ final class SyncConsentControls extends ConsumerWidget {
     return Column(
       children: [
         SwitchListTile(
-          title: Text(readOnly ? '自動下載音檔與字幕' : '自動同步音檔與字幕'),
+          title: const Text('自動同步教材與續播進度'),
           value: enabled,
           onChanged: (on) =>
               choose(on ? SyncPreference.enabled : SyncPreference.disabled),
         ),
         FilledButton(
           onPressed: busy || !enabled ? null : onSync,
-          child: Text(readOnly ? '立即更新與下載' : '立即同步'),
+          child: const Text('立即同步'),
         ),
       ],
     );

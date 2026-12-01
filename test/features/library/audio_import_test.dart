@@ -132,6 +132,14 @@ void main() {
         'lesson.en.srt',
         'lesson.zh-TW.srt',
       ]);
+      expect(libraryMaterial.subtitleTracks.length, 2);
+      await repositoryA.saveDuration(
+        materialId: libraryMaterial.id,
+        durationMs: 1_096_000,
+      );
+      final refreshed = (await repositoryA.listMaterials()).single;
+      expect(refreshed.durationMs, 1_096_000);
+      expect(refreshed.byteLength, 3);
     },
   );
 

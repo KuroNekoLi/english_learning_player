@@ -54,7 +54,7 @@ void main() {
       mediaType: mediaType,
       storagePath: 'users/$uid/assets/$assetId/$digest',
       opId: 'fixture',
-      payloadHash: 'fixture-hash',
+      payloadHash: digest.toString(),
     );
   }
 
@@ -82,6 +82,73 @@ void main() {
     await receiverDb.close();
     await root.delete(recursive: true);
   });
+
+  test(
+    'catalog-only audio streams and an explicit download takes precedence',
+    () async {
+      final cloud = metadata(scope.ownerId);
+      final otherHash = sha256.convert([8, 9]).toString();
+      final other = CloudMaterialMetadata(
+        materialId: 'other-lesson',
+        title: 'Other lesson',
+        assetId: 'other-asset',
+        sha256: otherHash,
+        byteLength: 2,
+        mediaType: 'audio/mp4',
+        storagePath: 'users/${scope.ownerId}/assets/other-asset/$otherHash',
+        opId: 'fixture',
+        payloadHash: otherHash,
+      );
+      await receiver.replaceCloudCatalog([cloud, other]);
+      expect(
+        (await receiver.readCloudMaterial(cloud.materialId))?.sha256,
+        cloud.sha256,
+      );
+      final material = (await receiver.listMaterials()).singleWhere(
+        (item) => item.id == cloud.materialId,
+      );
+      expect(material.hasOfflineAudio, isFalse);
+      final streamUri = Uri.parse('https://storage.example.test/lesson');
+      var streamRequests = 0;
+      final loader = MaterialPlaybackService(
+        repository: receiver,
+        storage: AppMediaStore(storage: receiverFiles, scope: scope),
+        scope: scope,
+        openStream: (id) async {
+          expect(id, material.id);
+          streamRequests++;
+          return streamUri;
+        },
+      );
+      expect((await loader.load(material)).source.uri, streamUri);
+      expect(
+        (await receiver.audioAssetForMaterial(material.id))?.relativePath,
+        isEmpty,
+      );
+      expect(streamRequests, 1);
+
+      await download.download(cloud);
+      final cached = (await receiver.listMaterials()).singleWhere(
+        (item) => item.hasOfflineAudio,
+      );
+      expect(cached.id, material.id);
+      expect(cached.hasOfflineAudio, isTrue);
+      expect((await loader.load(cached)).source.uri.scheme, 'file');
+      expect(streamRequests, 1);
+
+      final replacement = metadata(
+        scope.ownerId,
+        content: [4, 3, 2, 1],
+        assetId: 'v2',
+      );
+      await receiver.replaceCloudCatalog([replacement]);
+      final updated = (await receiver.listMaterials()).single;
+      expect(updated.id, material.id);
+      expect(updated.cloudAudioUpdateAvailable, isTrue);
+      expect((await loader.load(updated)).source.uri, streamUri);
+      expect(streamRequests, 2);
+    },
+  );
 
   test(
     'a verified change replaces cached audio under the same material ID',

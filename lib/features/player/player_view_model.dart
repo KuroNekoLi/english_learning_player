@@ -11,6 +11,8 @@ import '../../features/learning/learning_session_provider.dart';
 import '../../features/bookmarks/bookmark_dependencies.dart';
 import '../../features/bookmarks/bookmark_list_view_model.dart';
 import '../library/domain/audio_import_source.dart';
+import '../library/library_dependencies.dart';
+import '../library/library_view_model.dart';
 import '../library/material_repository.dart';
 import '../progress/progress_dependencies.dart';
 import '../subtitles/domain/subtitle_models.dart';
@@ -96,6 +98,18 @@ final class PlayerViewModel extends Notifier<PlayerViewState> {
             isCurrent: () => _isCurrent(generation),
           );
       if (progressRepository == null || !_isCurrent(generation)) return;
+      final durationMs = _audioEngine.snapshot.durationMs;
+      if (durationMs != null &&
+          durationMs > 0 &&
+          material.durationMs != durationMs) {
+        final materials = await ref.read(materialRepositoryProvider.future);
+        if (!_isCurrent(generation)) return;
+        await materials.saveDuration(
+          materialId: material.id,
+          durationMs: durationMs,
+        );
+        ref.invalidate(libraryViewModelProvider);
+      }
       await _loadBookmarkAnchors(
         material.id,
         bundle.subtitleTracks,
@@ -109,8 +123,7 @@ final class PlayerViewModel extends Notifier<PlayerViewState> {
         repository: progressRepository,
         material: material,
         isCurrent: () => _isCurrent(generation),
-        onPlayback: (snapshot) =>
-            state = state.copyWith(playback: snapshot, clearError: true),
+        onPlayback: _updatePlayback,
       );
       if (!_isCurrent(generation)) return;
       state = PlayerViewState(
@@ -144,12 +157,29 @@ final class PlayerViewModel extends Notifier<PlayerViewState> {
       if (!_isCurrent(generation)) return;
       final message = error is MaterialPlaybackException
           ? error.message
-          : '無法載入教材，請檢查本機音訊檔案。';
+          : material.hasOfflineAudio && !material.cloudAudioUpdateAvailable
+          ? '無法載入教材，請檢查本機音訊檔案。'
+          : '無法載入雲端音訊，請確認網路連線後重試。';
       state = PlayerViewState(
         status: PlayerLoadStatus.error,
         material: material,
         errorMessage: message,
       );
+    }
+  }
+
+  void _updatePlayback(PlaybackSnapshot snapshot) {
+    if (snapshot.processingState == AudioProcessingState.error &&
+        _bundle?.source.uri.scheme == 'https') {
+      state = state.copyWith(
+        status: PlayerLoadStatus.error,
+        playback: snapshot,
+        errorMessage: '串流中斷，請重試以繼續播放。',
+      );
+      return;
+    }
+    if (state.status != PlayerLoadStatus.error) {
+      state = state.copyWith(playback: snapshot, clearError: true);
     }
   }
 
@@ -225,8 +255,7 @@ final class PlayerViewModel extends Notifier<PlayerViewState> {
         repository: progressRepository,
         material: resume.material,
         isCurrent: () => _isCurrent(resume.generation),
-        onPlayback: (snapshot) =>
-            state = state.copyWith(playback: snapshot, clearError: true),
+        onPlayback: _updatePlayback,
       );
       if (!_isCurrent(resume.generation)) return;
       state = state.copyWith(

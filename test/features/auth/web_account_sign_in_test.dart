@@ -240,10 +240,10 @@ void main() {
       'shared-owner-uid',
     );
     expect(find.text('帳號密碼登入：唯讀'), findsOneWidget);
-    await tester.tap(find.text('開啟自動下載'));
+    await tester.tap(find.text('開啟同步'));
     await tester.pumpAndSettle();
-    expect(find.text('自動下載音檔與字幕'), findsOneWidget);
-    expect(find.text('立即更新與下載'), findsOneWidget);
+    expect(find.text('自動同步教材與續播進度'), findsOneWidget);
+    expect(find.text('立即同步'), findsOneWidget);
   });
 }
 

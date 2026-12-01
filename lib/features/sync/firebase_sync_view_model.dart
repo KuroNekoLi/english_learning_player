@@ -6,18 +6,21 @@ import '../dictionary/dictionary_dependencies.dart';
 import '../library/library_view_model.dart';
 import '../library/library_folder_view_model.dart';
 import '../progress/domain/progress_models.dart';
+import '../player/playback_history_provider.dart';
+import '../player/recent_playback_provider.dart';
 import 'firebase_sync_dependencies.dart';
 import 'services/cloud_sync_coordinator.dart';
 import 'sync_preference.dart';
 
 final firebaseSyncViewModelProvider =
-    NotifierProvider.autoDispose<FirebaseSyncViewModel, FirebaseSyncViewState>(
+    NotifierProvider<FirebaseSyncViewModel, FirebaseSyncViewState>(
       FirebaseSyncViewModel.new,
     );
 
 final class FirebaseSyncViewState {
   const FirebaseSyncViewState({
     this.busy = false,
+    this.syncing = false,
     this.status,
     this.materials = const [],
     this.conflicts = const {},
@@ -25,6 +28,7 @@ final class FirebaseSyncViewState {
   });
 
   final bool busy;
+  final bool syncing;
   final String? status;
   final List<CloudMaterialMetadata> materials;
   final Map<String, List<ProgressCandidate>> conflicts;
@@ -38,6 +42,7 @@ final class FirebaseSyncViewState {
 
   FirebaseSyncViewState copyWith({
     bool? busy,
+    bool? syncing,
     String? status,
     bool clearStatus = false,
     List<CloudMaterialMetadata>? materials,
@@ -45,6 +50,7 @@ final class FirebaseSyncViewState {
     Map<String, CloudDownloadProgress>? downloadProgress,
   }) => FirebaseSyncViewState(
     busy: busy ?? this.busy,
+    syncing: syncing ?? this.syncing,
     status: clearStatus ? null : status ?? this.status,
     materials: materials ?? this.materials,
     conflicts: conflicts ?? this.conflicts,
@@ -62,7 +68,6 @@ final class FirebaseSyncViewModel extends Notifier<FirebaseSyncViewState> {
 
   DateTime? _retryAfter;
   final Set<String> _activeDownloads = {};
-  final Map<String, DateTime> _downloadRetryAfter = {};
 
   Future<void> syncAutomatically({required bool refreshCatalog}) async {
     if (state.busy || (_retryAfter?.isAfter(DateTime.now()) ?? false)) return;
@@ -107,11 +112,16 @@ final class FirebaseSyncViewModel extends Notifier<FirebaseSyncViewState> {
         if (!refreshCatalog) return;
       }
       if (!refreshCatalog) return;
-      final catalog = await runtime.refresh();
+      final catalog = await runtime.refresh(
+        onCatalog: () => _presentCatalog(runtime),
+      );
       if (!await _canPresent(runtime) || state.busy) return;
       _refreshLibrary();
       state = state.copyWith(materials: List.unmodifiable(catalog));
-      await _downloadMissing(runtime, catalog);
+      for (final item in await runtime.repository.pendingOfflineDownloads()) {
+        if (!await _canPresent(runtime)) return;
+        await _downloadOne(runtime, item);
+      }
     } catch (error) {
       // A failed preflight does not claim a job, so pace the next automatic attempt.
       if (!ref.mounted || ref.read(accountScopeProvider).ownerId != owner) {
@@ -142,40 +152,49 @@ final class FirebaseSyncViewModel extends Notifier<FirebaseSyncViewState> {
 
   void clearDownloadProgress() => state = state.copyWith(downloadProgress: {});
 
-  Future<void> sync() => _run(() async {
-    final runtime = await _runtime();
-    final wordBankIssue = await _syncWordBank(runtime, refresh: true);
-    if (!await _canPresent(runtime)) return;
-    final result = await runtime.sync(
-      retryPermissionDeniedStandaloneSubtitles: true,
-    );
-    if (!ref.mounted) return;
-    ref.invalidate(libraryViewModelProvider);
-    if (result == SyncRunResult.waitingForConsent ||
-        result == SyncRunResult.waitingForAuthentication) {
-      state = state.copyWith(status: _message(result));
-      return;
+  Future<void> sync() async {
+    if (state.busy) return;
+    state = state.copyWith(syncing: true);
+    try {
+      await _run(() async {
+        final runtime = await _runtime();
+        final wordBankIssue = await _syncWordBank(runtime, refresh: true);
+        if (!await _canPresent(runtime)) return;
+        final result = await runtime.sync(
+          retryPermissionDeniedStandaloneSubtitles: true,
+        );
+        if (!ref.mounted) return;
+        ref.invalidate(libraryViewModelProvider);
+        if (result == SyncRunResult.waitingForConsent ||
+            result == SyncRunResult.waitingForAuthentication) {
+          state = state.copyWith(status: _message(result));
+          return;
+        }
+        state = state.copyWith(status: _message(result));
+        final catalog = await runtime.refresh(
+          onCatalog: () => _presentCatalog(runtime),
+        );
+        final conflicts = {
+          for (final material in catalog)
+            material.materialId: List<ProgressCandidate>.unmodifiable(
+              await runtime.conflicts(material.materialId),
+            ),
+        };
+        if (!await _canPresent(runtime)) {
+          return;
+        }
+        _refreshLibrary();
+        state = state.copyWith(
+          busy: true,
+          materials: List.unmodifiable(catalog),
+          conflicts: Map.unmodifiable(conflicts),
+          status: wordBankIssue ?? _message(result),
+        );
+      });
+    } finally {
+      if (ref.mounted) state = state.copyWith(syncing: false);
     }
-    state = state.copyWith(status: _message(result));
-    final catalog = await runtime.refresh();
-    final conflicts = {
-      for (final material in catalog)
-        material.materialId: List<ProgressCandidate>.unmodifiable(
-          await runtime.conflicts(material.materialId),
-        ),
-    };
-    if (!await _canPresent(runtime)) {
-      return;
-    }
-    _refreshLibrary();
-    state = state.copyWith(
-      busy: true,
-      materials: List.unmodifiable(catalog),
-      conflicts: Map.unmodifiable(conflicts),
-      status: wordBankIssue ?? _message(result),
-    );
-    await _downloadMissing(runtime, catalog);
-  });
+  }
 
   Future<String?> _syncWordBank(
     FirebaseSyncRuntime runtime, {
@@ -192,11 +211,20 @@ final class FirebaseSyncViewModel extends Notifier<FirebaseSyncViewState> {
     }
   }
 
+  void _presentCatalog(FirebaseSyncRuntime runtime) {
+    if (ref.mounted &&
+        ref.read(accountScopeProvider).ownerId == runtime.scopeId) {
+      _refreshLibrary();
+    }
+  }
+
   void _refreshLibrary() {
     ref.invalidate(libraryViewModelProvider);
     ref.invalidate(libraryFoldersProvider);
     ref.invalidate(folderMaterialsProvider);
     ref.invalidate(libraryAssignedMaterialsProvider);
+    ref.invalidate(playbackHistoryProvider);
+    ref.invalidate(recentPlaybackProvider);
   }
 
   String _message(SyncRunResult result) => switch (result) {
@@ -208,76 +236,45 @@ final class FirebaseSyncViewModel extends Notifier<FirebaseSyncViewState> {
     SyncRunResult.waitingForConsent => '請先允許同步。',
   };
 
-  Future<void> download(CloudMaterialMetadata metadata) => _run(() async {
-    final runtime = await _runtime();
-    await _downloadOne(runtime, metadata, force: true);
-  });
-
-  Future<void> _downloadMissing(
-    FirebaseSyncRuntime runtime,
-    List<CloudMaterialMetadata> catalog,
-  ) async {
-    final cachedHashes = {
-      for (final material in await runtime.repository.listMaterials())
-        material.id: material.audioSha256,
-    };
-    if (!await _canPresent(runtime)) return;
-    final missing = catalog
-        .where(
-          (material) => cachedHashes[material.materialId] != material.sha256,
-        )
-        .toList();
-    final missingIds = missing.map((item) => item.materialId).toSet();
-    final progress = Map<String, CloudDownloadProgress>.of(
-      state.downloadProgress,
-    );
-    progress.removeWhere((id, _) => !missingIds.contains(id));
-    for (final material in missing) {
-      final key = _downloadKey(runtime.uid, material.materialId);
-      final retryAt = _downloadRetryAfter[key];
-      if (retryAt?.isAfter(DateTime.now()) ?? false) continue;
-      if (_activeDownloads.contains(key)) continue;
-      progress[material.materialId] = CloudDownloadProgress(
-        materialId: material.materialId,
-        title: material.title,
-        phase: CloudDownloadPhase.queued,
-        bytesDownloaded: 0,
-        totalBytes: material.byteLength,
-      );
-    }
-    if (ref.mounted) {
-      state = state.copyWith(downloadProgress: Map.unmodifiable(progress));
-    }
-    for (final material in missing) {
-      if (!await _canPresent(runtime)) return;
-      final retryAt =
-          _downloadRetryAfter[_downloadKey(runtime.uid, material.materialId)];
-      if (retryAt?.isAfter(DateTime.now()) ?? false) continue;
-      await _downloadOne(runtime, material);
+  Future<void> downloadOffline(String materialId) async {
+    final keepAlive = ref.keepAlive();
+    try {
+      final runtime = await _runtime();
+      final metadata = await runtime.repository.readCloudMaterial(materialId);
+      if (metadata == null) {
+        throw const SyncFailure(
+          SyncFailureKind.invalidData,
+          'missing_catalog_item',
+        );
+      }
+      if (!await _canPresent(runtime)) {
+        throw const SyncFailure(
+          SyncFailureKind.permissionDenied,
+          'consent_required',
+        );
+      }
+      await _downloadOne(runtime, metadata, requestedNow: true);
+    } finally {
+      keepAlive.close();
     }
   }
 
   Future<void> _downloadOne(
     FirebaseSyncRuntime runtime,
     CloudMaterialMetadata metadata, {
-    bool force = false,
+    bool requestedNow = false,
   }) async {
-    final uid = runtime.uid;
     if (await runtime.isMaterialDeleted(metadata.materialId) ||
         !await _canPresent(runtime)) {
       return;
     }
-    final key = _downloadKey(uid, metadata.materialId);
+    final scopeId = runtime.scopeId;
+    final key = _downloadKey(scopeId, metadata.materialId);
     if (!_activeDownloads.add(key)) return;
-    final retryAt = _downloadRetryAfter[key];
-    if (!force && (retryAt?.isAfter(DateTime.now()) ?? false)) {
-      _activeDownloads.remove(key);
-      return;
-    }
     var phase = CloudDownloadPhase.queued;
     var bytesDownloaded = 0;
     _publishDownloadProgress(
-      uid,
+      scopeId,
       CloudDownloadProgress(
         materialId: metadata.materialId,
         title: metadata.title,
@@ -287,13 +284,16 @@ final class FirebaseSyncViewModel extends Notifier<FirebaseSyncViewState> {
       ),
     );
     try {
+      if (requestedNow) {
+        await runtime.repository.requestOfflineDownload(metadata);
+      }
       await runtime.download(
         metadata,
         onProgress: (received, total) {
           phase = CloudDownloadPhase.audio;
           bytesDownloaded = received;
           _publishDownloadProgress(
-            uid,
+            scopeId,
             CloudDownloadProgress(
               materialId: metadata.materialId,
               title: metadata.title,
@@ -304,14 +304,15 @@ final class FirebaseSyncViewModel extends Notifier<FirebaseSyncViewState> {
           );
         },
         onAudioCached: () {
-          if (ref.mounted && ref.read(accountScopeProvider).ownerId == uid) {
+          if (ref.mounted &&
+              ref.read(accountScopeProvider).ownerId == scopeId) {
             _refreshLibrary();
           }
         },
         onPhaseChanged: (nextPhase) {
           phase = nextPhase;
           _publishDownloadProgress(
-            uid,
+            scopeId,
             CloudDownloadProgress(
               materialId: metadata.materialId,
               title: metadata.title,
@@ -324,18 +325,17 @@ final class FirebaseSyncViewModel extends Notifier<FirebaseSyncViewState> {
         },
       );
       if (!await _canPresent(runtime)) {
-        _removeDownloadProgress(uid, metadata.materialId);
+        _removeDownloadProgress(scopeId, metadata.materialId);
         return;
       }
-      _downloadRetryAfter.remove(key);
       ref.invalidate(libraryViewModelProvider);
-      _removeDownloadProgress(uid, metadata.materialId);
+      _removeDownloadProgress(scopeId, metadata.materialId);
     } catch (error) {
-      if (!ref.mounted || ref.read(accountScopeProvider).ownerId != uid) {
+      if (!ref.mounted || ref.read(accountScopeProvider).ownerId != scopeId) {
         return;
       }
       if (error is SyncFailure && error.code == 'consent_required') {
-        _removeDownloadProgress(uid, metadata.materialId);
+        _removeDownloadProgress(scopeId, metadata.materialId);
         return;
       }
       var cached = false;
@@ -343,16 +343,16 @@ final class FirebaseSyncViewModel extends Notifier<FirebaseSyncViewState> {
         final asset = await runtime.repository.audioAssetForMaterial(
           metadata.materialId,
         );
-        cached = asset?.sha256 == metadata.sha256;
+        cached =
+            asset != null &&
+            asset.relativePath.isNotEmpty &&
+            asset.sha256 == metadata.sha256;
       } catch (_) {
         // Keep the visible failure state if the local cache query also fails.
       }
       if (cached) ref.invalidate(libraryViewModelProvider);
-      _downloadRetryAfter[key] = DateTime.now().add(
-        const Duration(seconds: 30),
-      );
       _publishDownloadProgress(
-        uid,
+        scopeId,
         CloudDownloadProgress(
           materialId: metadata.materialId,
           title: metadata.title,
@@ -363,7 +363,13 @@ final class FirebaseSyncViewModel extends Notifier<FirebaseSyncViewState> {
         ),
       );
     } finally {
-      _activeDownloads.remove(key);
+      try {
+        if (ref.mounted && ref.read(accountScopeProvider).ownerId == scopeId) {
+          await runtime.repository.finishOfflineDownload(metadata);
+        }
+      } finally {
+        _activeDownloads.remove(key);
+      }
     }
   }
 

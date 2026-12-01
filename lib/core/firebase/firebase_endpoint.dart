@@ -37,9 +37,7 @@ final class FirebaseEndpoint {
           : '$project.appspot.com',
       apiKey: host.isEmpty ? key : 'demo-key',
       emulatorHost: host.isEmpty ? null : host,
-      progressRegion: region.isNotEmpty
-          ? region
-          : (host.isEmpty ? null : 'us-central1'),
+      progressRegion: region.isEmpty ? 'us-central1' : region,
     );
   }
 
@@ -87,6 +85,14 @@ final class FirebaseEndpoint {
     return _uri('$region-$project.cloudfunctions.net', 5001, [
       if (isEmulator) ...[project, region],
       function,
+    ], null);
+  }
+
+  Uri get mediaPlaybackFunction {
+    final region = progressRegion ?? 'us-central1';
+    return _uri('$region-$project.cloudfunctions.net', 5001, [
+      if (isEmulator) ...[project, region],
+      'openMaterialPlayback',
     ], null);
   }
 

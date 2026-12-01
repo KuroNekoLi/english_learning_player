@@ -59,6 +59,58 @@ final class CloudMaterialMetadata {
   final String opId;
   final String payloadHash;
 
+  static CloudMaterialMetadata fromDocument(
+    String uid,
+    Map<String, Object?> fields,
+  ) {
+    final materialId = fields['materialId'];
+    final assetId = fields['audioAssetId'];
+    final sha = fields['assetSha256'];
+    final size = fields['byteLength'];
+    final mime = fields['mediaType'];
+    final path = fields['storagePath'];
+    final title = fields['title'];
+    final opId = fields['opId'];
+    final payloadHash = fields['payloadHash'];
+    final id = RegExp(r'^[A-Za-z0-9_-]{1,128}$');
+    final digest = RegExp(r'^[a-f0-9]{64}$');
+    if (fields['schemaVersion'] != 1 ||
+        fields['ownerId'] != uid ||
+        fields['status'] != 'cloudReady' ||
+        materialId is! String ||
+        !id.hasMatch(materialId) ||
+        assetId is! String ||
+        !id.hasMatch(assetId) ||
+        sha is! String ||
+        !digest.hasMatch(sha) ||
+        size is! int ||
+        size <= 0 ||
+        size > maxMediaAssetBytes ||
+        mime is! String ||
+        !supportedMediaTypes.contains(mime) ||
+        path is! String ||
+        path != 'users/$uid/assets/$assetId/$sha' ||
+        title is! String ||
+        title.isEmpty ||
+        opId is! String ||
+        opId.isEmpty ||
+        payloadHash is! String ||
+        !digest.hasMatch(payloadHash)) {
+      throw const SyncFailure(SyncFailureKind.invalidData, 'invalid_catalog');
+    }
+    return CloudMaterialMetadata(
+      materialId: materialId,
+      title: title,
+      assetId: assetId,
+      sha256: sha,
+      byteLength: size,
+      mediaType: mime,
+      storagePath: path,
+      opId: opId,
+      payloadHash: payloadHash,
+    );
+  }
+
   Map<String, Object> toFirestoreDocument(String uid) => {
     'schemaVersion': 1,
     'ownerId': uid,

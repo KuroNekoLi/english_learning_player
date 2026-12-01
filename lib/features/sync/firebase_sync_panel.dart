@@ -9,7 +9,6 @@ import '../auth/firebase_session_controller.dart';
 import '../auth/social_sign_in.dart';
 import '../auth/username_password_dialog.dart';
 import '../auth/link_read_only_username_dialog.dart';
-import '../library/library_view_model.dart';
 import '../progress/domain/progress_models.dart';
 import 'firebase_sync_view_model.dart';
 import 'sync_preference.dart';
@@ -86,9 +85,6 @@ final class _FirebaseSyncPanelState extends ConsumerState<FirebaseSyncPanel> {
         ref.watch(syncPreferenceProvider(key)).asData?.value ==
             SyncPreference.enabled;
     final canUseUsernamePassword = endpoint != null;
-    final local = sync.materials.isEmpty
-        ? null
-        : ref.watch(libraryViewModelProvider).value;
     return PopScope(
       canPop: true,
       child: Scaffold(
@@ -153,18 +149,13 @@ final class _FirebaseSyncPanelState extends ConsumerState<FirebaseSyncPanel> {
                 const Text('教材同步尚未設定。'),
             ],
             if (consent)
-              for (final material in sync.materials)
+              for (final material in sync.materials.where(
+                (item) =>
+                    (sync.conflicts[item.materialId]?.isNotEmpty ?? false),
+              ))
                 CloudMaterialEntry(
                   material: material,
                   conflicts: sync.conflicts[material.materialId] ?? const [],
-                  isLocal:
-                      local?.any((item) => item.id == material.materialId) ??
-                      false,
-                  autoSyncEnabled: consent,
-                  downloadProgress: sync.downloadProgress[material.materialId],
-                  onDownload: syncBusy
-                      ? null
-                      : () => viewModel.download(material),
                   onResolve: sync.busy || state.readOnly ? null : _resolve,
                 ),
           ],

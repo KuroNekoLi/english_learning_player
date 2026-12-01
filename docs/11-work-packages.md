@@ -31,6 +31,7 @@
 | WP-24 | 單字庫多段原句與雲端回填 | WP-03、WP-17、WP-18、WP-19、WP-20 | 同帳號字幕軌全量 token 掃描 → 每個收藏詞保存多段雙語原句 → UID 隔離的 Firestore append-only contexts 同步／既有單句回填 | 支援字幕先於/後於收藏匯入、offset/時間對齊、重複掃描冪等、重開 DB、帳號範圍及 Firebase Rules；舊單句格式相容；唯讀 reader 僅下載，不能回寫；不使用字幕全文雲端搜尋或背景檔案監聽。詳見 [WP-24 規格](agent/wp-24-multi-context-handoff.md)。 |
 | WP-28 | 本機資料權威與 Repository 收斂 | WP-12、WP-19、WP-21、WP-23、WP-24 | 帳號範圍的 SQLite 讀寫 → 共用 Repository 和投影 → 教材清單、單字庫、續播紀錄與同步 | 快取命中零 API、DB 重開與帳號隔離、收藏切帳號與唯讀限制、改名及墓碑投影一致、最近播放排序一致。見 [WP-28 交棒](agent/wp-28-local-data-ssot.md)。 |
 | WP-29 | Android/iOS 原生背景下載 | WP-08、WP-14、WP-17、WP-28 | 已同意同步的 owner-scoped 雲端媒體 → Android WorkManager／iOS background URLSession → 私有暫存、SHA-256 驗證、MediaStore/Repository 發布 | App system suspend/termination 可續傳或下次啟動重接；同意撤回/登出取消；hash/大小/MIME/UID 不符不得發布；format/analyze/test、Android/iOS builds 與兩台實機的系統背景生命週期驗收分開記錄。force-stop/force-quit 明確列為不保證。見 [WP-29 交棒](agent/wp-29-background-download-handoff.md)。 |
+| WP-30 | 教材目錄與按需媒體 | WP-08、WP-14、WP-17、WP-28、WP-29 | 完整雲端目錄／SRT／進度落地 → 點擊播放時選擇本機副本或授權串流 → 明確下載時驗證並保存完整檔 | 四平台共用流程、舊資料升級、同帳號／唯讀隔離、串流拒權與到期、離線下載及同 ID 版本替換。 |
 
 ## 工作包共通 Definition of Done
 1. 產出既有模組介面可使用，不引入未核准的隱藏相依。

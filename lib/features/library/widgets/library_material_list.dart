@@ -305,7 +305,7 @@ final class _LibraryMaterialListState extends State<LibraryMaterialList> {
       CloudDownloadPhase.audio => _audioStatus(progress),
       CloudDownloadPhase.subtitles => '正在下載字幕',
       CloudDownloadPhase.failed =>
-        progress.audioCached ? '教材同步未完成，請至帳號與同步重試' : '下載失敗，請至帳號與同步重試',
+        progress.audioCached ? '音訊已下載，字幕同步未完成' : '離線下載失敗',
     },
     progress: switch (progress.phase) {
       CloudDownloadPhase.queued => 0,
@@ -315,13 +315,6 @@ final class _LibraryMaterialListState extends State<LibraryMaterialList> {
     },
     failed: progress.phase == CloudDownloadPhase.failed,
   );
-
-  String _audioStatus(CloudDownloadProgress progress) {
-    final fraction = progress.fraction;
-    return fraction == null
-        ? '正在下載音訊'
-        : '正在下載音訊 · ${(fraction * 100).round()}%';
-  }
 
   Widget _materialTile(LearningMaterial material) => _MaterialTile(
     material: material,
@@ -375,12 +368,33 @@ final class _MaterialTile extends StatelessWidget {
             )
           : _leading(context),
       title: Text(material.title),
-      subtitle: Text(
-        _subtitleLabel,
-        maxLines: 2,
-        overflow: TextOverflow.ellipsis,
+      subtitle: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(_dateAndDuration, maxLines: 1, overflow: TextOverflow.ellipsis),
+          Text(_assetDetails, maxLines: 1, overflow: TextOverflow.ellipsis),
+          if (downloadProgress?.phase == CloudDownloadPhase.failed)
+            Text(
+              _failedDownloadLabel,
+              style: TextStyle(color: Theme.of(context).colorScheme.error),
+            ),
+        ],
       ),
-      trailing: selecting ? null : LibraryItemMenu(onSelected: onAction),
+      trailing: selecting
+          ? null
+          : LibraryItemMenu(
+              onSelected: onAction,
+              showOfflineDownload:
+                  downloadProgress != null ||
+                  !material.hasOfflineAudio ||
+                  material.cloudAudioUpdateAvailable ||
+                  downloadProgress?.phase == CloudDownloadPhase.failed,
+              offlineDownloadInProgress:
+                  downloadProgress != null &&
+                  downloadProgress?.phase != CloudDownloadPhase.failed,
+              offlineUpdateAvailable: material.cloudAudioUpdateAvailable,
+            ),
     ),
   );
 
@@ -398,13 +412,17 @@ final class _MaterialTile extends StatelessWidget {
           const Icon(Icons.headphones_outlined, size: 28),
           if (progress.phase == CloudDownloadPhase.failed)
             Icon(Icons.error_outline, color: theme.colorScheme.error)
-          else if (progress.phase == CloudDownloadPhase.subtitles)
-            const SizedBox.square(
+          else
+            SizedBox.square(
               dimension: 48,
               child: CircularProgressIndicator(
-                value: null,
+                value: switch (progress.phase) {
+                  CloudDownloadPhase.queued => 0,
+                  CloudDownloadPhase.audio => progress.fraction,
+                  _ => null,
+                },
                 strokeWidth: 2.5,
-                semanticsLabel: '字幕下載進度',
+                semanticsLabel: '離線下載進度',
               ),
             ),
         ],
@@ -412,44 +430,53 @@ final class _MaterialTile extends StatelessWidget {
     );
   }
 
-  String get _statusLabel {
-    final progress = downloadProgress;
-    if (progress != null) {
-      return switch (progress.phase) {
-        CloudDownloadPhase.queued => '等待下載字幕',
-        CloudDownloadPhase.audio => '音訊下載中',
-        CloudDownloadPhase.subtitles => '正在下載字幕',
-        CloudDownloadPhase.failed => '教材同步未完成，請至帳號與同步重試',
-      };
-    }
-    return _statusLabelForMaterial(material.status);
+  String get _dateAndDuration {
+    final date = material.downloadedAt?.toLocal();
+    final dateLabel = date == null
+        ? '尚未下載'
+        : '${date.year.toString().padLeft(4, '0')}-'
+              '${date.month.toString().padLeft(2, '0')}-'
+              '${date.day.toString().padLeft(2, '0')}';
+    final duration = material.durationMs;
+    return duration == null || duration <= 0
+        ? dateLabel
+        : '$dateLabel · ${_formatDuration(duration)}';
   }
 
-  String get _subtitleLabel {
-    final tracks = material.subtitleTracks;
-    final subtitleSummary = tracks.isEmpty
-        ? '尚無字幕'
-        : '字幕軌：${tracks.map(_trackLabel).join('、')}';
-    return '$subtitleSummary · $_statusLabel';
+  String get _assetDetails {
+    final details = <String>[];
+    if (material.byteLength > 0) details.add(_formatBytes(material.byteLength));
+    details.add('字幕 ${material.subtitleTracks.length}');
+    details.add('音軌 ${material.audioTrackCount}');
+    return details.join(' · ');
   }
 
-  String _trackLabel(MaterialSubtitleTrackSummary track) {
-    final language = switch (track.languageTag.toLowerCase()) {
-      'en' || 'eng' || 'en-us' || 'en-gb' => 'English',
-      'zh' || 'zh-cn' || 'zh-hans' => '中文（簡體）',
-      'zh-tw' || 'zh-hant' || 'zh-hk' => '中文（繁體）',
-      _ => track.languageTag,
-    };
-    final selected = track.isSelected ? '（使用中）' : '';
-    return '$language · ${track.sourceName}$selected';
-  }
+  String get _failedDownloadLabel =>
+      downloadProgress!.audioCached ? '音訊已下載，字幕同步未完成' : '離線下載失敗';
+}
 
-  String _statusLabelForMaterial(MaterialStatus status) => switch (status) {
-    MaterialStatus.importing => '匯入中',
-    MaterialStatus.localReady => '已下載，可離線播放',
-    MaterialStatus.uploading => '同步中',
-    MaterialStatus.cloudReady => '已同步',
-    MaterialStatus.error => '需要檢查',
-    MaterialStatus.archived => '已封存',
-  };
+String _formatBytes(int bytes) {
+  const megabyte = 1024 * 1024;
+  const gigabyte = 1024 * megabyte;
+  if (bytes >= gigabyte) return '${(bytes / gigabyte).toStringAsFixed(1)} GB';
+  if (bytes >= megabyte) return '${(bytes / megabyte).toStringAsFixed(1)} MB';
+  return '${(bytes / 1024).toStringAsFixed(0)} KB';
+}
+
+String _formatDuration(int durationMs) {
+  final seconds = durationMs ~/ 1000;
+  final hours = seconds ~/ 3600;
+  final minutes = (seconds % 3600) ~/ 60;
+  final remainder = seconds % 60;
+  if (hours > 0) {
+    return '$hours:${minutes.toString().padLeft(2, '0')}:'
+        '${remainder.toString().padLeft(2, '0')}';
+  }
+  return '${minutes.toString().padLeft(2, '0')}:'
+      '${remainder.toString().padLeft(2, '0')}';
+}
+
+String _audioStatus(CloudDownloadProgress progress) {
+  final fraction = progress.fraction;
+  return fraction == null ? '正在下載音訊' : '正在下載音訊 · ${(fraction * 100).round()}%';
 }

@@ -8,7 +8,6 @@ import '../../../core/design_system/theme_mode_tile.dart';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../library/library_view_model.dart';
 import '../../progress/domain/progress_models.dart';
 import '../../sync/firebase_sync_dependencies.dart';
 import '../../sync/firebase_sync_view_model.dart';
@@ -39,9 +38,6 @@ final class WebAccountPage extends ConsumerWidget {
         key != null &&
         ref.watch(syncPreferenceProvider(key)).asData?.value ==
             SyncPreference.enabled;
-    final local = sync.materials.isEmpty
-        ? null
-        : ref.watch(libraryViewModelProvider).value;
     final busy = state.busy || sync.busy;
     final syncBusy = busy || sync.isDownloading;
     return PopScope(
@@ -179,22 +175,15 @@ final class WebAccountPage extends ConsumerWidget {
                   if (sync.status case final message?)
                     Semantics(liveRegion: true, child: Text(message)),
                   if (consent)
-                    for (final material in sync.materials)
+                    for (final material in sync.materials.where(
+                      (item) =>
+                          (sync.conflicts[item.materialId]?.isNotEmpty ??
+                          false),
+                    ))
                       CloudMaterialEntry(
                         material: material,
                         conflicts:
                             sync.conflicts[material.materialId] ?? const [],
-                        isLocal:
-                            local?.any(
-                              (item) => item.id == material.materialId,
-                            ) ??
-                            false,
-                        autoSyncEnabled: consent,
-                        downloadProgress:
-                            sync.downloadProgress[material.materialId],
-                        onDownload: syncBusy
-                            ? null
-                            : () => viewModel.download(material),
                         onResolve: busy || state.readOnly
                             ? null
                             : (candidate) =>

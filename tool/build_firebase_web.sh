@@ -59,3 +59,37 @@ target.write_text(json.dumps(values, ensure_ascii=False), encoding="utf-8")
 PY
 
 flutter build web --release --no-pub --dart-define-from-file="$defines_file"
+
+python3 - <<'PY'
+from hashlib import sha256
+from pathlib import Path
+
+web = Path("build/web")
+entrypoint = web / "main.dart.js"
+bootstrap = web / "flutter_bootstrap.js"
+index = web / "index.html"
+
+
+def version(file):
+    return sha256(file.read_bytes()).hexdigest()[:20]
+
+
+def version_reference(file, original, replacement):
+    content = file.read_text(encoding="utf-8")
+    if content.count(original) != 1:
+        raise SystemExit(f"Expected one Flutter entrypoint reference in {file}")
+    file.write_text(content.replace(original, replacement), encoding="utf-8")
+
+
+# A browser may already have the previous unversioned scripts in its cache.
+version_reference(
+    bootstrap,
+    '"mainJsPath":"main.dart.js"',
+    f'"mainJsPath":"main.dart.js?v={version(entrypoint)}"',
+)
+version_reference(
+    index,
+    'src="flutter_bootstrap.js"',
+    f'src="flutter_bootstrap.js?v={version(bootstrap)}"',
+)
+PY
