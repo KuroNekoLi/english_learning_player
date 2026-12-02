@@ -1,5 +1,6 @@
 import 'package:english_learning_player/features/library/material_repository.dart';
 import 'package:english_learning_player/features/library/widgets/library_material_list.dart';
+import 'package:english_learning_player/features/library/widgets/library_item_menu.dart';
 import 'package:english_learning_player/features/library/widgets/library_subtitle_grouping_menu.dart';
 import 'package:english_learning_player/core/design_system/editorial_theme.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -13,7 +14,10 @@ void main() {
     title: '有字幕教材',
     audioAssetId: 'asset-1',
     status: MaterialStatus.localReady,
-    createdAt: DateTime.utc(2026),
+    createdAt: DateTime.utc(2026, 11, 10),
+    downloadedAt: DateTime.utc(2026, 11, 10),
+    durationMs: 1_096_000,
+    byteLength: 45_508_710,
     subtitleTracks: const [
       MaterialSubtitleTrackSummary(
         languageTag: 'en',
@@ -36,7 +40,7 @@ void main() {
     createdAt: DateTime.utc(2026),
   );
 
-  testWidgets('shows track languages and status directly in the library', (
+  testWidgets('shows concise date, duration, size and track counts', (
     tester,
   ) async {
     await tester.pumpWidget(
@@ -56,10 +60,55 @@ void main() {
       ),
     );
 
-    expect(find.textContaining('English · lesson.en.srt'), findsOneWidget);
-    expect(find.textContaining('中文（繁體） · lesson.zh-TW.srt'), findsOneWidget);
-    expect(find.textContaining('已下載，可離線播放'), findsOneWidget);
+    expect(find.text('2026-11-10 · 18:16'), findsOneWidget);
+    expect(find.text('43.4 MB · 字幕 2 · 音軌 1'), findsOneWidget);
+    expect(find.textContaining('尚無字幕'), findsNothing);
   });
+
+  testWidgets(
+    'cloud catalog rows stream on tap and download through the menu',
+    (tester) async {
+      final cloud = LearningMaterial(
+        id: 'cloud-only',
+        ownerId: 'test',
+        title: '雲端教材',
+        audioAssetId: 'cloud-asset',
+        status: MaterialStatus.cloudReady,
+        createdAt: DateTime.utc(2026),
+        hasOfflineAudio: false,
+      );
+      final actions = <LibraryItemAction>[];
+      var opens = 0;
+      await tester.pumpWidget(
+        ProviderScope(
+          child: MaterialApp(
+            theme: EditorialTheme.light,
+            home: Scaffold(
+              body: LibraryMaterialList(
+                library: AsyncData([cloud]),
+                materials: [cloud],
+                gridMode: false,
+                onRetry: () {},
+                onOpen: (_) => opens++,
+                onMaterialAction: (_, action) => actions.add(action),
+              ),
+            ),
+          ),
+        ),
+      );
+      expect(find.text('字幕 0 · 音軌 1'), findsOneWidget);
+      expect(find.text('尚未下載'), findsOneWidget);
+      expect(find.textContaining('尚無字幕'), findsNothing);
+      expect(find.textContaining('可串流'), findsNothing);
+      await tester.tap(find.text('雲端教材'));
+      expect(opens, 1);
+      expect(actions, isEmpty);
+      await tester.tap(find.byTooltip('更多選項'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('下載供離線播放'));
+      expect(actions, [LibraryItemAction.downloadOffline]);
+    },
+  );
 
   testWidgets('groups materials with and without subtitles', (tester) async {
     tester.view.physicalSize = const Size(320, 720);

@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
@@ -53,9 +54,7 @@ final class FirebaseSubtitleSync {
       final digest = sha256.convert(bytes).toString();
       final object = _object(materialId, digest);
       final manifestPath = [..._collection(materialId), key];
-      final projected =
-          track.cues.isNotEmpty &&
-          track.cues.every((cue) => cue.id.endsWith('-$key'));
+      final projected = _usesBilingualProjection(track);
       final manifest = {
         'schemaVersion': 1,
         'ownerId': uid,
@@ -88,6 +87,12 @@ final class FirebaseSubtitleSync {
     }
   }
 
+  bool _usesBilingualProjection(SubtitleTrack track) {
+    final key = track.languageTag.toLowerCase().split('-').first;
+    return track.cues.isNotEmpty &&
+        track.cues.every((cue) => cue.id.endsWith('-$key'));
+  }
+
   Future<void> download(String materialId) async {
     await _checkConsent();
     final manifests = await documents.listDocuments(
@@ -96,81 +101,206 @@ final class FirebaseSubtitleSync {
     );
     final tracks = await repository.listSubtitleTracks(materialId);
     for (final manifest in manifests) {
-      final language = manifest['languageTag'];
-      final digest = manifest['sha256'];
-      final size = manifest['byteLength'];
-      final revision = manifest['revision'];
-      final offsetMs = manifest['offsetMs'];
-      final projection = manifest['cueProjection'];
-      if (manifest['schemaVersion'] != 1 ||
-          manifest['ownerId'] != uid ||
-          manifest['materialId'] != materialId ||
-          language is! String ||
-          !RegExp(r'^(en|zh)(?:-[a-z0-9]{2,8})*$').hasMatch(language) ||
-          digest is! String ||
-          !RegExp(r'^[a-f0-9]{64}$').hasMatch(digest) ||
-          manifest['storagePath'] != _object(materialId, digest) ||
-          size is! int ||
-          size <= 0 ||
-          size > maxBytes ||
-          revision is! int ||
-          revision <= 0 ||
-          offsetMs is! int ||
-          (projection != null &&
-              projection != 'original' &&
-              projection != 'bilingual')) {
-        _invalid();
+      final source = _source(materialId, manifest, manifests);
+      final cached = tracks.where((track) => track.id == source.id).firstOrNull;
+      if (cached != null) {
+        final languageKey = source.language.split('-').first;
+        final hasObsoleteReplica = tracks.any(
+          (track) =>
+              track.id != source.id &&
+              track.isDownloadedReplica &&
+              track.languageTag.toLowerCase().split('-').first == languageKey,
+        );
+        if (hasObsoleteReplica && await _isCurrentTrack(materialId, manifest)) {
+          await repository.saveDownloadedSubtitleTrack(cached);
+        }
+        continue;
       }
-      // Older manifests shared the original object between both projected tracks.
-      final wantsProjection =
-          projection == 'bilingual' ||
-          (projection == null &&
-              manifests.any(
-                (other) =>
-                    other['languageTag'] is String &&
-                    (other['languageTag'] as String).split('-').first !=
-                        language.split('-').first &&
-                    other['sha256'] == digest,
-              ));
-      final id = const Uuid().v5(
-        Namespace.url.value,
-        'firebase-subtitle:$uid/$materialId/$language/$digest/$revision/$offsetMs'
-        '${wantsProjection ? '/bilingual' : ''}',
+      if (tracks.any(
+        (track) =>
+            !track.isDownloadedReplica &&
+            track.isSelected &&
+            track.languageTag.toLowerCase() == source.language &&
+            track.offsetMs == source.offsetMs &&
+            sha256.convert(track.originalBytes).toString() == source.digest &&
+            _usesBilingualProjection(track) == source.wantsProjection,
+      )) {
+        continue;
+      }
+      final track = await _readTrack(materialId, source);
+      if (!await _isCurrentTrack(materialId, manifest)) continue;
+      await repository.saveDownloadedSubtitleTrack(track);
+    }
+  }
+
+  /// Reads the current remote language slots without requiring an audio copy.
+  Future<({String version, List<SubtitleTrack> tracks})?> readVerifiedSnapshot(
+    String materialId, {
+    String? knownVersion,
+    bool previouslyVerified = false,
+  }) async {
+    await _checkConsent();
+    final manifests = await documents.listDocuments(
+      uid,
+      _collection(materialId),
+    );
+    if (manifests.isEmpty && !previouslyVerified) return null;
+    final sources = [
+      for (final manifest in manifests)
+        _source(materialId, manifest, manifests),
+    ];
+    final version = _version(sources);
+    if (knownVersion == version) return null;
+    final objects = <String, Uint8List>{};
+    final tracks = <SubtitleTrack>[];
+    for (final source in sources) {
+      final bytes = objects[source.digest] ??= await _verifiedRead(
+        _object(materialId, source.digest),
+        source.digest,
+        source.size,
       );
-      if (tracks.any((track) => track.id == id && track.isSelected)) continue;
-      final bytes = await _verifiedRead(
-        _object(materialId, digest),
-        digest,
-        size,
-      );
-      final parsed = const SrtParser().parse(bytes);
-      if (parsed.cues.isEmpty) _invalid();
-      final split = wantsProjection
-          ? const BilingualSubtitleSplitter().split(parsed.cues)
-          : null;
-      if (projection == 'bilingual' && split == null) _invalid();
-      final cues = split == null
-          ? parsed.cues
-          : language.startsWith('en')
-          ? split.english
-          : split.chinese;
-      await _checkConsent();
-      await repository.saveDownloadedSubtitleTrack(
-        SubtitleTrack(
-          id: id,
-          ownerId: localOwnerUid ?? uid,
-          materialId: materialId,
-          languageTag: language,
-          sourceName: 'cloud-$language.srt',
-          originalBytes: bytes,
-          revision: revision,
-          offsetMs: offsetMs,
-          selectionMode: SubtitleSelectionMode.automatic,
-          isSelected: false,
-          cues: cues,
-        ),
+      tracks.add(await _readTrack(materialId, source, bytes: bytes));
+    }
+    await _checkConsent();
+    final current = await documents.listDocuments(uid, _collection(materialId));
+    if (version !=
+        _version([
+          for (final manifest in current)
+            _source(materialId, manifest, current),
+        ])) {
+      throw const SyncFailure(
+        SyncFailureKind.transient,
+        'cloud_subtitle_changed_during_read',
       );
     }
+    await _checkConsent();
+    return (version: version, tracks: List<SubtitleTrack>.unmodifiable(tracks));
+  }
+
+  String _version(List<_Source> sources) {
+    final languages = sources
+        .map((source) => source.language.split('-').first)
+        .toSet();
+    if (languages.length != sources.length) _invalid();
+    final entries =
+        sources
+            .map((source) => '${source.id}:${source.size}:${source.projection}')
+            .toList()
+          ..sort();
+    return sha256.convert(utf8.encode(entries.join('\n'))).toString();
+  }
+
+  _Source _source(
+    String materialId,
+    Map<String, Object> manifest,
+    List<Map<String, Object>> manifests,
+  ) {
+    final language = manifest['languageTag'];
+    final digest = manifest['sha256'];
+    final size = manifest['byteLength'];
+    final revision = manifest['revision'];
+    final offsetMs = manifest['offsetMs'];
+    final projection = manifest['cueProjection'];
+    if (manifest['schemaVersion'] != 1 ||
+        manifest['ownerId'] != uid ||
+        manifest['materialId'] != materialId ||
+        language is! String ||
+        !RegExp(r'^(en|zh)(?:-[a-z0-9]{2,8})*$').hasMatch(language) ||
+        digest is! String ||
+        !RegExp(r'^[a-f0-9]{64}$').hasMatch(digest) ||
+        manifest['storagePath'] != _object(materialId, digest) ||
+        size is! int ||
+        size <= 0 ||
+        size > maxBytes ||
+        revision is! int ||
+        revision <= 0 ||
+        offsetMs is! int ||
+        (projection != null &&
+            projection != 'original' &&
+            projection != 'bilingual')) {
+      _invalid();
+    }
+    // Older manifests shared the original object between both projected tracks.
+    final wantsProjection =
+        projection == 'bilingual' ||
+        (projection == null &&
+            manifests.any(
+              (other) =>
+                  other['languageTag'] is String &&
+                  (other['languageTag'] as String).split('-').first !=
+                      language.split('-').first &&
+                  other['sha256'] == digest,
+            ));
+    final id = const Uuid().v5(
+      Namespace.url.value,
+      'firebase-subtitle:$uid/$materialId/$language/$digest/$revision/$offsetMs'
+      '${wantsProjection ? '/bilingual' : ''}',
+    );
+    return (
+      language: language,
+      digest: digest,
+      size: size,
+      revision: revision,
+      offsetMs: offsetMs,
+      projection: projection as String?,
+      wantsProjection: wantsProjection,
+      id: id,
+    );
+  }
+
+  Future<SubtitleTrack> _readTrack(
+    String materialId,
+    _Source source, {
+    Uint8List? bytes,
+  }) async {
+    final raw =
+        bytes ??
+        await _verifiedRead(
+          _object(materialId, source.digest),
+          source.digest,
+          source.size,
+        );
+    if (raw.length != source.size) _invalid();
+    final parsed = const SrtParser().parse(raw);
+    if (parsed.cues.isEmpty) _invalid();
+    final split = source.wantsProjection
+        ? const BilingualSubtitleSplitter().split(parsed.cues)
+        : null;
+    if (source.projection == 'bilingual' && split == null) _invalid();
+    final cues = split == null
+        ? parsed.cues
+        : source.language.startsWith('en')
+        ? split.english
+        : split.chinese;
+    return SubtitleTrack(
+      id: source.id,
+      ownerId: localOwnerUid ?? uid,
+      materialId: materialId,
+      languageTag: source.language,
+      sourceName: 'cloud-${source.language}.srt',
+      originalBytes: raw,
+      revision: source.revision,
+      offsetMs: source.offsetMs,
+      selectionMode: SubtitleSelectionMode.automatic,
+      isSelected: false,
+      cues: cues,
+    );
+  }
+
+  Future<bool> _isCurrentTrack(
+    String materialId,
+    Map<String, Object> manifest,
+  ) async {
+    final language = manifest['languageTag'] as String;
+    await _checkConsent();
+    final current = await documents.readDocument(uid, [
+      ..._collection(materialId),
+      language.split('-').first,
+    ]);
+    await _checkConsent();
+    return current != null &&
+        manifest.length == current.length &&
+        manifest.entries.every((field) => current[field.key] == field.value);
   }
 
   Future<Uint8List> _verifiedRead(
@@ -204,3 +334,14 @@ final class FirebaseSubtitleSync {
     'invalid_cloud_subtitle',
   );
 }
+
+typedef _Source = ({
+  String language,
+  String digest,
+  int size,
+  int revision,
+  int offsetMs,
+  String? projection,
+  bool wantsProjection,
+  String id,
+});

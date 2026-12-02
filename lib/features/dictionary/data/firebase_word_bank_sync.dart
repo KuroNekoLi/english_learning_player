@@ -1,5 +1,14 @@
+import 'dart:convert';
+
+import 'package:crypto/crypto.dart';
+
 import '../../../core/sync/sync_contracts.dart';
+import '../../subtitles/domain/subtitle_models.dart';
 import '../../sync/data/firebase_documents.dart';
+import '../../sync/data/firebase_subtitle_sync.dart';
+import '../domain/dictionary_word_normalizer.dart';
+import '../domain/original_context_matcher.dart';
+import '../domain/original_word_context.dart';
 import 'dictionary_repository.dart';
 import 'word_bank_repository.dart';
 
@@ -10,6 +19,7 @@ final class FirebaseWordBankSync {
     required this.local,
     required this.consent,
     required this.readOnly,
+    this.subtitles,
   });
 
   final String uid;
@@ -17,6 +27,7 @@ final class FirebaseWordBankSync {
   final WordBankRepository local;
   final SyncConsentProvider consent;
   final bool readOnly;
+  final FirebaseSubtitleSync? subtitles;
   Future<bool>? _pass;
   DateTime? _retryAfter;
 
@@ -82,6 +93,10 @@ final class FirebaseWordBankSync {
             queueForUpload: !readOnly,
           ) ||
           changed;
+      final source = subtitles;
+      if (refresh && source != null) {
+        changed = await _refreshOriginalContexts(source) || changed;
+      }
 
       // Re-read the queue because a pull can resolve a migrated favorite.
       if (!readOnly) {
@@ -107,6 +122,104 @@ final class FirebaseWordBankSync {
     }
   }
 
+  Future<bool> _refreshOriginalContexts(FirebaseSubtitleSync source) async {
+    final input = await local.remoteContextInputs();
+    final words =
+        input.snapshots
+            .map((entry) => normalizeOriginalContextWord(entry.key))
+            .toSet()
+            .toList()
+          ..sort();
+    if (words.isEmpty) return false;
+    final fallbackByMaterial = <String, Map<String, OriginalWordContext>>{};
+    for (final entry in input.snapshots) {
+      for (final context in entry.originalContexts) {
+        fallbackByMaterial
+            .putIfAbsent(context.materialId, () => {})
+            .putIfAbsent(context.dedupeKey, () => context);
+      }
+    }
+
+    Future<bool> refreshMaterial(
+      MapEntry<String, Map<String, OriginalWordContext>> entry,
+    ) async {
+      final materialId = entry.key;
+      final fallback = entry.value;
+      final title = fallback.values.first.materialTitle;
+      final inputKey = sha256
+          .convert(
+            utf8.encode(
+              jsonEncode([words, title, fallback.keys.toList()..sort()]),
+            ),
+          )
+          .toString();
+      final previous = input.projections[materialId];
+      final current = await source.readVerifiedSnapshot(
+        materialId,
+        knownVersion: previous?.inputKey == inputKey
+            ? previous?.subtitleVersion
+            : null,
+        previouslyVerified: previous != null,
+      );
+      if (current == null) return false;
+      final tracks = current.tracks;
+      final hasEnglish = tracks.any(
+        (track) => track.languageTag.split('-').first == 'en',
+      );
+      final contexts = const OriginalContextMatcher().match(
+        words: words,
+        tracks: [
+          ...tracks,
+          // Chinese-only cloud slots can still refresh translations of saved
+          // English lines. Their stored ranges already use audio time.
+          if (tracks.isNotEmpty && !hasEnglish)
+            SubtitleTrack(
+              id: materialId,
+              ownerId: local.ownerId,
+              materialId: materialId,
+              languageTag: 'en',
+              sourceName: '',
+              originalBytes: const [],
+              revision: 1,
+              offsetMs: 0,
+              selectionMode: SubtitleSelectionMode.automatic,
+              isSelected: false,
+              cues: [
+                for (final (index, old) in fallback.values.indexed)
+                  SubtitleCue(
+                    id: '$index',
+                    sequence: index + 1,
+                    startMs: old.startMs,
+                    endMs: old.endMs,
+                    text: old.english,
+                  ),
+              ],
+            ),
+        ],
+        materialTitles: {materialId: title},
+      );
+      await _checkConsent();
+      await local.replaceRemoteContexts(
+        materialId,
+        current.version,
+        inputKey,
+        contexts,
+      );
+      return true;
+    }
+
+    var changed = false;
+    final candidates = fallbackByMaterial.entries.toList(growable: false);
+    const parallelReads = 6;
+    for (var start = 0; start < candidates.length; start += parallelReads) {
+      final results = await Future.wait(
+        candidates.skip(start).take(parallelReads).map(refreshMaterial),
+      );
+      changed = changed || results.contains(true);
+    }
+    return changed;
+  }
+
   Future<bool> _publishContext(WordBankContextChange change) async {
     final path = [..._contextCollection, change.contextId];
     final record = {
@@ -118,7 +231,7 @@ final class FirebaseWordBankSync {
     };
     var current = await documents.readDocument(uid, path);
     if (current != null) {
-      if (!_sameContext(current, change)) {
+      if (!await _canKeepExistingContext(current, change)) {
         throw const SyncFailure(
           SyncFailureKind.invalidData,
           'word_context_id_collision',
@@ -138,7 +251,7 @@ final class FirebaseWordBankSync {
         rethrow;
       }
       current = await documents.readDocument(uid, path);
-      if (current == null || !_sameContext(current, change)) {
+      if (current == null || !await _canKeepExistingContext(current, change)) {
         throw const SyncFailure(
           SyncFailureKind.invalidData,
           'word_context_id_collision',
@@ -150,11 +263,26 @@ final class FirebaseWordBankSync {
     return true;
   }
 
-  bool _sameContext(Map<String, Object> remote, WordBankContextChange local) =>
-      remote['ownerId'] == uid &&
-      remote['word'] == local.word &&
-      remote['contextId'] == local.contextId &&
-      remote['payload'] == local.payload;
+  Future<bool> _canKeepExistingContext(
+    Map<String, Object> remote,
+    WordBankContextChange change,
+  ) async {
+    try {
+      final existing = _decodeContext(remote);
+      if (existing.word != change.word ||
+          existing.contextId != change.contextId) {
+        return false;
+      }
+      // A verified projection uses the immutable context as a discovery hint.
+      // A corrected translation can share its ID.
+      return existing.payload == change.payload ||
+          await local.hasRemoteContextProjection(change.payload);
+    } on FormatException {
+      return false;
+    } on TypeError {
+      return false;
+    }
+  }
 
   Future<bool> _publish(WordBankChange change, {required bool migrated}) async {
     final path = [..._collection, change.word];

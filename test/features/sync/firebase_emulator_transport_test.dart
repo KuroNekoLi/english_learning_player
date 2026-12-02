@@ -305,7 +305,29 @@ void main() {
         reason: 'Second material reuses an immutable remote asset',
       );
       final receiving = FirebaseMaterialTransport(endpoint, receiver, http);
+      final unauthenticatedPlayback = await http.send(
+        'POST',
+        endpoint.mediaPlaybackFunction,
+        contentType: 'application/json',
+        bytes: FirebaseHttp.encode({'data': {}}),
+      );
+      expect(unauthenticatedPlayback.statusCode, 401);
+      await http.read(unauthenticatedPlayback).drain<void>();
       final catalog = await receiving.listMaterials(uid);
+      final stalePlayback = await http.send(
+        'POST',
+        endpoint.mediaPlaybackFunction,
+        authorization: () async => 'Bearer ${await receiver.tokenFor(uid)}',
+        contentType: 'application/json',
+        bytes: FirebaseHttp.encode({
+          'data': {'materialId': catalog.first.materialId, 'sha256': '0' * 64},
+        }),
+      );
+      expect(stalePlayback.statusCode, 400);
+      expect(
+        (await http.json(stalePlayback))['error'],
+        containsPair('status', 'FAILED_PRECONDITION'),
+      );
       expect(
         catalog.map((entry) => entry.materialId),
         unorderedEquals([first.material.id, second.material.id]),
@@ -318,16 +340,7 @@ void main() {
         repository: receiverRepository,
         mediaStore: AppMediaStore(storage: receiverFiles, scope: scope),
       );
-      final downloaded = await receiverDownloader.download(catalog.first);
-      final asset = (await receiverRepository.audioAssetForMaterial(
-        downloaded.id,
-      ))!;
-      expect(
-        await receiverFiles
-            .resolveMediaFile(scope, asset.relativePath)
-            .readAsBytes(),
-        bytes,
-      );
+      final materialId = catalog.first.materialId;
       expect(
         await receiverDb.customSelect('SELECT * FROM sync_outbox').get(),
         isEmpty,
@@ -341,7 +354,7 @@ void main() {
       );
       final imported = await subtitleImport.importBilingualBytes(
         ownerId: uid,
-        materialId: downloaded.id,
+        materialId: materialId,
         sourceName: 'synthetic-bilingual.srt',
         bytes: bilingualBytes,
         manual: true,
@@ -354,10 +367,14 @@ void main() {
         local: SqliteLibraryChanges(senderDb, uid),
         consent: consent,
       );
-      await SqliteLibraryFolderRepository(
-        scope,
-        senderDb,
-      ).createFolder('Synced empty folder');
+      final sendingFolders = SqliteLibraryFolderRepository(scope, senderDb);
+      await sendingFolders.createFolder('Parent', id: 'parent-folder');
+      await sendingFolders.createFolder(
+        'Lessons',
+        id: 'lesson-folder',
+        parentId: 'parent-folder',
+      );
+      await sendingFolders.addMaterial('lesson-folder', materialId);
       final sendingProgress = SqliteProgressRepository(
         scope: scope,
         db: senderDb,
@@ -438,7 +455,7 @@ void main() {
       await sendingProgress.recordCheckpoint(
         stream: (
           ownerId: uid,
-          materialId: downloaded.id,
+          materialId: materialId,
           deviceId: 'automatic-sync-device',
           sessionId: 'automatic-sync-session',
         ),
@@ -450,7 +467,7 @@ void main() {
       expect(
         (await sendingProgressTransport.canonical(
           uid,
-          downloaded.id,
+          materialId,
         ))?.checkpoint.positionMs,
         123000,
       );
@@ -508,29 +525,57 @@ void main() {
         subtitles: receivingSubtitles,
         standaloneSubtitles: receivedStandalone,
         progress: SqliteProgressRepository(scope: scope, db: receiverDb),
-        progressTransport: null,
+        progressTransport: FirebaseProgressTransport(
+          endpoint,
+          receiver,
+          http,
+          receiving.documents,
+        ),
         progressCoordinator: null,
       );
-      expect(
-        await receiverRepository.listSubtitleTracks(downloaded.id),
-        isEmpty,
-      );
+      expect(await receiverRepository.listSubtitleTracks(materialId), isEmpty);
       expect(await receiverRuntime.refresh(), hasLength(2));
       expect(
-        (await SqliteLibraryFolderRepository(
-          scope,
-          receiverDb,
-        ).listFolders()).single.title,
-        'Synced empty folder',
+        (await receiverRepository.listMaterials())
+            .singleWhere((material) => material.id == materialId)
+            .subtitleTracks,
+        hasLength(2),
+        reason:
+            'the library summary must reflect subtitle tracks hydrated by sync',
       );
-      await receivingSubtitles.download(downloaded.id);
-      await receivingSubtitles.download(downloaded.id);
+      expect(
+        (await receiverRepository.listMaterials())
+            .singleWhere((material) => material.id == materialId)
+            .downloadedAt,
+        isNull,
+      );
+      final receivingFolders = SqliteLibraryFolderRepository(scope, receiverDb);
+      final folders = await receivingFolders.listFolders();
+      expect(
+        folders.singleWhere((folder) => folder.id == 'lesson-folder').parentId,
+        'parent-folder',
+      );
+      expect(await receivingFolders.materialIds('lesson-folder'), {materialId});
+      expect(
+        (await receiverRepository.listMaterials()).every(
+          (material) => !material.hasOfflineAudio,
+        ),
+        isTrue,
+      );
+      expect(
+        (await receiverRepository.audioAssetForMaterial(materialId))
+            ?.relativePath,
+        isEmpty,
+      );
+      expect(await receiverRuntime.progress.resumePosition(materialId), 123000);
+      await receivingSubtitles.download(materialId);
+      await receivingSubtitles.download(materialId);
       expect(
         await receiverDb.customSelect('SELECT * FROM sync_outbox').get(),
         isEmpty,
       );
       final subtitleTracks = await receiverRepository.listSubtitleTracks(
-        downloaded.id,
+        materialId,
       );
       expect(subtitleTracks, hasLength(2));
       expect(
@@ -567,6 +612,29 @@ void main() {
         isTrue,
       );
 
+      final downloaded = await receiverDownloader.download(catalog.first);
+      final asset = (await receiverRepository.audioAssetForMaterial(
+        downloaded.id,
+      ))!;
+      expect(
+        await receiverFiles
+            .resolveMediaFile(scope, asset.relativePath)
+            .readAsBytes(),
+        bytes,
+      );
+      expect(downloaded.id, materialId);
+      final material = (await receiverRepository.listMaterials()).singleWhere(
+        (value) => value.id == materialId,
+      );
+      expect(material.hasOfflineAudio, isTrue);
+      expect(material.downloadedAt, isNotNull);
+      expect(
+        (await receiverRepository.listMaterials()).where(
+          (value) => value.hasOfflineAudio && value.audioAssetId == asset.id,
+        ),
+        hasLength(2),
+      );
+
       final macProgress = SqliteProgressRepository(scope: scope, db: senderDb);
       final phoneProgress = SqliteProgressRepository(
         scope: scope,
@@ -587,7 +655,7 @@ void main() {
       final now = DateTime.now().toUtc();
       ProgressStream stream(String device) => (
         ownerId: uid,
-        materialId: downloaded.id,
+        materialId: materialId,
         deviceId: device,
         sessionId: 'session',
       );
@@ -625,11 +693,9 @@ void main() {
         await syncProgress(phoneProgress, receiver, phoneTransport),
         ProgressSyncRunResult.committed,
       );
-      final candidates = await phoneProgress.unresolvedCandidates(
-        downloaded.id,
-      );
+      final candidates = await phoneProgress.unresolvedCandidates(materialId);
       expect(candidates.single.checkpoint.positionMs, 2400);
-      final confirmed = (await phoneTransport.canonical(uid, downloaded.id))!;
+      final confirmed = (await phoneTransport.canonical(uid, materialId))!;
       expect(confirmed.checkpoint.positionMs, 1800);
       // The automatic-sync checkpoint above already created revision 1 before
       // this two-device conflict is introduced.
@@ -646,13 +712,100 @@ void main() {
         ProgressSyncRunResult.committed,
       );
       expect(
-        (await macTransport.canonical(
-          uid,
-          downloaded.id,
-        ))?.checkpoint.positionMs,
+        (await macTransport.canonical(uid, materialId))?.checkpoint.positionMs,
         2400,
       );
-      expect(await phoneProgress.unresolvedCandidates(downloaded.id), isEmpty);
+      expect(await phoneProgress.unresolvedCandidates(materialId), isEmpty);
+
+      final previousTracks = await receiverRepository.listSubtitleTracks(
+        materialId,
+      );
+      expect(previousTracks, hasLength(2));
+      final ownerWords = WordBankRepository(senderDb, ownerId: uid);
+      await ownerWords.save(
+        const Word(
+          word: 'cloud',
+          pronunciations: WordPronunciations(),
+          entries: [],
+        ),
+      );
+      await FirebaseWordBankSync(
+        uid: uid,
+        documents: sending.documents,
+        local: ownerWords,
+        consent: consent,
+        readOnly: false,
+      ).run(refresh: false);
+      final wordsDb = LocalDatabase(NativeDatabase.memory());
+      addTearDown(wordsDb.close);
+      final wordsOnly = WordBankRepository(
+        wordsDb,
+        ownerId: 'word-reader-cache',
+      );
+      final readerWordsSync = FirebaseWordBankSync(
+        uid: uid,
+        documents: receiving.documents,
+        local: wordsOnly,
+        consent: consent,
+        readOnly: true,
+        subtitles: receivingSubtitles,
+      );
+      await readerWordsSync.run(refresh: true);
+      expect(
+        (await wordsOnly.list()).single.originalContexts.single.translations,
+        ['雲端字幕'],
+      );
+      await subtitleImport.importBilingualBytes(
+        ownerId: uid,
+        materialId: materialId,
+        sourceName: 'synthetic-bilingual.srt',
+        bytes: utf8.encode(
+          '1\n00:00:00,300 --> 00:00:03,500\nCloud sentence\n新版譯文。\n',
+        ),
+        manual: true,
+        revision: 2,
+        offsetMs: 100,
+      );
+      await publishingSubtitles.publish(materialId);
+      await readerWordsSync.run(refresh: true);
+      final translated =
+          (await wordsOnly.list()).single.originalContexts.single;
+      expect(translated.english, 'Cloud sentence');
+      expect(translated.translations, ['新版譯文。']);
+      expect(await wordsOnly.pendingContexts(), isEmpty);
+
+      final corrected = utf8.encode(
+        '1\n00:00:01,000 --> 00:00:02,000\n'
+        'A corrected line.\n這是一句修正後的字幕。\n',
+      );
+      await SubtitleImportService(repository: senderRepository)
+          .importBilingualBytes(
+            ownerId: uid,
+            materialId: materialId,
+            sourceName: 'firebase-lesson.srt',
+            bytes: corrected,
+            manual: true,
+            revision: 3,
+          );
+      await publishingSubtitles.publish(materialId);
+      await receivingSubtitles.download(materialId);
+      await receivingSubtitles.download(materialId);
+      final updatedTracks = await receiverRepository.listSubtitleTracks(
+        materialId,
+      );
+      expect(updatedTracks, hasLength(2));
+      expect(updatedTracks.every((track) => track.revision == 3), isTrue);
+      expect(updatedTracks.every((track) => track.isSelected), isTrue);
+      expect(
+        updatedTracks.map((track) => track.cues.single.text),
+        unorderedEquals(['A corrected line.', '這是一句修正後的字幕。']),
+      );
+      expect(await phoneProgress.resumePosition(materialId), 2400);
+      await readerWordsSync.run(refresh: true);
+      await readerWordsSync.run(refresh: true);
+      final keptWord = (await wordsOnly.list()).single;
+      expect(keptWord.word.word, 'cloud');
+      expect(keptWord.originalContexts, isEmpty);
 
       final otherEmail = 'other-$stamp@example.test';
       final otherUid = await register(otherEmail);

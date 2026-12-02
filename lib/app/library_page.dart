@@ -1,9 +1,8 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../core/db/account_database_providers.dart';
 import '../core/design_system/editorial_components.dart';
-
-import 'package:flutter_riverpod/flutter_riverpod.dart';
-
 import '../features/dictionary/widgets/word_bank_page.dart';
 import '../features/bookmarks/bookmarks_page.dart';
 import '../core/platform/folder_access_gateway.dart';
@@ -21,6 +20,7 @@ import '../features/player/widgets/playback_history_page.dart';
 import '../features/player/widgets/recent_playback_mini_player.dart';
 import '../features/library/widgets/library_subtitle_grouping_menu.dart';
 import '../features/sync/firebase_sync_view_model.dart';
+import '../features/sync/widgets/sync_activity_banner.dart';
 import 'library_folder_page.dart';
 
 class LibraryPage extends ConsumerStatefulWidget {
@@ -155,15 +155,15 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
 
   @override
   Widget build(BuildContext context) {
+    final account = ref.watch(accountScopeProvider);
     final library = ref.watch(libraryViewModelProvider);
     final folderSource = ref.watch(folderSourceViewModelProvider);
     final folders = ref.watch(libraryFoldersProvider);
     final assigned =
         ref.watch(libraryAssignedMaterialsProvider).value ?? const <String>{};
-    final downloadProgress = ref.watch(
-      firebaseSyncViewModelProvider.select(
-        (state) => state.downloadProgress.values.toList(growable: false),
-      ),
+    final syncState = ref.watch(firebaseSyncViewModelProvider);
+    final downloadProgress = syncState.downloadProgress.values.toList(
+      growable: false,
     );
     final materials = library.asData?.value ?? const <LearningMaterial>[];
     final query = _searchController.text.trim().toLowerCase();
@@ -233,8 +233,13 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
         builder: (context, constraints) {
           final body = Column(
             children: [
+              SyncActivityBanner(
+                syncing: syncState.syncing,
+                downloading: syncState.isDownloading,
+              ),
               Expanded(
                 child: LibraryMaterialList(
+                  key: ValueKey(account.ownerId),
                   library: library,
                   heading: const EditorialPageHeading(
                     eyebrow: "LISTENING LIBRARY",
@@ -258,6 +263,13 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                   onOpenFolder: (folder) => openLibraryFolder(context, folder),
                   onFolderAction: (folder, action) =>
                       handleFolderLibraryAction(context, ref, folder, action),
+                  onDeleteSelected: account.ownerId == account.cloudUid
+                      ? (selected) => handleSelectedMaterialsDeletion(
+                          context,
+                          ref,
+                          selected,
+                        )
+                      : null,
                   onMaterialAction: (material, action) =>
                       handleMaterialLibraryAction(
                         context,

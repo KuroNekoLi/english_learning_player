@@ -181,6 +181,9 @@ void main() {
                 ),
               ),
             ),
+            materialRepositoryProvider.overrideWith(
+              (ref) async => _FakeMaterialRepository(material, tracks),
+            ),
           ],
           child: MaterialApp(
             theme: EditorialTheme.light,
@@ -590,6 +593,30 @@ void main() {
       expect(tester.takeException(), isNull);
     });
   }
+
+  testWidgets('timeline shows the current buffered position independently', (
+    tester,
+  ) async {
+    await tester.pumpWidget(buildApp());
+    await tester.pumpAndSettle();
+    final slider = find.byKey(const ValueKey('playbackPositionSlider'));
+    audio.advanceTo(15000);
+    audio.setBufferedPosition(35000);
+    await tester.pumpAndSettle();
+
+    expect(tester.widget<Slider>(slider).value, 15000);
+    expect(tester.widget<Slider>(slider).secondaryTrackValue, 35000);
+    expect(audio.seekCalls, 0);
+
+    audio.setBufferedPosition(45000);
+    await tester.pumpAndSettle();
+    expect(tester.widget<Slider>(slider).secondaryTrackValue, 45000);
+
+    audio.setBufferedPosition(12000);
+    await tester.pumpAndSettle();
+    expect(tester.widget<Slider>(slider).secondaryTrackValue, 12000);
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets('previewing the timeline seeks only when released', (
     tester,
@@ -1119,6 +1146,12 @@ final class _FakeMaterialRepository implements MaterialRepository {
 
   @override
   Future<List<LearningMaterial>> listMaterials() async => [material];
+
+  @override
+  Future<void> saveDuration({
+    required String materialId,
+    required int durationMs,
+  }) async {}
 
   @override
   Future<List<SubtitleTrack>> listSubtitleTracks(String materialId) async =>

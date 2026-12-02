@@ -1,6 +1,7 @@
 import 'package:uuid/uuid.dart';
 
 import '../../../core/sync/sync_contracts.dart';
+import '../../../core/media_cache/remote_playback_descriptor.dart';
 import '../../../core/sync/progress_policy.dart';
 import '../../dictionary/data/firebase_word_bank_sync.dart';
 import '../../library/data/sqlite_material_repository.dart';
@@ -44,6 +45,7 @@ final class FirebaseSyncRuntime {
   final FirebaseWordBankSync? wordBank;
   final Future<bool> Function(DateTime now) hasDueMedia;
   Future<SyncRunResult>? _mediaPass;
+  Future<List<CloudMaterialMetadata>>? _catalogPass;
   final FirebaseMaterialTransport transport;
   final CloudSyncCoordinator? coordinator;
   final CloudMaterialDownloadService downloader;
@@ -84,29 +86,155 @@ final class FirebaseSyncRuntime {
     }
   }
 
-  Future<List<CloudMaterialMetadata>> refresh() async {
+  Future<List<CloudMaterialMetadata>> refresh({void Function()? onCatalog}) =>
+      _catalogPass ??= _refresh(onCatalog).whenComplete(() {
+        _catalogPass = null;
+      });
+
+  Future<List<CloudMaterialMetadata>> _refresh(
+    void Function()? onCatalog,
+  ) async {
     await _checkConsent();
     _learningPending = 0;
     _learningInvalid = 0;
     _learningUnavailable = false;
     await library?.pull();
-    await standaloneSubtitles?.downloadAll();
     final rawCatalog = await transport.listMaterials(uid);
     final catalog = await library?.project(rawCatalog) ?? rawCatalog;
-    final local = (await repository.listMaterials())
-        .map((item) => item.id)
-        .toSet();
-    final authored = await repository.uploadedMaterialIds();
-    for (final item in catalog.where(
-      (item) => local.contains(item.materialId),
-    )) {
-      if (!authored.contains(item.materialId)) {
-        await subtitles.download(item.materialId);
+    await _checkConsent();
+    await repository.replaceCloudCatalog(catalog);
+    onCatalog?.call();
+    const batchSize = 6;
+    SyncFailure? syncIssue;
+    Future<void> hydrate(Future<void> Function() action) async {
+      try {
+        await action();
+      } on SyncFailure catch (error) {
+        if (error.kind == SyncFailureKind.unauthenticated ||
+            error.code == 'consent_required') {
+          rethrow;
+        }
+        syncIssue ??= error;
       }
-      await _pullLearning(item.materialId);
-      await _pullProgress(item.materialId);
+    }
+
+    try {
+      for (var start = 0; start < catalog.length; start += batchSize) {
+        await Future.wait(
+          catalog.skip(start).take(batchSize).map((item) async {
+            await Future.wait([
+              hydrate(() async {
+                await subtitles.download(item.materialId);
+                await _pullLearning(item.materialId);
+              }),
+              hydrate(() => _pullProgress(item.materialId)),
+            ]);
+          }),
+        );
+      }
+      if (standaloneSubtitles case final source?) {
+        await hydrate(source.downloadAll);
+      }
+      if (syncIssue case final error?) throw error;
+    } finally {
+      onCatalog?.call();
     }
     return catalog;
+  }
+
+  Future<Uri?> openStream(String materialId) async =>
+      (await _openPlayback(materialId))?.uri;
+
+  Future<RemotePlaybackDescriptor?> openPlaybackDescriptor(
+    String materialId,
+  ) async {
+    final result = await _openPlayback(materialId);
+    if (result == null) return null;
+    return _descriptor(result.item, result.uri);
+  }
+
+  Future<({CloudMaterialMetadata item, Uri uri})?> _openPlayback(
+    String materialId,
+  ) async {
+    final item = await repository.readCloudMaterial(materialId);
+    if (item == null || await isMaterialDeleted(materialId)) return null;
+    await _checkConsent();
+    final uri = await transport.requestPlaybackUri(uid, item);
+    try {
+      // A learner can open a row as soon as the catalog is visible, before the
+      // background pass reaches this lesson's subtitles and resume position.
+      await Future.wait([
+        subtitles.download(materialId),
+        _pullProgress(materialId),
+      ]);
+    } on SyncFailure catch (error) {
+      if (error.kind == SyncFailureKind.unauthenticated ||
+          error.code == 'consent_required') {
+        rethrow;
+      }
+      // Use the last verified local subtitle and progress data on failure.
+    }
+    await _checkConsent();
+    if (await isMaterialDeleted(materialId)) return null;
+    return (item: item, uri: uri);
+  }
+
+  RemotePlaybackDescriptor _descriptor(CloudMaterialMetadata item, Uri uri) {
+    final raw = uri.queryParameters['X-Goog-Date'];
+    final seconds = int.tryParse(uri.queryParameters['X-Goog-Expires'] ?? '');
+    final match = RegExp(r'^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z$')
+        .firstMatch(raw ?? '');
+    if (match == null || seconds == null || seconds <= 0 || seconds > 604800) {
+      throw const FormatException('Unsupported signed URL expiry');
+    }
+    final signedAt = DateTime.utc(
+      int.parse(match[1]!),
+      int.parse(match[2]!),
+      int.parse(match[3]!),
+      int.parse(match[4]!),
+      int.parse(match[5]!),
+      int.parse(match[6]!),
+    );
+    return RemotePlaybackDescriptor(
+      profileId: scopeId,
+      cloudUid: uid,
+      materialId: item.materialId,
+      sha256: item.sha256,
+      byteLength: item.byteLength,
+      mediaType: item.mediaType,
+      storagePath: item.storagePath,
+      uri: uri,
+      expiresAt: signedAt.add(Duration(seconds: seconds)),
+    );
+  }
+
+  /// Local consent and current catalog guard; remote authorization is checked
+  /// by the signing callable on open and refresh.
+  Future<bool> isPlaybackCurrent(RemotePlaybackDescriptor descriptor) async {
+    if (descriptor.profileId != scopeId ||
+        descriptor.cloudUid != uid ||
+        !await consent.isCloudSyncEnabled(uid) ||
+        await isMaterialDeleted(descriptor.materialId)) {
+      return false;
+    }
+    final item = await repository.readCloudMaterial(descriptor.materialId);
+    return item != null &&
+        item.sha256 == descriptor.sha256 &&
+        item.byteLength == descriptor.byteLength &&
+        item.mediaType == descriptor.mediaType &&
+        item.storagePath == descriptor.storagePath &&
+        await consent.isCloudSyncEnabled(uid);
+  }
+
+  Future<RemotePlaybackDescriptor?> refreshPlaybackDescriptor(
+    RemotePlaybackDescriptor previous,
+  ) async {
+    if (!await isPlaybackCurrent(previous)) return null;
+    final item = await repository.readCloudMaterial(previous.materialId);
+    if (item == null || item.sha256 != previous.sha256) return null;
+    final uri = await transport.requestPlaybackUri(uid, item);
+    if (!await isPlaybackCurrent(previous)) return null;
+    return _descriptor(item, uri);
   }
 
   Future<void> download(
@@ -116,6 +244,10 @@ final class FirebaseSyncRuntime {
     void Function(CloudDownloadPhase phase)? onPhaseChanged,
   }) async {
     if (await isMaterialDeleted(metadata.materialId)) return;
+    await _checkConsent();
+    if (!await transport.isCurrentAudio(uid, metadata)) {
+      throw const SyncFailure(SyncFailureKind.transient, 'cloud_audio_updated');
+    }
     onPhaseChanged?.call(CloudDownloadPhase.audio);
     await downloader.download(
       metadata,

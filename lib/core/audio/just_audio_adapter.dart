@@ -97,8 +97,16 @@ final class JustAudioAdapter implements AudioEngine {
       try {
         await _player.pause();
         await _sentenceLoop.clearClip();
-        final duration = await _player.load(source.uri);
+        final port = _player;
+        final range = source.rangeSource;
+        final duration = range == null
+            ? await port.load(source.uri)
+            : port is RangeAudioPlayerPort
+            ? await (port as RangeAudioPlayerPort).loadRange(range)
+            : throw const AudioEngineException(AudioFailure.unsupportedFormat);
         if (generation != _loadGeneration) {
+          await _player.stop();
+          await _player.clearSource();
           await releaseSource();
           _throwSuperseded();
         }
@@ -122,7 +130,22 @@ final class JustAudioAdapter implements AudioEngine {
         _publish();
       } catch (error) {
         if (!identical(_loadedSource, source)) {
-          await releaseSource();
+          if (source.rangeSource != null) {
+            try {
+              await _player.stop();
+              await _player.clearSource();
+            } finally {
+              final previous = _loadedSource;
+              _loadedSource = null;
+              try {
+                await releaseSource();
+              } finally {
+                await previous?.release?.call();
+              }
+            }
+          } else {
+            await releaseSource();
+          }
         }
         if (generation != _loadGeneration) _throwSuperseded();
         _loading = false;
@@ -407,7 +430,7 @@ final class JustAudioAdapter implements AudioEngine {
 
   void _onBackendError(Object error) {
     if (_materialId == null) return;
-    if (_loading || _disposed) return;
+    if (_loading || _configuringLoop || _disposed) return;
     _processingState = AudioProcessingState.error;
     _playing = false;
     _error = _mapFailure(error);

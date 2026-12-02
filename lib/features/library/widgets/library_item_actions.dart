@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/db/account_database_providers.dart';
 import '../../subtitles/services/subtitle_import_service.dart';
+import '../../sync/firebase_sync_view_model.dart';
 import '../library_dependencies.dart';
 import '../library_folder_repository.dart';
 import '../library_folder_view_model.dart';
@@ -10,6 +11,37 @@ import '../library_view_model.dart';
 import '../material_repository.dart';
 import 'library_item_dialogs.dart';
 import 'library_item_menu.dart';
+
+Future<bool> handleSelectedMaterialsDeletion(
+  BuildContext context,
+  WidgetRef ref,
+  List<LearningMaterial> materials,
+) async {
+  final scope = ref.read(accountScopeProvider);
+  final owner = scope.ownerId;
+  if (materials.isEmpty ||
+      owner != scope.cloudUid ||
+      materials.any((material) => material.ownerId != owner)) {
+    return false;
+  }
+  final confirmed = await _confirmDeletion(
+    context,
+    title: '刪除所選的 ${materials.length} 個教材？',
+    content: '教材將從教材庫及已開啟同步的裝置移除，學習紀錄會保留。',
+  );
+  if (confirmed != true || !context.mounted || !_isCurrent(ref, owner)) {
+    return false;
+  }
+  try {
+    await ref.read(libraryFoldersProvider.notifier).deleteMaterials(materials);
+    return context.mounted && _isCurrent(ref, owner);
+  } catch (_) {
+    if (context.mounted && _isCurrent(ref, owner)) {
+      _showMessage(context, '無法刪除所選教材，請重新整理教材庫後再試。');
+    }
+    return false;
+  }
+}
 
 Future<void> handleMaterialLibraryAction(
   BuildContext context,
@@ -21,6 +53,16 @@ Future<void> handleMaterialLibraryAction(
   final owner = ref.read(accountScopeProvider).ownerId;
   if (owner != material.ownerId) return;
   switch (action) {
+    case LibraryItemAction.downloadOffline:
+      try {
+        await ref
+            .read(firebaseSyncViewModelProvider.notifier)
+            .downloadOffline(material.id);
+      } catch (_) {
+        if (context.mounted && _isCurrent(ref, owner)) {
+          _showMessage(context, '無法下載教材，請確認網路連線並開啟教材同步。');
+        }
+      }
     case LibraryItemAction.importSubtitles:
       try {
         final count = await ref.read(librarySubtitleImportProvider)(material);
@@ -151,30 +193,12 @@ Future<void> _editItem(
         }
         await move(viewModel(), destination.id);
       case LibraryItemAction.delete:
-        final confirmed = await showDialog<bool>(
-          context: context,
-          builder: (context) => AlertDialog(
-            title: Text('刪除「$title」？'),
-            content: Text(
-              folderId == null
-                  ? '教材將從教材庫移除。已開啟同步的裝置也會移除這份教材，學習紀錄會保留。'
-                  : '資料夾內的教材與子資料夾會移到上一層。',
-            ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(context),
-                child: const Text('取消'),
-              ),
-              FilledButton(
-                style: FilledButton.styleFrom(
-                  backgroundColor: Theme.of(context).colorScheme.error,
-                  foregroundColor: Theme.of(context).colorScheme.onError,
-                ),
-                onPressed: () => Navigator.pop(context, true),
-                child: const Text('刪除'),
-              ),
-            ],
-          ),
+        final confirmed = await _confirmDeletion(
+          context,
+          title: '刪除「$title」？',
+          content: folderId == null
+              ? '教材將從教材庫移除。已開啟同步的裝置也會移除這份教材，學習紀錄會保留。'
+              : '資料夾內的教材與子資料夾會移到上一層。',
         );
         if (confirmed != true || !context.mounted || !_isCurrent(ref, owner)) {
           return;
@@ -189,6 +213,33 @@ Future<void> _editItem(
     }
   }
 }
+
+Future<bool?> _confirmDeletion(
+  BuildContext context, {
+  required String title,
+  required String content,
+}) => showDialog<bool>(
+  context: context,
+  builder: (context) => AlertDialog(
+    scrollable: true,
+    title: Text(title),
+    content: Text(content),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.pop(context),
+        child: const Text('取消'),
+      ),
+      FilledButton(
+        style: FilledButton.styleFrom(
+          backgroundColor: Theme.of(context).colorScheme.error,
+          foregroundColor: Theme.of(context).colorScheme.onError,
+        ),
+        onPressed: () => Navigator.pop(context, true),
+        child: const Text('刪除'),
+      ),
+    ],
+  ),
+);
 
 bool _isCurrent(WidgetRef ref, String owner) =>
     ref.read(accountScopeProvider).ownerId == owner;

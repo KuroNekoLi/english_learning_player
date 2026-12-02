@@ -371,7 +371,7 @@ void main() {
       (await db.customSelect('PRAGMA user_version').getSingle()).read<int>(
         'user_version',
       ),
-      21,
+      23,
     );
     expect(await count(db, 'materials'), 1);
     expect(await count(db, 'learning_documents'), 1);
@@ -395,4 +395,115 @@ void main() {
     content = SqliteLearningContentRepository(scope: owner, database: db);
     expect((await content.current('m'))!.revision.documentId, doc);
   });
+  for (final legacyVersion in [21, 22]) {
+    test(
+      'merged v23 migration preserves either branch v$legacyVersion',
+      () async {
+        final dir = await Directory.systemTemp.createTemp('elp-merge-v23-');
+        final file = File('${dir.path}/db.sqlite');
+        var db = LocalDatabase(NativeDatabase(file));
+        addTearDown(() async {
+          await db.close();
+          await dir.delete(recursive: true);
+        });
+        await seed(db, owner, 'm');
+        final content = SqliteLearningContentRepository(
+          scope: owner,
+          database: db,
+        );
+        String? document;
+        if (legacyVersion == 21) {
+          document = (await content.publish('m', original())).documentId;
+          await SqlitePersonalLearningRepository(
+            scope: owner,
+            database: db,
+          ).setProfile(const LearnerProfile(level: LearnerCefr.b1));
+          for (final table in [
+            'dictionary_remote_context_projections',
+            'offline_download_requests',
+            'cloud_material_catalog',
+          ]) {
+            await db.customStatement('DROP TABLE $table');
+          }
+          await db.customStatement(
+            'ALTER TABLE materials DROP COLUMN duration_ms',
+          );
+          await db.customStatement(
+            'ALTER TABLE materials DROP COLUMN downloaded_at_ms',
+          );
+        } else {
+          await db.customStatement(
+            "UPDATE materials SET duration_ms=1234 WHERE id='m'",
+          );
+          for (final table in [
+            'learner_items',
+            'learner_profiles',
+            'learning_remote_pending',
+            'learning_occurrences',
+            'learning_items',
+            'learning_current',
+            'learning_documents',
+          ]) {
+            await db.customStatement('DROP TABLE $table');
+          }
+        }
+        await db.customStatement('PRAGMA user_version=$legacyVersion');
+        await db.close();
+        db = LocalDatabase(NativeDatabase(file));
+        expect(
+          (await db.customSelect('PRAGMA user_version').getSingle()).read<int>(
+            'user_version',
+          ),
+          23,
+        );
+        expect(await count(db, 'materials'), 1);
+        for (final table in [
+          'dictionary_remote_context_projections',
+          'offline_download_requests',
+          'cloud_material_catalog',
+          'learning_documents',
+          'learning_remote_pending',
+          'learner_profiles',
+          'learner_items',
+        ]) {
+          expect(
+            await count(db, table),
+            table == 'learning_documents' && legacyVersion == 21
+                ? 1
+                : table == 'learner_profiles' && legacyVersion == 21
+                ? 1
+                : 0,
+          );
+        }
+        if (legacyVersion == 21) {
+          final restored = SqliteLearningContentRepository(
+            scope: owner,
+            database: db,
+          );
+          expect((await restored.current('m'))!.revision.documentId, document);
+          expect(
+            (await SqlitePersonalLearningRepository(
+              scope: owner,
+              database: db,
+            ).load('m')).profile.level,
+            LearnerCefr.b1,
+          );
+        } else {
+          expect(
+            (await db
+                    .customSelect(
+                      "SELECT duration_ms FROM materials WHERE id='m'",
+                    )
+                    .getSingle())
+                .read<int>('duration_ms'),
+            1234,
+          );
+        }
+        expect(
+          await db.customSelect('PRAGMA foreign_key_check').get(),
+          isEmpty,
+        );
+      },
+    );
+  }
 }

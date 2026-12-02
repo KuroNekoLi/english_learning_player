@@ -4,6 +4,7 @@ import 'package:drift/drift.dart' show driftRuntimeOptions;
 import 'package:english_learning_player/core/db/account_database_service.dart';
 import 'package:english_learning_player/core/db/account_scope.dart';
 import 'package:english_learning_player/core/files/app_media_store.dart';
+import 'package:english_learning_player/core/sync/sync_contracts.dart';
 import 'package:english_learning_player/features/library/data/sqlite_material_repository.dart';
 import 'package:english_learning_player/features/library/domain/audio_import_source.dart';
 import 'package:english_learning_player/features/library/services/audio_import_service.dart';
@@ -11,6 +12,136 @@ import 'package:flutter_test/flutter_test.dart';
 
 void main() {
   driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
+
+  test(
+    'schema v20 adds persistent media duration without losing materials',
+    () async {
+      final root = await Directory.systemTemp.createTemp('elp-duration-v20-');
+      addTearDown(() => root.delete(recursive: true));
+      final scope = AccountScope('duration-migration-owner');
+      final storage = AccountDatabaseService(supportDirectory: root);
+      var database = await storage.open(scope);
+      var repository = SqliteMaterialRepository(
+        scope: scope,
+        database: database,
+      );
+      final imported =
+          await AudioImportService(
+            repository: repository,
+            mediaStore: AppMediaStore(storage: storage, scope: scope),
+          ).importAudio(
+            AudioImportSource(
+              sourceKey: 'duration-source',
+              name: 'duration.m4a',
+              openRead: () => Stream.value([1, 2, 3]),
+            ),
+          );
+      await database.customStatement(
+        'ALTER TABLE materials DROP COLUMN duration_ms',
+      );
+      await database.customStatement(
+        'ALTER TABLE materials DROP COLUMN downloaded_at_ms',
+      );
+      await database.customStatement('PRAGMA user_version = 20');
+      await repository.close();
+
+      database = await storage.open(scope);
+      repository = SqliteMaterialRepository(scope: scope, database: database);
+      addTearDown(repository.close);
+      await repository.saveDuration(
+        materialId: imported.material.id,
+        durationMs: 1_096_000,
+      );
+      final restored = (await repository.listMaterials()).single;
+      expect(restored.id, imported.material.id);
+      expect(restored.durationMs, 1_096_000);
+      expect(restored.downloadedAt, imported.material.downloadedAt);
+      expect(restored.byteLength, 3);
+    },
+  );
+
+  test(
+    'v19 upgrade preserves local audio and the scoped catalog survives reopen',
+    () async {
+      final root = await Directory.systemTemp.createTemp('elp-catalog-v19-');
+      addTearDown(() => root.delete(recursive: true));
+      final scope = AccountScope('catalog-owner');
+      final storage = AccountDatabaseService(supportDirectory: root);
+      var database = await storage.open(scope);
+      var repository = SqliteMaterialRepository(
+        scope: scope,
+        database: database,
+      );
+      final local =
+          (await AudioImportService(
+                repository: repository,
+                mediaStore: AppMediaStore(storage: storage, scope: scope),
+              ).importAudio(
+                AudioImportSource(
+                  sourceKey: 'old-file',
+                  name: 'migration.m4a',
+                  openRead: () => Stream.value([1, 2, 3]),
+                ),
+              ))
+              .material;
+      await database.customStatement('DROP TABLE cloud_material_catalog');
+      await database.customStatement('DROP TABLE offline_download_requests');
+      await database.customStatement('PRAGMA user_version = 19');
+      await repository.close();
+
+      database = await storage.open(scope);
+      repository = SqliteMaterialRepository(scope: scope, database: database);
+      final digest = 'a' * 64;
+      final cloud = CloudMaterialMetadata(
+        materialId: 'cloud-lesson',
+        title: 'Cloud lesson',
+        assetId: 'cloud-asset',
+        sha256: digest,
+        byteLength: 10,
+        mediaType: 'audio/mp4',
+        storagePath: 'users/${scope.ownerId}/assets/cloud-asset/$digest',
+        opId: 'publish',
+        payloadHash: digest,
+      );
+      await repository.replaceCloudCatalog([cloud]);
+      expect(await repository.pendingOfflineDownloads(), isEmpty);
+      await repository.requestOfflineDownload(cloud);
+      await repository.close();
+
+      database = await storage.open(scope);
+      repository = SqliteMaterialRepository(scope: scope, database: database);
+      addTearDown(repository.close);
+      final items = await repository.listMaterials();
+      expect(
+        items.singleWhere((item) => item.id == local.id).hasOfflineAudio,
+        isTrue,
+      );
+      expect(
+        items
+            .singleWhere((item) => item.id == cloud.materialId)
+            .hasOfflineAudio,
+        isFalse,
+      );
+      final other = SqliteMaterialRepository(
+        scope: AccountScope('another-account'),
+        database: database,
+      );
+      expect(await other.listMaterials(), isEmpty);
+      expect(await other.readCloudMaterial(cloud.materialId), isNull);
+      expect(await other.pendingOfflineDownloads(), isEmpty);
+      expect(
+        (await repository.pendingOfflineDownloads()).single.sha256,
+        digest,
+      );
+      await repository.replaceCloudCatalog([]);
+      expect(await repository.pendingOfflineDownloads(), isEmpty);
+      expect((await repository.listMaterials()).single.id, local.id);
+      expect(
+        await database.customSelect('PRAGMA foreign_key_check').get(),
+        isEmpty,
+      );
+    },
+  );
 
   test(
     'schema v15 migration adds standalone SRT storage without data loss',

@@ -12,6 +12,9 @@
 iCloud 來源中的每個 `.srt` 另以 `standaloneSubtitleFiles` 保存原始 bytes、來源 binding、完整相對路徑、SHA-256 和版本，不要求它能解析或配對到教材。其 outbox 與 Storage/Firestore manifest 獨立於 subtitle track；字幕工作優先於大型媒體工作。接收端重新整理目錄時拉取所有 SRT manifest，先驗證 UID、路徑、大小及 SHA-256，再寫入當前本機帳號的 Drift scope。修改同路徑檔案依 `revision`、`updatedAtMs`，最後以 SHA-256 字典序作穩定平手裁決；採較新版本，遠端副本不排回傳工作。來源 SRT 單檔上限 2 MiB，雲端不提供刪除；iCloud 源檔移除不會刪除已同步的 SRT。
 
 ## 2. 可靠性契約
+
+- 接收端比較教材 ID 與已快取的 SHA-256，已下載的教材收到同 ID 的新版媒體時會排入下載。新檔通過雜湊、大小、媒體類型及遠端當前版本檢查後，更新原教材的音訊引用。教材 ID、分類、續播與收藏沿用。待上傳的本機媒體受保護。
+- 雲端播放字幕依教材及語言取代先前下載的快取版本。下載時先核對內容及當前 manifest，再原子更新字幕軌和 cue。獨立手動匯入的字幕仍可選擇，手動選取同一雲端字幕時選取狀態會隨新版更新。原始獨立 SRT 沿用來源路徑的既有紀錄。
 - 每項 outbox 有 `opId`（冪等）、`entityId`、`revision`、`attempts`、`nextRetryAt`、`lastError`。
 - 連線錯誤採 exponential backoff + jitter，認證錯誤暫停待登入；對明確不可重試的權限錯誤展示原因。
 - 媒體先上傳校驗 SHA-256、內容型態與大小，再發佈 `cloudReady` metadata；不可先寫可下載但缺檔案的資料。
@@ -64,13 +67,15 @@ Web 與原生版共用教材佇列、Firestore 資料格式、Storage 路徑和 
 
 啟用後，App 或網頁處於使用狀態時每五秒讀取本機待送佇列。有到期的音檔或字幕工作才進行上傳前的 Firestore 權限檢查和傳輸。App 重開或回到前景後會重查，傳輸重試以持久化佇列為準。系統暫停程式後，由下次啟動或回到前景接續。「立即同步」仍可手動觸發，與自動上傳共用傳輸工作。
 
-接收裝置用同帳號在本機開啟同步後，自動載入雲端清單。帳號頁可按需下載音檔及已發布的字幕。使用中每兩分鐘重新整理，並補抓已下載教材晚發布的字幕。播放器下次開啟教材時讀取本機更新的字幕。
+接收裝置開啟同步後，每次刷新會先保存雲端教材名稱、版本與資料夾階層，並以既有教材 ID 顯示在首頁與資料夾中。接著取得教材配對的 SRT 原始內容、獨立 SRT 與已確認的續播進度。使用中每兩分鐘刷新；已下載過的教材也會取得新版字幕和進度。已開啟的播放工作保留目前播放位置。
 
-自動同步已開啟時，每次目錄刷新會比對本機教材；缺少的雲端教材會自動下載音檔、字幕與進度。教材庫以音訊匯入相同的教材卡片和圓形進度呈現下載；音檔完成後，字幕仍在取得時會在該教材卡片標示字幕下載狀態。傳輸錯誤保留失敗狀態，並在後續目錄刷新重試；沒有自動同步同意時不會下載。
+教材從現有離線副本播放；缺少副本或發現有新版時，經授權從 Firebase Storage 串流。舊版離線副本可以在離線時使用，更新離線檔後會替換同一教材的離線版。只有從教材更多選單選擇「下載供離線播放」或「更新離線檔」時，才請求並驗證完整的媒體檔。圓形進度與重試入口都在對應教材列。
+
+Android 與 iOS 原生工作從前景接續時，只恢復這個本機帳號曾明確請求且 SHA-256 仍符合目錄的下載。正式串流發布及 IAM 前置條件見 [WP-30 交棒](agent/wp-30-on-demand-media-handoff.md)。
 
 瀏覽器從 OPFS 或 IndexedDB 讀取媒體，逐段讀取後在送出前組合一個 multipart Blob，並取得目前 UID 的 Firebase ID token。上傳單檔限制為 200 MiB，Web 暫存 Blob 會使用相近的記憶體；目標瀏覽器仍需驗收峰值記憶體與大檔失敗復原。下載串流經原有校驗後寫入瀏覽器私有儲存。接受 `audio/mp4`、`audio/mpeg` 與 `video/webm`。
 
-本機驗收以 demo Firebase Emulator 的合成音訊驗證。正式環境需要同一 Firebase 專案中的 Firestore `(default)` 資料庫、已部署的 `firestore.rules` 和既有 Storage bucket。正式專案的 Firestore 和 Storage 先前已就緒，Web 開發來源 `http://localhost:7357` 已設定 Storage CORS。正式雙裝置收送仍待驗。進度同步另外需要已部署的 `syncProgress` Callable 與對應區域設定。
+本機驗收以 demo Firebase Emulator 的合成音訊驗證。正式環境需要同一 Firebase 專案中的 Firestore `(default)` 資料庫、已部署的 `firestore.rules` 和既有 Storage bucket。正式專案的 Firestore 和 Storage 先前已就緒，Web 開發來源 `http://localhost:7357` 已設定 Storage CORS。進度同步使用已部署的 `syncProgress` Callable，區域預設為 `us-central1`，可用 `ELP_FIREBASE_PROGRESS_REGION` 覆寫。
 
 ### 手動同步離開頁面與 OS 背景傳輸
 
@@ -103,4 +108,5 @@ Web 與原生版共用教材佇列、Firestore 資料格式、Storage 路徑和 
 - 舊收藏仍放在 `users/{uid}/wordBank/{word}`；每段原句另放 `users/{uid}/wordContexts/{contextId}`，context 文件 append-only。其 ID 是 `OriginalWordContext.dedupeKey` 的 SHA-256；REST create-only 重試需讀回並比對 owner、詞、ID 與 payload，不能覆寫衝突文件。
 - context payload 只含原句快照、翻譯、教材引用和 offset 修正後的音訊毫秒區間；字幕原始 bytes/cue 仍遵守原教材同步規則，不新增遠端字幕文字索引。新資料以 owner UID 路徑保存。
 - owner 拉取收藏後，以該 owner 本機字幕軌掃描已存詞，將其他命中句排入 contexts 待送表。字幕 track/cue 變更版本會在下次同步重新掃描，即使沒有 wordBank outbox；同一 cue 冪等去重。先有單字或先有字幕都可補配。
+- 單字庫同步會對已有例句的教材核對遠端字幕。遠端字幕的語言、雜湊和版本確認後，以同一教材的最新例句取代顯示中的舊快照，包含只有中文翻譯更動，或新版已無該字的情況。帳號本機快取保存最近驗證結果，未下載音檔與唯讀帳號也能更新。既有 Firestore 例句是發現教材的相容來源。
 - 有 `elpReadOnlyOwnerUid` claim 的 reader 使用 claim 指定的 owner 路徑讀取 context，但不發布其本機補配。Rules 必須先部署才可啟用新同步；未更新 Rules 的正式環境可能拒絕新增 context。生產資料回填僅能由已同意同步的可寫 owner 裝置執行，且需本機具備對應字幕軌。詳見 [WP-24](agent/wp-24-multi-context-handoff.md)。

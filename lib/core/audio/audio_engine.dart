@@ -5,16 +5,43 @@ final class MediaSource {
     required this.materialId,
     required this.uri,
     this.release,
+    this.rangeSource,
   });
 
   final String materialId;
 
   /// App-managed file URI or an authorized short-lived remote URI.
   final Uri uri;
+  final MediaByteSource? rangeSource;
 
   /// Releases temporary browser resources once the engine no longer references
   /// this source.
   final FutureOr<void> Function()? release;
+}
+
+/// SDK-independent range source; native cache can be added without dart:io
+/// imports in the shared player or Web entrypoint.
+abstract interface class MediaByteSource {
+  int get byteLength;
+  String get contentType;
+  Stream<List<int>> read(int start, int endExclusive);
+  Future<void> validate();
+
+  /// Only returns a fresh, authorized direct URL for a safe fallback.
+  Future<Uri?> fallbackUri();
+}
+
+/// A native URI backed by a private per-source HTTP gateway.
+abstract interface class LoopbackByteSource implements MediaByteSource {
+  Uri get playbackUri;
+  void configureDuration(Duration? duration);
+  void playbackPlaying(bool playing);
+  void playbackSpeed(double speed);
+  void playbackDiscontinuity();
+  void playbackProgress(int positionMs, int bufferedMs);
+  void playbackSeek(int fromMs, int toMs, int bufferedMs);
+  Future<Uri> rebuildPlaybackUri();
+  void playbackClip(TimeRange? range);
 }
 
 final class TimeRange {

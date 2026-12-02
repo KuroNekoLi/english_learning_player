@@ -1,15 +1,18 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../core/db/account_database_providers.dart';
 import '../features/library/library_folder_repository.dart';
 import '../features/library/library_folder_view_model.dart';
 import '../features/library/library_view_model.dart';
+import '../features/library/material_repository.dart';
 import '../features/library/widgets/library_material_list.dart';
 import '../features/library/widgets/library_subtitle_grouping_menu.dart';
 import '../features/library/widgets/library_material_picker.dart';
 import '../features/library/widgets/library_item_actions.dart';
 import '../features/library/services/media_selection_import_service.dart';
 import '../features/player/player_page.dart';
+import '../features/sync/firebase_sync_view_model.dart';
 
 void openLibraryFolder(BuildContext context, LibraryFolder folder) {
   Navigator.of(context).push(
@@ -114,9 +117,15 @@ final class _LibraryFolderPageState extends ConsumerState<LibraryFolderPage> {
 
   @override
   Widget build(BuildContext context) {
+    final account = ref.watch(accountScopeProvider);
     final provider = folderMaterialsProvider(widget.folder.id);
     final materials = ref.watch(provider);
     final folders = ref.watch(libraryFoldersProvider);
+    final downloadProgress = ref.watch(
+      firebaseSyncViewModelProvider.select((state) => state.downloadProgress),
+    );
+    final visible = materials.value ?? const <LearningMaterial>[];
+
     final current = folders.value
         ?.where((item) => item.id == widget.folder.id)
         .firstOrNull;
@@ -147,8 +156,12 @@ final class _LibraryFolderPageState extends ConsumerState<LibraryFolderPage> {
         ],
       ),
       body: LibraryMaterialList(
+        key: ValueKey(account.ownerId),
         library: materials,
-        materials: materials.value ?? const [],
+        materials: visible,
+        downloadProgress: [
+          for (final material in visible) ?downloadProgress[material.id],
+        ],
         gridMode: false,
         groupBySubtitles: _groupBySubtitles,
         importProgress: _importProgress,
@@ -159,6 +172,10 @@ final class _LibraryFolderPageState extends ConsumerState<LibraryFolderPage> {
         emptyMessage: '此資料夾尚無教材',
         onFolderAction: (folder, action) =>
             handleFolderLibraryAction(context, ref, folder, action),
+        onDeleteSelected: account.ownerId == account.cloudUid
+            ? (selected) =>
+                  handleSelectedMaterialsDeletion(context, ref, selected)
+            : null,
         onMaterialAction: (material, action) => handleMaterialLibraryAction(
           context,
           ref,

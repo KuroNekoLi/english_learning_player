@@ -113,6 +113,8 @@ final class FirebaseStandaloneSubtitleSync {
     final manifests = await documents.listDocuments(uid, _collection);
     for (final fields in manifests) {
       final remote = _decode(fields);
+      final local = await repository.getStandaloneSubtitleFile(remote.id);
+      if (local != null && _compare(remote, local) <= 0) continue;
       final bytes = await _verifiedRead(
         remote.storagePath,
         remote.sha256,

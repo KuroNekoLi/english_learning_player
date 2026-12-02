@@ -181,6 +181,12 @@ final class _FakeMaterialRepository implements MaterialRepository {
   }
 
   @override
+  Future<void> saveDuration({
+    required String materialId,
+    required int durationMs,
+  }) async {}
+
+  @override
   Future<StoredAudioAsset?> audioAssetForMaterial(String materialId) async =>
       null;
 

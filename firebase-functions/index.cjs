@@ -2,11 +2,30 @@ const { createHash } = require('node:crypto');
 const { initializeApp } = require('firebase-admin/app');
 const { getAuth } = require('firebase-admin/auth');
 const { getFirestore, FieldValue } = require('firebase-admin/firestore');
+const { getStorage } = require('firebase-admin/storage');
 const { onCall, HttpsError } = require('firebase-functions/v2/https');
 const { defineString } = require('firebase-functions/params');
 const { isReadOnlyLogin, isGoogleOwner, readerEmail } = require('./access.cjs');
+const { createMediaPlaybackHandler, verifiedMediaPath } = require('./media-playback.cjs');
 
 initializeApp();
+
+exports.openMaterialPlayback = onCall({
+  region: process.env.ELP_PROGRESS_REGION || 'us-central1',
+  timeoutSeconds: 30,
+  invoker: 'public',
+}, createMediaPlaybackHandler({
+  verifyMaterial: (owner, materialId, sha256) =>
+    verifiedMediaPath(getFirestore(), owner, materialId, sha256),
+  signRead: async (path, expires) => {
+    const [url] = await getStorage().bucket().file(path).getSignedUrl({
+      version: 'v4',
+      action: 'read',
+      expires,
+    });
+    return url;
+  },
+}));
 
 const id = (value) => typeof value === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(value);
 const count = (value, min) => Number.isSafeInteger(value) && value >= min;

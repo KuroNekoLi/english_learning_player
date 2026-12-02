@@ -49,3 +49,5 @@ WP-17 首次正式 Web 發布採用既有 Firebase Hosting site `english-learnin
 Firebase Authentication 已確認包含 `english-learning-player-auth.web.app` Authorized Domain。Storage bucket CORS 已保留 localhost，並加入 Hosting origin 與瀏覽器 GET／POST 請求標頭；對 Hosting origin 的 Storage POST preflight 回覆 HTTP 200。這只驗證跨來源預檢，不代表真實登入、上傳或下載已通過。
 
 `tool/build_firebase_web.sh` 讀取被 Git 忽略的 `.env.firebase-web`，只取 Web 公開 Firebase 設定，暫存成 Flutter CLI 所需 JSON，再建置 `build/web`；臨時檔於結束時移除。Firebase Hosting predeploy 會執行此腳本。正式 Google OAuth 登入、跨裝置媒體收送與首次發布仍待 HTTPS 網站實測。
+
+WP-30 起，正式建置的 HTML 與 Flutter bootstrap 以內容版本參數載入 JavaScript。Hosting 對入口程式重新驗證快取，讓先前瀏覽過網站的裝置重整後能取得新版本。正式 Chrome 的唯讀串流結果見 [WP-30 交棒](agent/wp-30-on-demand-media-handoff.md)。

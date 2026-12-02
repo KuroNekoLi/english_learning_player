@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../core/db/account_database_providers.dart';
 import '../core/design_system/editorial_components.dart';
 
 import '../features/dictionary/widgets/word_bank_page.dart';
@@ -18,6 +19,7 @@ import '../features/player/player_page.dart';
 import '../features/player/widgets/playback_history_page.dart';
 import '../features/player/widgets/recent_playback_mini_player.dart';
 import '../features/sync/firebase_sync_view_model.dart';
+import '../features/sync/widgets/sync_activity_banner.dart';
 import 'library_folder_page.dart';
 
 final class WebLibraryPage extends ConsumerStatefulWidget {
@@ -71,14 +73,14 @@ final class _WebLibraryPageState extends ConsumerState<WebLibraryPage> {
 
   @override
   Widget build(BuildContext context) {
+    final account = ref.watch(accountScopeProvider);
     final library = ref.watch(libraryViewModelProvider);
     final folders = ref.watch(libraryFoldersProvider);
     final assigned =
         ref.watch(libraryAssignedMaterialsProvider).value ?? const <String>{};
-    final downloadProgress = ref.watch(
-      firebaseSyncViewModelProvider.select(
-        (state) => state.downloadProgress.values.toList(growable: false),
-      ),
+    final syncState = ref.watch(firebaseSyncViewModelProvider);
+    final downloadProgress = syncState.downloadProgress.values.toList(
+      growable: false,
     );
     final materials = library.asData?.value ?? const <LearningMaterial>[];
     return Scaffold(
@@ -116,41 +118,64 @@ final class _WebLibraryPageState extends ConsumerState<WebLibraryPage> {
           ),
         ],
       ),
-      body: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 1000),
-          child: LibraryMaterialList(
-            library: library,
-            heading: const EditorialPageHeading(
-              eyebrow: "LISTENING LIBRARY",
-              title: "我的教材",
-            ),
-            materials: materials
-                .where((item) => !assigned.contains(item.id))
-                .toList(),
-            gridMode: false,
-            groupBySubtitles: _groupBySubtitles,
-            importProgress: _importProgress,
-            downloadProgress: downloadProgress,
-            folders: (folders.value ?? const [])
-                .where((folder) => folder.parentId == null)
-                .toList(),
-            onOpenFolder: (folder) => openLibraryFolder(context, folder),
-            onFolderAction: (folder, action) =>
-                handleFolderLibraryAction(context, ref, folder, action),
-            onMaterialAction: (material, action) =>
-                handleMaterialLibraryAction(context, ref, material, action),
-            onRetryFolders: folders.hasError
-                ? () => ref.invalidate(libraryFoldersProvider)
-                : null,
-            onRetry: () => ref.invalidate(libraryViewModelProvider),
-            onOpen: (material) => Navigator.of(context).push(
-              MaterialPageRoute<void>(
-                builder: (_) => PlayerPage(material: material),
+      body: Column(
+        children: [
+          SyncActivityBanner(
+            syncing: syncState.syncing,
+            downloading: syncState.isDownloading,
+          ),
+          Expanded(
+            child: Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 1000),
+                child: LibraryMaterialList(
+                  key: ValueKey(account.ownerId),
+                  library: library,
+                  heading: const EditorialPageHeading(
+                    eyebrow: "LISTENING LIBRARY",
+                    title: "我的教材",
+                  ),
+                  materials: materials
+                      .where((item) => !assigned.contains(item.id))
+                      .toList(),
+                  gridMode: false,
+                  groupBySubtitles: _groupBySubtitles,
+                  importProgress: _importProgress,
+                  downloadProgress: downloadProgress,
+                  folders: (folders.value ?? const [])
+                      .where((folder) => folder.parentId == null)
+                      .toList(),
+                  onOpenFolder: (folder) => openLibraryFolder(context, folder),
+                  onFolderAction: (folder, action) =>
+                      handleFolderLibraryAction(context, ref, folder, action),
+                  onDeleteSelected: account.ownerId == account.cloudUid
+                      ? (selected) => handleSelectedMaterialsDeletion(
+                          context,
+                          ref,
+                          selected,
+                        )
+                      : null,
+                  onMaterialAction: (material, action) =>
+                      handleMaterialLibraryAction(
+                        context,
+                        ref,
+                        material,
+                        action,
+                      ),
+                  onRetryFolders: folders.hasError
+                      ? () => ref.invalidate(libraryFoldersProvider)
+                      : null,
+                  onRetry: () => ref.invalidate(libraryViewModelProvider),
+                  onOpen: (material) => Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => PlayerPage(material: material),
+                    ),
+                  ),
+                ),
               ),
             ),
           ),
-        ),
+        ],
       ),
       bottomNavigationBar: const RecentPlaybackMiniPlayer(),
     );

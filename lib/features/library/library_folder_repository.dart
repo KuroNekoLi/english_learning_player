@@ -28,4 +28,5 @@ abstract interface class LibraryFolderRepository {
     String? sourceFolderId,
   });
   Future<void> deleteMaterial(String materialId);
+  Future<void> deleteMaterials(Set<String> materialIds);
 }

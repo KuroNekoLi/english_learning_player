@@ -257,6 +257,75 @@ void main() {
       );
     },
   );
+
+  test(
+    'remote projections replace legacy and appended snapshots after reopen',
+    () async {
+      final directory = await Directory.systemTemp.createTemp(
+        'word-context-v18',
+      );
+      addTearDown(() => directory.delete(recursive: true));
+      final file = File('${directory.path}/words.sqlite');
+      const beforeContext = OriginalWordContext(
+        materialId: 'remote',
+        materialTitle: 'Remote lesson',
+        startMs: 10,
+        endMs: 40,
+        english: 'We refine this.',
+        translations: ['舊版'],
+      );
+      const current = OriginalWordContext(
+        materialId: 'remote',
+        materialTitle: 'Remote lesson',
+        startMs: 10,
+        endMs: 40,
+        english: 'We refine this.',
+        translations: ['新版'],
+      );
+      const independent = OriginalWordContext(
+        materialId: 'other',
+        materialTitle: 'Other lesson',
+        startMs: 10,
+        endMs: 40,
+        english: 'We refine a separate lesson.',
+        translations: [],
+      );
+      final before = LocalDatabase(NativeDatabase(file));
+      final bank = WordBankRepository(before, ownerId: 'account');
+      await bank.save(_refine, context: beforeContext);
+      await bank.attachContext('refine', independent);
+      final previousSnapshots = await bank.pendingContexts();
+      await before.customStatement(
+        'DROP TABLE dictionary_remote_context_projections',
+      );
+      await before.customStatement('PRAGMA user_version = 18');
+      await before.close();
+
+      final upgraded = LocalDatabase(NativeDatabase(file));
+      final upgradedBank = WordBankRepository(upgraded, ownerId: 'account');
+      await upgradedBank.replaceRemoteContexts('remote', 'first', 'words', {
+        'refine': [current],
+      });
+      await upgraded.close();
+
+      final reopened = LocalDatabase(NativeDatabase(file));
+      addTearDown(reopened.close);
+      final reopenedBank = WordBankRepository(reopened, ownerId: 'account');
+      await reopenedBank.mergeContexts(previousSnapshots);
+      final updated = (await reopenedBank.list()).single;
+      expect(updated.originalContexts, hasLength(2));
+      expect(
+        updated.originalContexts
+            .singleWhere((c) => c.materialId == 'remote')
+            .translations,
+        ['新版'],
+      );
+      await reopenedBank.replaceRemoteContexts('remote', 'second', 'words', {});
+      final afterRemoval = (await reopenedBank.list()).single;
+      expect(afterRemoval.word.word, 'refine');
+      expect(afterRemoval.originalContexts.single.materialId, 'other');
+    },
+  );
 }
 
 Future<void> _insertMaterialAndTracks(LocalDatabase db, String owner) async {

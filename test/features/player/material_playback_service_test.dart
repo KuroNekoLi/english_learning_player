@@ -52,14 +52,21 @@ void main() {
     final asset = await repository.audioAssetForMaterial(imported.material.id);
     expect(asset?.id, imported.material.audioAssetId);
 
+    var remoteCalls = 0;
     final bundle = await MaterialPlaybackService(
       repository: repository,
       storage: AppMediaStore(storage: storage, scope: scope),
       scope: scope,
+      openRemoteSource: (_) async {
+        remoteCalls++;
+        return null;
+      },
     ).load(imported.material);
 
     expect(bundle.source.materialId, imported.material.id);
     expect(bundle.source.uri.scheme, 'file');
+    expect(remoteCalls, 0);
+    expect(bundle.source.rangeSource, isNull);
     expect(await File.fromUri(bundle.source.uri).exists(), isTrue);
     expect(bundle.subtitleTracks, isEmpty);
     expect(bundle.englishTrack, isNull);
