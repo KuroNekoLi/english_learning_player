@@ -76,6 +76,7 @@ final class SubtitleCueCard extends StatelessWidget {
     final background = active ? editorial.activeSubtitle : editorial.background;
     return Material(
       color: background,
+      animationDuration: Duration.zero,
       borderRadius: BorderRadius.circular(8),
       child: DecoratedBox(
         decoration: BoxDecoration(
@@ -87,7 +88,6 @@ final class SubtitleCueCard extends StatelessWidget {
           ),
         ),
         child: InkWell(
-          key: active ? const ValueKey('activeSubtitleCard') : null,
           onTap: onPlay,
           borderRadius: BorderRadius.circular(8),
           child: Padding(
@@ -224,16 +224,22 @@ final class SubtitleCueCard extends StatelessWidget {
                               PopupMenuItem(value: h, child: Text(h.label)),
                           ],
                         ),
-                      if (active)
-                        IconButton(
-                          tooltip: bookmarked ? '移除收藏' : '收藏本句',
-                          onPressed: onBookmark,
-                          color: colors.onSurfaceVariant,
-                          iconSize: 20,
-                          icon: Icon(
-                            bookmarked ? Icons.bookmark : Icons.bookmark_border,
-                          ),
-                        ),
+                      SizedBox(
+                        height: EditorialSize.touch,
+                        child: active
+                            ? IconButton(
+                                tooltip: bookmarked ? '移除收藏' : '收藏本句',
+                                onPressed: onBookmark,
+                                color: colors.onSurfaceVariant,
+                                iconSize: 20,
+                                icon: Icon(
+                                  bookmarked
+                                      ? Icons.bookmark
+                                      : Icons.bookmark_border,
+                                ),
+                              )
+                            : null,
+                      ),
                     ],
                   ),
                 ),

@@ -50,6 +50,7 @@
 - [WP-19 Dictionary 交棒](agent/wp-19-dictionary-handoff.md) 記錄字幕單字查詢、BlackCatNews API/模型契約、Drift local-first cache 與驗收限制。
 - [WP-20 單字庫原句卡規格](agent/wp-20-word-bank-original-context-spec.md) 定義字幕快照、片段回放、TTS 備援與同步契約。
 - [WP-20 實作交接](agent/wp-20-handoff.md) 記錄完成項目、測試結果與平台驗收限制。
+- [WP-06.1 字幕自動跟隨交棒](agent/wp-06.1-transcript-follow-handoff.md) 記錄長距離精確定位、即時高亮及逐 Frame 回歸驗收。
 - [WP-22 Editorial Reader 交棒](agent/wp-22-editorial-handoff.md) 記錄已實作模組、使用者人工驗收、自動化證據、既有缺陷與發布前剩餘項目。
 - [Editorial Tokens](design-system/editorial-tokens.json) 為設計系統機器可讀對照基線；Flutter 色彩契約測試須與其一致。
 - [WP-23 交棒](agent/wp-23-handoff.md) 記錄播放紀錄、教材卡字幕軌摘要及字幕分類行為與驗收。

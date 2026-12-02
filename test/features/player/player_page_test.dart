@@ -1,3 +1,4 @@
+import 'package:english_learning_player/features/player/widgets/subtitle_cue_card.dart';
 import 'package:english_learning_player/features/learning_content/domain/personal_learning.dart';
 import 'package:english_learning_player/features/learning_content/personal_learning_view_model.dart';
 import 'package:flutter/services.dart';
@@ -467,7 +468,10 @@ void main() {
       expect(find.text('逐句字幕'), findsOneWidget);
       expect(find.text('A sentence to learn.'), findsOneWidget);
       expect(find.text('一句練習句。'), findsOneWidget);
-      expect(find.byKey(const ValueKey('activeSubtitleCard')), findsNothing);
+      expect(
+        find.byWidgetPredicate((w) => w is SubtitleCueCard && w.active),
+        findsNothing,
+      );
     },
   );
 
@@ -528,7 +532,7 @@ void main() {
     await tester.pumpAndSettle();
 
     final activeRect = tester.getRect(
-      find.byKey(const ValueKey('activeSubtitleCard')),
+      find.byWidgetPredicate((w) => w is SubtitleCueCard && w.active),
     );
     final viewportRect = tester.getRect(
       find.byKey(const ValueKey('subtitleTranscriptList')),
@@ -540,7 +544,7 @@ void main() {
     audio.advanceTo(39000);
     await tester.pumpAndSettle();
     final nextActiveRect = tester.getRect(
-      find.byKey(const ValueKey('activeSubtitleCard')),
+      find.byWidgetPredicate((w) => w is SubtitleCueCard && w.active),
     );
     final nextViewportRect = tester.getRect(
       find.byKey(const ValueKey('subtitleTranscriptList')),

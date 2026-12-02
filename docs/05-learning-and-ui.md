@@ -35,6 +35,7 @@ bilingualShown
 ## 4. 字幕顯示
 `SubtitleVisibility`: `bilingual`, `englishOnly`, `chineseOnly`, `hidden`。
 - 點字幕卡只播放該句，抵達句尾即暫停。單句循環由獨立按鈕控制。字幕清單跟著目前播放句捲動。
+- WP-06.1：目前 cue 是唯一 Active UI 來源，播放狀態改變時背景、播放圖示立即更新；一般字幕列預留收藏操作空間，不因 Active 切換改變高度，精聽遮蔽及翻譯切換仍可改變內容高度。近距離使用 160ms easeOutCubic；未建立的遠距 cue 依確切 index 重新錨定 Flutter lazy slivers，取消過期請求，確認目標可見後才記錄完成。手動瀏覽不會自動捲動，回到播放位置取最新 cue；見 [交棒](agent/wp-06.1-transcript-follow-handoff.md)。
 - 工具列與設定面板共用一般字幕設定。精聽模式依目前揭露階段顯示當前句，其他句保留時間但遮蔽文字。
 - 點收藏：收藏以 cue anchor 記錄；將 track 更新後需要重定位，不可假設舊 cue index 不變。
 - 下載中、缺翻譯、登入過期、衝突均有明確狀態，不單用 Toast 導致訊息消失。

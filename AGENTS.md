@@ -21,6 +21,7 @@
 - 嚴禁將 Firebase admin 憑證、個人金鑰、簽章檔、登入 Token 或真實媒體教材提交 Git；客戶端 Firebase 設定不等於伺服器秘密，但仍依環境管理。
 - 不要添加無關功能、帳號付費機制、強制 AI 或 Android 開發類比。
 - 新增套件前檢查官方文件、現有 Flutter/Dart 相容性、macOS 支援與授權；不可默默升級 SDK 或繞過平台權限。
+- Git Commit 訊息採 Conventional Commits：`<type>: <繁體中文摘要>`，必要時可加 scope；type 依實際變更選擇 fix、feat、refactor、docs、test、perf、chore 等。摘要用繁體中文明確說明變更，例如 `fix: 修正字幕跳轉與高亮不同步的問題`。Commit 前檢查 diff、驗證結果與暫存範圍；未經授權不得 push。
 - 未實際執行的命令與真機測試不可標註 PASS。對需要 Apple Developer/Firebase 專案的步驟，標記 BLOCKED 與人工前置條件。
 
 ## Editorial Reader UI 硬規則（WP-22 / Visual Baseline v1.0）
