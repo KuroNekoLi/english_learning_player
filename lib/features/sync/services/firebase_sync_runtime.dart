@@ -70,7 +70,7 @@ final class FirebaseSyncRuntime {
 
   Future<void> _pullLearning(String materialId) async {
     final service = learning;
-    if (service == null || _learningUnavailable) return;
+    if (service == null) return;
     try {
       final report = await service.download(materialId);
       _learningPending += report.pending;
@@ -164,7 +164,10 @@ final class FirebaseSyncRuntime {
       // A learner can open a row as soon as the catalog is visible, before the
       // background pass reaches this lesson's subtitles and resume position.
       await Future.wait([
-        subtitles.download(materialId),
+        () async {
+          await subtitles.download(materialId);
+          await _pullLearning(materialId);
+        }(),
         _pullProgress(materialId),
       ]);
     } on SyncFailure catch (error) {

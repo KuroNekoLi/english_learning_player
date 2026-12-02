@@ -11,6 +11,8 @@
 
 iCloud 來源中的每個 `.srt` 另以 `standaloneSubtitleFiles` 保存原始 bytes、來源 binding、完整相對路徑、SHA-256 和版本，不要求它能解析或配對到教材。其 outbox 與 Storage/Firestore manifest 獨立於 subtitle track；字幕工作優先於大型媒體工作。接收端重新整理目錄時拉取所有 SRT manifest，先驗證 UID、路徑、大小及 SHA-256，再寫入當前本機帳號的 Drift scope。修改同路徑檔案依 `revision`、`updatedAtMs`，最後以 SHA-256 字典序作穩定平手裁決；採較新版本，遠端副本不排回傳工作。來源 SRT 單檔上限 2 MiB，雲端不提供刪除；iCloud 源檔移除不會刪除已同步的 SRT。
 
+AI 學習教材依 WP-32.3.1 採固定 current Storage JSON 與 Firestore manifest，Owner 允許覆寫及刪除，Reader 唯讀；與音訊及字幕 hash-addressed objects 不同。字幕驗證後再啟用教材，hash 相同免重傳、未送本機選取受保護。SQLite v24 保留歷史與雲端觀察值；跨服務競爭與半完成寫入不啟用失配內容，依既有 outbox 重試。見 [交棒](agent/wp-32.3.1-mutable-learning-sync-handoff.md)。
+
 ## 2. 可靠性契約
 
 - 接收端比較教材 ID 與已快取的 SHA-256，已下載的教材收到同 ID 的新版媒體時會排入下載。新檔通過雜湊、大小、媒體類型及遠端當前版本檢查後，更新原教材的音訊引用。教材 ID、分類、續播與收藏沿用。待上傳的本機媒體受保護。

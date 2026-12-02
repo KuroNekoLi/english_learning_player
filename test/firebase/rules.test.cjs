@@ -580,7 +580,7 @@ test('word contexts are append-only, UID-scoped, and readable by the owner reade
   }));
 });
 
-test('learning manifests are immutable, parent-scoped, and owner/reader authorized', async () => {
+test('learning manifests allow owner overwrite/delete and retain parent scope', async () => {
   const owner = 'learning-rules-owner';
   const material = 'lesson';
   const id = 'd'.repeat(64);
@@ -609,11 +609,23 @@ test('learning manifests are immutable, parent-scoped, and owner/reader authoriz
   await assertFails(getDoc(doc(anonymous, path)));
   await assertFails(setDoc(doc(reader, path), manifest));
   await assertFails(setDoc(doc(other, path), manifest));
-  await assertFails(setDoc(doc(db, path), {...manifest, byteLength: 11}));
-  await assertFails(deleteDoc(doc(db, path)));
+  await assertSucceeds(setDoc(doc(db, path), {...manifest, byteLength: 11}));
+  const current = path.replace(id, 'current');
+  const currentManifest = {...manifest, storagePath: manifest.storagePath.replace(digest, 'current')};
+  const replacement = {...currentManifest, documentId: 'f'.repeat(64), sha256: 'a'.repeat(64), byteLength: 12};
+  await assertSucceeds(setDoc(doc(db, current), currentManifest));
+  await assertSucceeds(setDoc(doc(db, current), replacement));
+  assert.equal((await getDoc(doc(reader, current))).data().sha256, replacement.sha256);
+  for (const actor of [reader, other, anonymous]) {
+    await assertFails(setDoc(doc(actor, current), replacement));
+    await assertFails(deleteDoc(doc(actor, current)));
+  }
+  await assertFails(setDoc(doc(db, current), {...replacement, ownerId:'other'}));
+  await assertSucceeds(deleteDoc(doc(db, current)));
+  await assertSucceeds(deleteDoc(doc(db, path)));
 });
 
-test('learning objects enforce size, MIME, UID, and immutable bytes', async () => {
+test('learning objects enforce size, MIME, UID and owner overwrite/delete', async () => {
   const owner = 'learning-storage-owner';
   const bytes = Buffer.from('{"test":1}');
   const digest = createHash('sha256').update(bytes).digest('hex');
@@ -631,6 +643,18 @@ test('learning objects enforce size, MIME, UID, and immutable bytes', async () =
   await assertFails(getBytes(ref(other,path)));
   await assertFails(getBytes(ref(guest,path)));
   await assertFails(uploadBytes(ref(reader,path),bytes,metadata));
-  await assertFails(uploadBytes(ref(storage,path),Buffer.from('{"test":2}'),metadata));
-  await assertFails(deleteObject(ref(storage,path)));
+  const current = path.replace(digest, 'current');
+  const replacement = Buffer.from('{"test":2}');
+  const newDigest = createHash('sha256').update(replacement).digest('hex');
+  const newMetadata = {...metadata, customMetadata:{ownerId:owner, sha256:newDigest}};
+  await assertSucceeds(uploadBytes(ref(storage,current),bytes,metadata));
+  await assertSucceeds(uploadBytes(ref(storage,current),replacement,newMetadata));
+  assert.equal(Buffer.from(await getBytes(ref(reader,current))).toString(), replacement.toString());
+  for (const actor of [reader, other, guest]) {
+    await assertFails(uploadBytes(ref(actor,current),replacement,newMetadata));
+    await assertFails(deleteObject(ref(actor,current)));
+  }
+  await assertFails(uploadBytes(ref(storage,current),replacement,{...newMetadata,contentType:'text/plain'}));
+  await assertSucceeds(deleteObject(ref(storage,current)));
+  await assertSucceeds(deleteObject(ref(storage,path)));
 });

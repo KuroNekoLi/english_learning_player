@@ -37,6 +37,7 @@
 | WP-32.1 | Schema/字幕對齊 | 32.0,03 | portable schema、重組、anchor validator、fixture | T-LC-01/02；純 Dart |
 | WP-32.2 | Local repository | 32.1,28 | Drift migration、交易、Riverpod、查詢索引 | T-LC-03；帳號隔離 |
 | WP-32.3 | 匯入與同步 | 32.2,08,18 | 手動/資料夾 sidecar、outbox、Rules | T-LC-04；離線與 reader |
+| WP-32.3.1 | Mutable Cloud Sync | 32.3,18 | current 固定路徑、Owner 覆寫/刪除、SQLite v24、字幕先於教材 | T-LC-04 Emulator PASS；四平台正式實機待驗；[交棒](agent/wp-32.3.1-mutable-learning-sync-handoff.md) |
 | WP-32.4 | 單字與片語 UI | 32.2,19,20,22 | 學習面板、語境、字典/收藏 | T-LC-06；不覆寫字典 |
 | WP-32.5 | 文法與長難句 UI | 32.4 | 結構拆解與原句 | T-LC-06；分級篩選 |
 | WP-32.6 | 字幕及播放整合 | 32.3,32.5,04,05,20 | span 高亮、clip、精聽 | T-LC-05；WP-31 合併回歸 |

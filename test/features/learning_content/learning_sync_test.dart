@@ -273,6 +273,62 @@ void main() {
   });
 
   test(
+    'WP-32.3.1 current pointer protects unsent local edits and remote delete',
+    () async {
+      final first = await repo.publish('m', original());
+      final second = await repo.publish('m', revised());
+      Future<bool> allowed() async => true;
+      await repo.selectCloudCurrent('m', first.documentId, authorized: allowed);
+      expect((await repo.current('m'))!.revision.documentId, second.documentId);
+      final outbox = SqliteSyncOutbox(scope: scope, db: db);
+      final now = DateTime.fromMillisecondsSinceEpoch(1000);
+      final job = (await outbox.claimNext(scope.ownerId, now))!;
+      // No parallel lease for the same material, even with distinct revisions.
+      expect(await outbox.claimNext(scope.ownerId, now), isNull);
+      await outbox.complete(scope.ownerId, job.opId, now);
+      final other = (await outbox.claimNext(scope.ownerId, now))!;
+      await outbox.complete(scope.ownerId, other.opId, now);
+      await repo.selectCloudCurrent('m', first.documentId, authorized: allowed);
+      expect((await repo.current('m'))!.revision.documentId, first.documentId);
+      await repo.observeCloudCurrentMissing('m', authorized: allowed);
+      expect(await repo.current('m'), isNull);
+      expect((await repo.history('m')).length, 2);
+      expect(await count(db, 'learning_cloud_current'), 0);
+      final restored = await repo.publish('m', original());
+      expect(restored.isSelected, isTrue);
+      expect(await outbox.claimNext(scope.ownerId, now), isNotNull);
+    },
+  );
+
+  test(
+    'WP-32.3.1 v23 migration preserves current and creates observation table',
+    () async {
+      final dir = await Directory.systemTemp.createTemp('elp-v23-current-');
+      final file = File('${dir.path}/library.sqlite');
+      var disk = LocalDatabase(NativeDatabase(file));
+      addTearDown(() async {
+        await disk.close();
+        await dir.delete(recursive: true);
+      });
+      await seed(disk, scope, 'm');
+      var cache = SqliteLearningContentRepository(scope: scope, database: disk);
+      final doc = await cache.publish('m', original());
+      await disk.customStatement('DROP TABLE learning_cloud_current');
+      await disk.customStatement('PRAGMA user_version=23');
+      await disk.close();
+      disk = LocalDatabase(NativeDatabase(file));
+      cache = SqliteLearningContentRepository(scope: scope, database: disk);
+      expect((await cache.current('m'))!.revision.documentId, doc.documentId);
+      expect(await count(disk, 'learning_cloud_current'), 0);
+      expect(await count(disk, 'sync_outbox'), 1);
+      expect(
+        await disk.customSelect('PRAGMA foreign_key_check').get(),
+        isEmpty,
+      );
+    },
+  );
+
+  test(
     'T-LC-04 v19 upgrade backfills an existing local revision only once',
     () async {
       final dir = await Directory.systemTemp.createTemp('elp-learning-v19-');
@@ -299,7 +355,7 @@ void main() {
         (await disk.customSelect('PRAGMA user_version').getSingle()).read<int>(
           'user_version',
         ),
-        23,
+        24,
       );
       final upgraded = SqliteLearningContentRepository(
         scope: scope,

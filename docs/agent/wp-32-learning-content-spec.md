@@ -51,7 +51,7 @@ item: itemId, kind(vocabulary/expression/grammar/sentenceAnalysis), subtype, key
 ## 6. 本機及同步
 
 Drift account DB 為 App SSOT；sidecar 是匯入/匯出交換格式，不是第二套 UI SSOT。建議 learning_documents(owner, material, document/revision, hashes, selected track refs, status, payload), learning_items, learning_occurrences, learning_current, learning_progress/bookmarks（P1）。索引 owner+material/track/cue、owner+generationKey；交易發布與 foreign keys。Migration 使用合併時下一個 schema version，保留所有既有資料，fresh install 與 v18 升級均測，WP-31 合併後重跑。
-Sync metadata candidate users/{uid}/learningDocuments/{documentId}；私有 Storage content-addressed immutable object，先上傳/驗 hash 再發布 metadata，下載先驗證再交易入庫。以既有 outbox 風格添加 operation，stable opId/hash、重試/lease、雙裝置版本衝突保留候選，字幕先於教材有效定位（可保存 pending）。遠端 snapshot 不觸發 seek。所有路徑、owner、role 與 consent 都由已驗證 session 決定；reader 可下載、不可上傳/生成/改雲端。登入切換、撤回同意取消工作；同意前不可傳字幕。Firebase Rules/Emulator、Storage MIME/大小/雜湊測試；不自行部署或改計費。
+WP-32.3.1 已核准並實作 mutable cloud current：Firestore users/{uid}/materials/{materialId}/learningDocuments/current；Storage users/{uid}/learning/{materialId}/current。JSON canonical identity/sha256/size、owner、consent、source anchors 驗證，字幕先於教材；相同 hash 免重傳，Owner 覆寫/刪除，Reader 唯讀。遠端 current 生效但未送本機修改優先，SQLite v24 保存最後觀察值以偵測刪除；本機 immutable history 保留。舊雲端 hash path 不 fallback。跨服務非原子、衝突重試與平台限制見 [WP-32.3.1 交棒](wp-32.3.1-mutable-learning-sync-handoff.md)。
 本機 DB 不混入媒體 cache 清除；來源消失不刪個人收藏；明確教材刪除遵循既有 tombstone/policy，雲端 GC 另議。同步 transport 不使用永久公開 URL。
 
 ## 7. UI / Playback integration

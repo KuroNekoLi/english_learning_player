@@ -204,8 +204,18 @@ final class SqliteLearningContentRepository
             'document',
           );
         }
-        if (remote && selectIfEmpty && await _row(materialId) == null) {
+        if (await _row(materialId) == null && (!remote || selectIfEmpty)) {
           await _point(materialId, id);
+          if (!remote) {
+            await LearningOutboxEntry.enqueue(
+              db: _db,
+              ownerId: ownerId,
+              materialId: materialId,
+              documentId: id,
+              nowMs: _nowMs(),
+              newIntent: true,
+            );
+          }
         }
         if (remote) {
           await _clearPending(materialId, id);
@@ -414,6 +424,103 @@ final class SqliteLearningContentRepository
     await _requireRemoteConsent(authorized);
   });
 
+  // Only unsent edits to the selected revision defer a cloud overwrite.
+  Future<bool> _hasSelectedLocalEdit(String materialId) async {
+    final rows = await _select(
+      r"""
+      SELECT 1 FROM sync_outbox j JOIN learning_current c
+        ON c.owner_id=j.owner_id AND c.material_id=j.entity_id
+      WHERE j.owner_id=? AND j.entity_id=? AND j.entity_type='learning'
+        AND j.state!='completed'
+        AND json_extract(j.payload_json,'$.documentId')=c.document_id
+      LIMIT 1
+    """,
+      [ownerId, materialId],
+    );
+    return rows.isNotEmpty;
+  }
+
+  Future<void> _recordCloudCurrent(String materialId, String documentId) =>
+      _db.customStatement(
+        """
+        INSERT INTO learning_cloud_current(owner_id,material_id,document_id)
+        VALUES (?,?,?) ON CONFLICT(owner_id,material_id)
+        DO UPDATE SET document_id=excluded.document_id
+      """,
+        [ownerId, materialId, documentId],
+      );
+
+  Future<void> recordPublishedCurrent(
+    String materialId,
+    String documentId, {
+    required Future<bool> Function() authorized,
+  }) => _transaction(() async {
+    await _requireRemoteConsent(authorized);
+    await _recordCloudCurrent(materialId, documentId);
+    await _requireRemoteConsent(authorized);
+  });
+
+  /// Apply only verified current payloads, never enqueue a cloud pull.
+  Future<void> selectCloudCurrent(
+    String materialId,
+    String documentId, {
+    required Future<bool> Function() authorized,
+  }) => _transaction(() async {
+    await _requireRemoteConsent(authorized);
+    final row = await _row(materialId, documentId: documentId);
+    if (row == null || !(await _snapshot(row)).canLocate) {
+      throw const LearningValidationException('regenerate', 'source');
+    }
+    if (!await _hasSelectedLocalEdit(materialId) &&
+        (await _row(materialId))?.read<String>('document_id') != documentId) {
+      await _point(materialId, documentId);
+    }
+    await _recordCloudCurrent(materialId, documentId);
+    await _db.customStatement(
+      'DELETE FROM learning_remote_pending WHERE owner_id=? AND material_id=?',
+      [ownerId, materialId],
+    );
+    _db.notifyUpdates({const TableUpdate('learning_remote_pending')});
+    await _requireRemoteConsent(authorized);
+  });
+
+  /// A missing current manifest is a deletion only when previously observed.
+  /// Keep local history and never remove an unsent local selection.
+  Future<void> observeCloudCurrentMissing(
+    String materialId, {
+    required Future<bool> Function() authorized,
+    bool explicitDelete = false,
+  }) => _transaction(() async {
+    await _requireRemoteConsent(authorized);
+    final known = await _select(
+      'SELECT document_id FROM learning_cloud_current WHERE owner_id=? AND material_id=?',
+      [ownerId, materialId],
+    );
+    final row = await _row(materialId);
+    if (explicitDelete ||
+        (known.isNotEmpty &&
+            row != null &&
+            row.read<String>('document_id') ==
+                known.single.read<String>('document_id') &&
+            !await _hasSelectedLocalEdit(materialId))) {
+      await _db.customStatement(
+        'DELETE FROM learning_current WHERE owner_id=? AND material_id=?',
+        [ownerId, materialId],
+      );
+      _db.notifyUpdates({const TableUpdate('learning_current')});
+    }
+    await _db.customStatement(
+      'DELETE FROM learning_cloud_current WHERE owner_id=? AND material_id=?',
+      [ownerId, materialId],
+    );
+    await _db.customStatement(
+      'DELETE FROM learning_remote_pending WHERE owner_id=? AND material_id=?',
+      [ownerId, materialId],
+    );
+    _db.notifyUpdates({const TableUpdate('learning_remote_pending')});
+    await _requireRemoteConsent(authorized);
+  });
+
   /// Immutable exported bytes, even if the current subtitle changed.
   Future<List<int>?> exportRevision(String materialId, String documentId) =>
       _transaction(() async {
@@ -431,20 +538,29 @@ final class SqliteLearningContentRepository
       });
 
   @override
-  Future<LearningRevision> activate(String materialId, String documentId) =>
-      _transaction(() async {
-        final row = await _row(materialId, documentId: documentId);
-        if (row == null) throw StateError('Unknown learning revision.');
-        final snapshot = await _snapshot(row);
-        if (!snapshot.canLocate) {
-          throw LearningValidationException(
-            snapshot.availability.name,
-            'source',
-          );
-        }
-        await _point(materialId, documentId);
-        return _revision((await _row(materialId))!);
-      }, write: true);
+  Future<LearningRevision> activate(
+    String materialId,
+    String documentId,
+  ) => _transaction(() async {
+    final row = await _row(materialId, documentId: documentId);
+    if (row == null) throw StateError('Unknown learning revision.');
+    final snapshot = await _snapshot(row);
+    if (!snapshot.canLocate) {
+      throw LearningValidationException(snapshot.availability.name, 'source');
+    }
+    if ((await _row(materialId))?.read<String>('document_id') != documentId) {
+      await _point(materialId, documentId);
+      await LearningOutboxEntry.enqueue(
+        db: _db,
+        ownerId: ownerId,
+        materialId: materialId,
+        documentId: documentId,
+        nowMs: _nowMs(),
+        newIntent: true,
+      );
+    }
+    return _revision((await _row(materialId))!);
+  }, write: true);
 
   Future<LearningContentSnapshot> _snapshot(QueryRow row) async {
     final revision = _revision(row);

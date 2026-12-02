@@ -61,6 +61,7 @@
 - [WP-32.1 實作交棒](agent/wp-32.1-learning-content-handoff.md)：實際 v1 契約、24 項新增測試及全專案回歸結果。
 - [WP-32.2 持久化交棒](agent/wp-32.2-learning-persistence-handoff.md)：schema v19、Repository、版本與索引、16 項新增測試及回歸。
 - [WP-32.3 匯入與同步交棒](agent/wp-32.3-learning-import-sync-handoff.md)：schema v20、手動／資料夾匯入、durable outbox、Firebase Rules／Emulator、待驗證教材與版本選擇。
+- [WP-32.3.1 Mutable Cloud Sync 交棒](agent/wp-32.3.1-mutable-learning-sync-handoff.md)：固定 current、Owner 覆寫／刪除、SQLite v24、Emulator 與正式 Rules 唯讀驗證。
 - [WP-32.4 單字與片語 UI 交棒](agent/wp-32.4-learning-notes-ui-handoff.md)：Learning Notes、字典整合、44 項新增測試與 Golden。
 - [WP-32.5 文法與長難句 UI 交棒](agent/wp-32.5-grammar-sentence-ui-handoff.md)：四分類、手動 CEFR 篩選、原句與分析、7 項新增測試與 Golden。
 - [WP-32.6 字幕高亮與原音整合交棒](agent/wp-32.6-playback-integration-handoff.md)：validated index、clip lifecycle、17 項新增測試。

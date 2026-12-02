@@ -135,6 +135,12 @@ final class SqliteSyncOutbox implements SyncOutbox {
             OR job.entity_type = 'standaloneSubtitle'
             OR (job.entity_type = 'learning'
               AND NOT EXISTS (
+                SELECT 1 FROM sync_outbox AS peer
+                WHERE peer.owner_id=job.owner_id AND peer.entity_id=job.entity_id
+                  AND peer.entity_type='learning' AND peer.state='leased'
+                  AND peer.lease_until_ms > ?3 AND peer.op_id != job.op_id
+              )
+              AND NOT EXISTS (
                 SELECT 1 FROM sync_outbox AS parent
                 WHERE parent.owner_id = job.owner_id AND parent.entity_id = job.entity_id
                   AND parent.entity_type IN ('material','subtitle')

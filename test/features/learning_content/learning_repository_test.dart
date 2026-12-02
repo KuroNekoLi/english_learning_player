@@ -453,7 +453,7 @@ void main() {
       (await disk.customSelect('PRAGMA user_version').getSingle()).read<int>(
         'user_version',
       ),
-      23,
+      24,
     );
     final revision = await migrated.publish('disk', original());
     await disk.close();

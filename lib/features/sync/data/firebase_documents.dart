@@ -154,6 +154,44 @@ final class FirebaseDocuments {
     await http.read(response).drain<void>();
   }
 
+  Future<void> deleteVersionedDocument(
+    String uid,
+    List<String> path,
+    String updateTime,
+  ) async {
+    _requireOwner(uid, path);
+    final root = endpoint.firestore(const []);
+    final response = await http.send(
+      'POST',
+      root.replace(
+        pathSegments: [
+          ...root.pathSegments.take(root.pathSegments.length - 1),
+          'documents:commit',
+        ],
+      ),
+      authorization: () async => 'Bearer ${await _authToken()}',
+      contentType: 'application/json',
+      bytes: FirebaseHttp.encode({
+        'writes': [
+          {
+            'delete': [...root.pathSegments.skip(1), ...path].join('/'),
+            'currentDocument': {'updateTime': updateTime},
+          },
+        ],
+      }),
+    );
+    if (response.statusCode == 400) {
+      final error = (await http.json(response))['error'];
+      final conflict = error is Map && error['status'] == 'FAILED_PRECONDITION';
+      throw SyncFailure(
+        conflict ? SyncFailureKind.transient : SyncFailureKind.invalidData,
+        conflict ? 'learning_delete_conflict' : 'firebase_http_400',
+      );
+    }
+    await http.requireSuccess(response);
+    await http.read(response).drain<void>();
+  }
+
   static void _requireOwner(String uid, List<String> path) {
     if (path.length < 3 ||
         path[0] != 'users' ||

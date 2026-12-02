@@ -21,7 +21,7 @@ import '../learning_content/learning_repository_test.dart'
 
 void main() {
   driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
-  test('T-LC-04 emulator: immutable learning upload, retry, pending, and two-device version safety', () async {
+  test('T-LC-04 emulator: mutable current upload, retry, pending, overwrite and deletion', () async {
     final endpoint = FirebaseEndpoint(
       project: 'demo-english-learning-player',
       bucket: 'demo-english-learning-player.appspot.com',
@@ -151,11 +151,15 @@ void main() {
     );
     final second = await a.publish(materialId, revised());
     await syncA.publish(materialId, second.documentId);
+    await syncA.publish(
+      materialId,
+      first.documentId,
+    ); // stale job must be a no-op
     expect((await syncB.download(materialId)).cached, 1);
     expect((await b.history(materialId)).length, 2);
     expect(
       (await b.current(materialId))!.revision.documentId,
-      first.documentId,
+      second.documentId,
     );
     expect(await count(dbB, 'sync_outbox'), 0);
     expect((await syncB.download(materialId)).cached, 0);
@@ -171,11 +175,45 @@ void main() {
       consent: consent,
       readOnly: false,
     );
-    expect((await syncC.download(materialId)).cached, 2);
+    expect((await syncC.download(materialId)).cached, 1);
     expect(
       (await c.current(materialId))!.revision.documentId,
       second.documentId,
     );
+    expect(failing.learningUploads, 2);
+    expect((await documents.listDocuments(uid, collection)).length, 1);
+    expect(
+      (await documents.readDocument(uid, [
+        ...collection,
+        'current',
+      ]))!['documentId'],
+      second.documentId,
+    );
+    final readerTransport = FirebaseLearningSync(
+      uid: uid,
+      documents: documents,
+      objects: FirebaseStorageObjects(endpoint, receiver, http),
+      repository: b,
+      consent: consent,
+      readOnly: true,
+    );
+    await expectLater(
+      readerTransport.deleteCurrent(materialId),
+      throwsA(
+        isA<SyncFailure>().having((e) => e.code, 'code', 'learning_read_only'),
+      ),
+    );
+    await expectLater(
+      readerTransport.publish(materialId, second.documentId),
+      throwsA(
+        isA<SyncFailure>().having((e) => e.code, 'code', 'learning_read_only'),
+      ),
+    );
+    await syncA.deleteCurrent(materialId);
+    await syncB.download(materialId);
+    expect(await b.current(materialId), isNull);
+    expect((await b.history(materialId)).length, 2);
+    expect(await documents.listDocuments(uid, collection), isEmpty);
     consent.enabled = false;
     await expectLater(
       syncB.download(materialId),
@@ -208,8 +246,8 @@ final class _FailOnceManifestHttp extends FirebaseHttp {
       learningUploads++;
     }
     if (_fail &&
-        method == 'PATCH' &&
-        uri.pathSegments.contains('learningDocuments')) {
+        method == 'POST' &&
+        uri.pathSegments.last == 'documents:commit') {
       _fail = false;
       return FirebaseResponse(503, Stream.value(utf8.encode('{}')));
     }

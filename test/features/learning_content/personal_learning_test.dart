@@ -371,7 +371,7 @@ void main() {
       (await db.customSelect('PRAGMA user_version').getSingle()).read<int>(
         'user_version',
       ),
-      23,
+      24,
     );
     expect(await count(db, 'materials'), 1);
     expect(await count(db, 'learning_documents'), 1);
@@ -454,7 +454,7 @@ void main() {
           (await db.customSelect('PRAGMA user_version').getSingle()).read<int>(
             'user_version',
           ),
-          23,
+          24,
         );
         expect(await count(db, 'materials'), 1);
         for (final table in [

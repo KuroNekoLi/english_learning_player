@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:crypto/crypto.dart';
+import 'package:uuid/uuid.dart';
 
 import '../db/local_database.dart';
 
@@ -11,13 +12,16 @@ final class LearningOutboxEntry {
     required String materialId,
     required String documentId,
     required int nowMs,
+    bool newIntent = false,
   }) async {
     final payload = jsonEncode({
       'schemaVersion': 1,
       'materialId': materialId,
       'documentId': documentId,
     });
-    final opId = 'learning-${sha256.convert(utf8.encode(payload)).toString()}';
+    final opId = newIntent
+        ? 'learning-${const Uuid().v4()}'
+        : 'learning-${sha256.convert(utf8.encode(payload)).toString()}';
     await db.customStatement(
       '''
       INSERT OR IGNORE INTO sync_outbox

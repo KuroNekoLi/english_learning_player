@@ -11,7 +11,7 @@ class LocalDatabase extends GeneratedDatabase {
   LocalDatabase(super.executor);
 
   @override
-  int get schemaVersion => 23;
+  int get schemaVersion => 24;
 
   @override
   Iterable<TableInfo<Table, Object?>> get allSchemaEntities => const [];
@@ -90,6 +90,7 @@ class LocalDatabase extends GeneratedDatabase {
       await _createCloudCatalogSchema();
       await _createLearningContentSchema();
       await _createLearningPendingSchema();
+      await _createLearningCloudCurrentSchema();
       await _createPersonalLearningSchema();
     },
     onUpgrade: (migrator, from, to) async {
@@ -149,6 +150,7 @@ class LocalDatabase extends GeneratedDatabase {
           }
         });
       }
+      if (from < 24) await _createLearningCloudCurrentSchema();
     },
     beforeOpen: (details) async {
       await customStatement('PRAGMA foreign_keys = ON');
@@ -176,6 +178,18 @@ class LocalDatabase extends GeneratedDatabase {
         updated_at_ms INTEGER NOT NULL,
         PRIMARY KEY(owner_id,material_id,item_id),
         CHECK(kind <> 'vocabulary' OR saved=0)
+      )
+    """);
+  }
+
+  Future<void> _createLearningCloudCurrentSchema() async {
+    await customStatement("""
+      CREATE TABLE IF NOT EXISTS learning_cloud_current (
+        owner_id TEXT NOT NULL, material_id TEXT NOT NULL,
+        document_id TEXT NOT NULL CHECK(length(document_id)=64),
+        PRIMARY KEY(owner_id,material_id),
+        FOREIGN KEY(owner_id,material_id) REFERENCES materials(owner_id,id)
+          ON DELETE CASCADE
       )
     """);
   }
