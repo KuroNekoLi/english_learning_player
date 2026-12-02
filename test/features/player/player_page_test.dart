@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:english_learning_player/features/player/widgets/subtitle_cue_card.dart';
 import 'package:english_learning_player/features/learning_content/domain/personal_learning.dart';
 import 'package:english_learning_player/features/learning_content/personal_learning_view_model.dart';
@@ -64,6 +66,7 @@ void main() {
   late Widget Function({TextScaler textScaler, ThemeMode themeMode}) buildApp;
   var enableLearningNotes = false;
   LearningPlaybackIndex? learningIndex;
+  Completer<LearningPlaybackIndex?>? pendingIndexRefresh;
   LearningNotesState learningNotes = const LearningNotesState();
   int indexLoads = 0;
   int clipRequests = 0;
@@ -71,6 +74,7 @@ void main() {
   setUp(() {
     enableLearningNotes = false;
     learningIndex = null;
+    pendingIndexRefresh = null;
     learningNotes = const LearningNotesState();
     indexLoads = 0;
     clipRequests = 0;
@@ -131,6 +135,9 @@ void main() {
               accountScopeProvider.overrideWithValue(AccountScope('owner-1')),
               learningPlaybackIndexProvider.overrideWith((ref, key) async {
                 indexLoads++;
+                if (indexLoads > 1 && pendingIndexRefresh != null) {
+                  return pendingIndexRefresh!.future;
+                }
                 return learningIndex;
               }),
               learningClipRangeProvider.overrideWithValue((
@@ -256,6 +263,45 @@ void main() {
     }
     await tester.pumpAndSettle();
   }
+
+  testWidgets(
+    'learning highlights remain visible while the playback index refreshes',
+    (tester) async {
+      await loadLearningFixture(tester);
+
+      final cueFinder = find.text('Dr. Lee will come');
+      TextSpan underlinedSpan() {
+        final text = tester.widget<Text>(cueFinder);
+        return (text.textSpan! as TextSpan).children!
+            .whereType<TextSpan>()
+            .firstWhere(
+              (span) => span.style?.decoration == TextDecoration.underline,
+            );
+      }
+
+      expect(underlinedSpan().text, isNotEmpty);
+      final request = (
+        ownerId: material.ownerId,
+        cloudUid: 'owner-1',
+        materialId: material.id,
+        english: tracks.singleWhere((track) => track.languageTag == 'en'),
+        chinese: tracks.singleWhere((track) => track.languageTag == 'zh-TW'),
+      );
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(PlayerPage)),
+      );
+      pendingIndexRefresh = Completer<LearningPlaybackIndex?>();
+      container.invalidate(learningPlaybackIndexProvider(request));
+      await tester.pump();
+
+      expect(indexLoads, 2);
+      expect(underlinedSpan().text, isNotEmpty);
+
+      pendingIndexRefresh!.complete(learningIndex);
+      await tester.pumpAndSettle();
+      expect(underlinedSpan().text, isNotEmpty);
+    },
+  );
 
   testWidgets(
     'T-LC-05 highlighted cross-cue expression opens exact note, dictionary and clip restore coexist',
