@@ -244,8 +244,8 @@ final class _LearningNotesPageState extends ConsumerState<LearningNotesPage> {
             ? ref
                   .watch(learningNotesProvider(_request))
                   .when(
-                    skipLoadingOnRefresh: false,
-                    skipLoadingOnReload: false,
+                    skipLoadingOnRefresh: true,
+                    skipLoadingOnReload: true,
                     loading: () => const Center(
                       child: CircularProgressIndicator(
                         semanticsLabel: '載入學習教材',

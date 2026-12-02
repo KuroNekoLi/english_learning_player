@@ -238,6 +238,7 @@ void main() {
     bool reader = false,
     bool fail = false,
     bool pendingLoad = false,
+    Completer<LearningNotesState>? refreshLoad,
     PersonalLearningSnapshot? personal,
     PersonalLearningActions? personalActions,
   }) => ProviderScope(
@@ -251,6 +252,7 @@ void main() {
         personalLearningActionsProvider.overrideWithValue(personalActions),
       learningNotesProvider.overrideWith((ref, key) async {
         loads++;
+        if (refreshLoad != null && loads > 1) return refreshLoad.future;
         if (fail) throw StateError('offline');
         if (pendingLoad) return Completer<LearningNotesState>().future;
         if (key.documentId != null) {
@@ -333,6 +335,39 @@ void main() {
       expect(dictionary.calls, 0);
     },
   );
+
+  testWidgets('T-LC-06 keeps notes visible while content refreshes', (
+    tester,
+  ) async {
+    final refreshLoad = Completer<LearningNotesState>();
+    await tester.pumpWidget(app(refreshLoad: refreshLoad));
+    await tester.pumpAndSettle();
+    expect(find.text('scrutiny'), findsOneWidget);
+
+    await tester.tap(find.byTooltip('重新載入教材'));
+    await tester.pump();
+    await tester.pump();
+
+    expect(find.byType(CircularProgressIndicator), findsNothing);
+    expect(find.text('scrutiny'), findsOneWidget);
+
+    refreshLoad.complete(data());
+    await tester.pumpAndSettle();
+    expect(find.text('scrutiny'), findsOneWidget);
+    expect(loads, 2);
+  });
+
+  testWidgets('T-LC-06 shows progress during the initial content load', (
+    tester,
+  ) async {
+    await tester.pumpWidget(app(pendingLoad: true));
+    await tester.pump();
+
+    expect(find.byType(CircularProgressIndicator), findsOneWidget);
+    expect(find.text('scrutiny'), findsNothing);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
 
   testWidgets(
     'T-LC-06 expands authentic context, generated examples and dictionary save uses real word',
