@@ -203,7 +203,7 @@ abstract interface class SyncOutbox {
   );
 }
 
-enum SyncOperationKind { material, subtitle, standaloneSubtitle }
+enum SyncOperationKind { material, subtitle, standaloneSubtitle, learning }
 
 final class SyncOperation {
   const SyncOperation({

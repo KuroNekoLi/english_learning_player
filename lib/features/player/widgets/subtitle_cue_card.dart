@@ -10,6 +10,7 @@ import '../../subtitles/domain/subtitle_time.dart';
 import '../../subtitles/domain/subtitle_timeline.dart';
 import 'playback_time_label.dart';
 import '../subtitle_style.dart';
+import '../../learning_content/domain/learning_playback_index.dart';
 
 final class SubtitleCueCard extends StatelessWidget {
   const SubtitleCueCard({
@@ -29,6 +30,8 @@ final class SubtitleCueCard extends StatelessWidget {
     required this.onPlay,
     required this.onBookmark,
     this.dictionaryLookup,
+    this.learningHighlights = const [],
+    this.onLearningTap,
   });
 
   final SubtitleLine line;
@@ -46,6 +49,8 @@ final class SubtitleCueCard extends StatelessWidget {
   final VoidCallback onPlay;
   final VoidCallback onBookmark;
   final DictionaryLookupCoordinator? dictionaryLookup;
+  final List<LearningHighlight> learningHighlights;
+  final ValueChanged<LearningHighlight>? onLearningTap;
 
   @override
   Widget build(BuildContext context) {
@@ -139,6 +144,9 @@ final class SubtitleCueCard extends StatelessWidget {
                                   .trim(),
                               coordinator: dictionaryLookup,
                               savedWords: savedWords,
+                              learningHighlights: learningHighlights,
+                              onLearningTap: onLearningTap,
+                              onPlainTap: onPlay,
                               originalContext: originalContext,
                               style: EditorialTypography.english(
                                 context,
@@ -197,6 +205,24 @@ final class SubtitleCueCard extends StatelessWidget {
                                 ? Icons.visibility_off_outlined
                                 : Icons.translate_rounded,
                           ),
+                        ),
+                      if (showEnglish &&
+                          learningHighlights.isNotEmpty &&
+                          onLearningTap != null)
+                        PopupMenuButton<LearningHighlight>(
+                          tooltip: '本句學習重點',
+                          icon: const Icon(
+                            Icons.auto_stories_outlined,
+                            size: 20,
+                          ),
+                          onSelected: onLearningTap,
+                          itemBuilder: (_) => [
+                            for (final h in {
+                              for (final h in learningHighlights)
+                                (h.itemId, h.occurrenceIndex): h,
+                            }.values)
+                              PopupMenuItem(value: h, child: Text(h.label)),
+                          ],
                         ),
                       if (active)
                         IconButton(

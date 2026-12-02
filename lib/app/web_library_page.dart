@@ -47,6 +47,7 @@ final class _WebLibraryPageState extends ConsumerState<WebLibraryPage> {
       final message =
           '音訊 ${result.importedMaterials.length} 個、'
           '字幕 ${result.subtitlesImported} 條；'
+          '學習教材 ${result.learningImported}、未配對 ${result.unmatchedLearning}、失敗 ${result.learningFailures}；'
           '失敗 ${result.audioFailures + result.subtitleFailures}、'
           '未配對 SRT ${result.unmatchedSubtitles}、'
           '歧義 ${result.ambiguousSubtitles}。';

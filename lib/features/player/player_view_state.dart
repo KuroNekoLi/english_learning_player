@@ -18,6 +18,7 @@ final class PlayerViewState {
     this.subtitleTracks = const [],
     this.errorMessage,
     this.isCurrentCueBookmarked = false,
+    this.learningClipKey,
   });
 
   final PlayerLoadStatus status;
@@ -30,6 +31,7 @@ final class PlayerViewState {
   final List<SubtitleTrack> subtitleTracks;
   final String? errorMessage;
   final bool isCurrentCueBookmarked;
+  final String? learningClipKey;
 
   bool get isLoading => status == PlayerLoadStatus.loading;
   bool get isReady => status == PlayerLoadStatus.ready;
@@ -48,8 +50,13 @@ final class PlayerViewState {
     bool clearEnglishTrack = false,
     bool clearError = false,
     bool? isCurrentCueBookmarked,
+    String? learningClipKey,
+    bool clearLearningClip = false,
   }) => PlayerViewState(
     status: status ?? this.status,
+    learningClipKey: clearLearningClip
+        ? null
+        : learningClipKey ?? this.learningClipKey,
     material: material ?? this.material,
     playback: playback ?? this.playback,
     learning: clearLearning ? null : learning ?? this.learning,

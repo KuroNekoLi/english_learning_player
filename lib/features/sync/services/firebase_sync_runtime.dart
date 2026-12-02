@@ -11,6 +11,7 @@ import '../data/firebase_material_transport.dart';
 import '../data/firebase_library_sync.dart';
 import '../data/firebase_progress_transport.dart';
 import '../data/firebase_subtitle_sync.dart';
+import '../data/firebase_learning_sync.dart';
 import '../data/firebase_standalone_subtitle_sync.dart';
 import 'cloud_material_download_service.dart';
 import 'cloud_sync_coordinator.dart';
@@ -29,6 +30,7 @@ final class FirebaseSyncRuntime {
     required this.consent,
     required this.repository,
     required this.subtitles,
+    this.learning,
     this.standaloneSubtitles,
     required this.progress,
     required this.progressTransport,
@@ -48,13 +50,45 @@ final class FirebaseSyncRuntime {
   final SyncConsentProvider consent;
   final SqliteMaterialRepository repository;
   final FirebaseSubtitleSync subtitles;
+  final FirebaseLearningSync? learning;
   final FirebaseStandaloneSubtitleSync? standaloneSubtitles;
   final ProgressRepository progress;
   final FirebaseProgressTransport? progressTransport;
   final ProgressSyncCoordinator? progressCoordinator;
 
+  int _learningPending = 0;
+  int _learningInvalid = 0;
+  bool _learningUnavailable = false;
+
+  String? get learningStatus {
+    if (_learningUnavailable) return '學習教材同步暫時無法使用，其他同步不受影響。';
+    if (_learningPending + _learningInvalid == 0) return null;
+    return '學習教材待驗證 $_learningPending 份、無效 $_learningInvalid 份。';
+  }
+
+  Future<void> _pullLearning(String materialId) async {
+    final service = learning;
+    if (service == null || _learningUnavailable) return;
+    try {
+      final report = await service.download(materialId);
+      _learningPending += report.pending;
+      _learningInvalid += report.invalid;
+    } on SyncFailure catch (error) {
+      if (error.kind == SyncFailureKind.unauthenticated ||
+          error.code == 'consent_required') {
+        rethrow;
+      }
+      // A not-yet-deployed learning rule or temporary transfer error must
+      // not prevent existing audio/subtitle/progress synchronization.
+      _learningUnavailable = true;
+    }
+  }
+
   Future<List<CloudMaterialMetadata>> refresh() async {
     await _checkConsent();
+    _learningPending = 0;
+    _learningInvalid = 0;
+    _learningUnavailable = false;
     await library?.pull();
     await standaloneSubtitles?.downloadAll();
     final rawCatalog = await transport.listMaterials(uid);
@@ -69,6 +103,7 @@ final class FirebaseSyncRuntime {
       if (!authored.contains(item.materialId)) {
         await subtitles.download(item.materialId);
       }
+      await _pullLearning(item.materialId);
       await _pullProgress(item.materialId);
     }
     return catalog;
@@ -92,6 +127,7 @@ final class FirebaseSyncRuntime {
     );
     if (await isMaterialDeleted(metadata.materialId)) return;
     await subtitles.download(metadata.materialId);
+    await _pullLearning(metadata.materialId);
     await _pullProgress(metadata.materialId);
   }
 

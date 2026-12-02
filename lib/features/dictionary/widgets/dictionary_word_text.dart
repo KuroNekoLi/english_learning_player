@@ -6,6 +6,7 @@ import 'package:flutter/rendering.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'dictionary_lookup_panel.dart';
+import '../../learning_content/domain/learning_playback_index.dart';
 import '../domain/original_word_context.dart';
 
 /// The transcript shares one coordinator so only one cue can open a popup.
@@ -37,6 +38,9 @@ final class DictionaryWordText extends StatefulWidget {
     this.coordinator,
     this.originalContext,
     this.savedWords = const {},
+    this.learningHighlights = const [],
+    this.onLearningTap,
+    this.onPlainTap,
   });
 
   final String text;
@@ -44,6 +48,9 @@ final class DictionaryWordText extends StatefulWidget {
   final DictionaryLookupCoordinator? coordinator;
   final OriginalWordContext? originalContext;
   final Set<String> savedWords;
+  final List<LearningHighlight> learningHighlights;
+  final ValueChanged<LearningHighlight>? onLearningTap;
+  final VoidCallback? onPlainTap;
 
   @override
   State<DictionaryWordText> createState() => _DictionaryWordTextState();
@@ -64,7 +71,9 @@ final class _DictionaryWordTextState extends State<DictionaryWordText> {
   @override
   void didUpdateWidget(DictionaryWordText oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.text != widget.text) {
+    if (oldWidget.text != widget.text ||
+        oldWidget.originalContext?.materialId !=
+            widget.originalContext?.materialId) {
       final previous = _selected;
       _cancelHover();
       if (previous != null) {
@@ -170,42 +179,94 @@ final class _DictionaryWordTextState extends State<DictionaryWordText> {
     _portal.hide();
   }
 
+  LearningHighlight? _learningAt(Offset globalPosition) {
+    final box = _paragraph.currentContext?.findRenderObject();
+    if (box is! RenderParagraph || !box.hasSize) return null;
+    final position = box.globalToLocal(globalPosition);
+    for (final h in widget.learningHighlights) {
+      if (box
+          .getBoxesForSelection(
+            TextSelection(baseOffset: h.start, extentOffset: h.end),
+          )
+          .any((r) => r.toRect().contains(position))) {
+        return h;
+      }
+    }
+    return null;
+  }
+
   @override
   Widget build(BuildContext context) {
     final children = <TextSpan>[];
-    var cursor = 0;
-    for (final match in _words.allMatches(widget.text)) {
-      if (match.start > cursor) {
-        children.add(
-          TextSpan(text: widget.text.substring(cursor, match.start)),
-        );
+    final words = _words.allMatches(widget.text).toList();
+    final highlights =
+        widget.learningHighlights
+            .where(
+              (h) =>
+                  h.start >= 0 &&
+                  h.end <= widget.text.length &&
+                  h.start < h.end,
+            )
+            .toList()
+          ..sort((a, b) => a.start.compareTo(b.start));
+    final points = {
+      0,
+      widget.text.length,
+      for (final w in words) ...[w.start, w.end],
+      for (final h in highlights) ...[h.start, h.end],
+    }.toList()..sort();
+    final colors = Theme.of(context).colorScheme;
+    var wordIndex = 0, highlightIndex = 0;
+    for (var i = 0; i + 1 < points.length; i++) {
+      final start = points[i], end = points[i + 1];
+      while (wordIndex < words.length && words[wordIndex].end <= start) {
+        wordIndex++;
       }
+      while (highlightIndex < highlights.length &&
+          highlights[highlightIndex].end <= start) {
+        highlightIndex++;
+      }
+      final word =
+          wordIndex < words.length &&
+              words[wordIndex].start <= start &&
+              words[wordIndex].end >= end
+          ? words[wordIndex]
+          : null;
+      final h =
+          highlightIndex < highlights.length &&
+              highlights[highlightIndex].start <= start &&
+              highlights[highlightIndex].end >= end
+          ? highlights[highlightIndex]
+          : null;
+      final saved =
+          word != null &&
+          widget.savedWords.contains(
+            word.group(0)!.toLowerCase().replaceAll('’', "'"),
+          );
+      final selected = word != null && word.start == _selected?.start;
       children.add(
         TextSpan(
-          text: match.group(0),
-          style: match.start == _selected?.start
+          text: widget.text.substring(start, end),
+          style: selected
               ? TextStyle(
-                  backgroundColor: Theme.of(context)
-                      .colorScheme
-                      .primaryContainer,
+                  backgroundColor: colors.primaryContainer,
                   decoration: TextDecoration.underline,
                 )
-              : widget.savedWords.contains(
-                  match.group(0)!.toLowerCase().replaceAll('’', "'"),
-                )
+              : saved
               ? TextStyle(
-                  backgroundColor: Theme.of(context)
-                      .colorScheme
-                      .tertiaryContainer,
-                  color: Theme.of(context).colorScheme.onTertiaryContainer,
+                  backgroundColor: colors.tertiaryContainer,
+                  color: colors.onTertiaryContainer,
+                  decoration: h != null ? TextDecoration.underline : null,
+                )
+              : h != null
+              ? TextStyle(
+                  decoration: TextDecoration.underline,
+                  decorationColor: colors.primary,
+                  decorationThickness: 2,
                 )
               : null,
         ),
       );
-      cursor = match.end;
-    }
-    if (cursor < widget.text.length) {
-      children.add(TextSpan(text: widget.text.substring(cursor)));
     }
     return OverlayPortal(
       controller: _portal,
@@ -219,6 +280,18 @@ final class _DictionaryWordTextState extends State<DictionaryWordText> {
         },
         child: GestureDetector(
           behavior: HitTestBehavior.opaque,
+          onTapUp:
+              widget.learningHighlights.isEmpty || widget.onLearningTap == null
+              ? null
+              : (event) {
+                  final target = _learningAt(event.globalPosition);
+                  if (target == null) {
+                    widget.onPlainTap?.call();
+                    return;
+                  }
+                  _hide();
+                  widget.onLearningTap?.call(target);
+                },
           onLongPressStart: (event) {
             final target = _targetAt(event.globalPosition);
             if (target != null) _show(target, pinned: true);

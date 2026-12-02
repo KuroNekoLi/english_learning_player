@@ -1,4 +1,22 @@
+import 'package:english_learning_player/features/learning_content/domain/personal_learning.dart';
+import 'package:english_learning_player/features/learning_content/personal_learning_view_model.dart';
 import 'package:flutter/services.dart';
+import 'package:drift/native.dart';
+import 'package:english_learning_player/core/db/local_database.dart';
+import 'package:english_learning_player/core/audio/speech_playback.dart';
+import 'package:english_learning_player/features/learning/domain/learning_session.dart';
+import 'package:english_learning_player/features/learning_content/data/sqlite_learning_content_repository.dart';
+import 'package:english_learning_player/features/learning_content/domain/learning_playback_index.dart';
+import 'package:english_learning_player/features/library/data/sqlite_subtitle_track_store.dart';
+import 'package:english_learning_player/features/player/player_view_model.dart';
+
+import '../learning_content/learning_repository_test.dart' show seed, original;
+
+import 'package:english_learning_player/core/db/account_scope.dart';
+import 'package:english_learning_player/core/db/account_database_providers.dart';
+import 'package:english_learning_player/features/learning_content/domain/learning_notes.dart';
+import 'package:english_learning_player/features/learning_content/learning_notes_view_model.dart';
+import 'package:english_learning_player/features/learning_content/learning_playback_dependencies.dart';
 import 'package:english_learning_player/core/design_system/editorial_theme.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:english_learning_player/features/player/subtitle_style.dart';
@@ -43,8 +61,18 @@ void main() {
   OriginalWordContext? savedOriginalContext;
   late List<SavedDictionaryWord> savedWords;
   late Widget Function({TextScaler textScaler, ThemeMode themeMode}) buildApp;
+  var enableLearningNotes = false;
+  LearningPlaybackIndex? learningIndex;
+  LearningNotesState learningNotes = const LearningNotesState();
+  int indexLoads = 0;
+  int clipRequests = 0;
 
   setUp(() {
+    enableLearningNotes = false;
+    learningIndex = null;
+    learningNotes = const LearningNotesState();
+    indexLoads = 0;
+    clipRequests = 0;
     material = LearningMaterial(
       id: 'material-1',
       ownerId: 'owner-1',
@@ -98,7 +126,38 @@ void main() {
           ThemeMode themeMode = ThemeMode.light,
         }) => ProviderScope(
           overrides: [
+            if (enableLearningNotes) ...[
+              accountScopeProvider.overrideWithValue(AccountScope('owner-1')),
+              learningPlaybackIndexProvider.overrideWith((ref, key) async {
+                indexLoads++;
+                return learningIndex;
+              }),
+              learningClipRangeProvider.overrideWithValue((
+                request,
+                documentId,
+                itemId,
+                index,
+                duration,
+              ) async {
+                clipRequests++;
+                if (documentId != learningNotes.documentId) return null;
+                final note = learningNotes.notes.singleWhere(
+                  (n) => n.id == itemId,
+                );
+                final context = note.contexts[index].originalContext!;
+                return TimeRange(context.startMs, context.endMs);
+              }),
+              personalLearningProvider.overrideWith(
+                (ref, key) async => const PersonalLearningSnapshot(),
+              ),
+              learningNotesProvider.overrideWith(
+                (ref, key) async => learningNotes,
+              ),
+            ],
             audioEngineProvider.overrideWithValue(audio),
+            speechPlaybackProvider.overrideWithValue(
+              SpeechPlayback(audio, _FixtureSpeech()),
+            ),
             dictionaryRepositoryProvider.overrideWith(
               (ref) async => _FixtureDictionaryRepository(),
             ),
@@ -139,6 +198,211 @@ void main() {
   tearDown(() async {
     await audio.dispose();
   });
+
+  Future<void> loadLearningFixture(WidgetTester tester) async {
+    enableLearningNotes = true;
+    await tester.runAsync(() async {
+      final db = LocalDatabase(NativeDatabase.memory());
+      try {
+        final owner = AccountScope(material.ownerId);
+        await seed(db, owner, material.id, offset: 250);
+        final repo = SqliteLearningContentRepository(
+          scope: owner,
+          database: db,
+        );
+        await repo.publish(material.id, original());
+        tracks = await SqliteSubtitleTrackStore(
+          owner,
+          db,
+        ).listSubtitleTracks(material.id);
+        final snapshot = await repo.current(material.id);
+        final english = tracks.singleWhere((t) => t.languageTag == 'en');
+        final chinese = tracks.singleWhere((t) => t.languageTag == 'zh-TW');
+        learningIndex = LearningPlaybackIndex.build(snapshot, english, chinese);
+        learningNotes = projectLearningNotes(
+          snapshot: snapshot,
+          materialTitle: material.title,
+          history: await repo.history(material.id),
+          pendingCount: 0,
+        );
+      } finally {
+        await db.close();
+      }
+    });
+    expect(learningIndex, isNotNull);
+    await tester.pumpWidget(buildApp());
+    await tester.pumpAndSettle();
+  }
+
+  Future<void> drainClipEvents(
+    WidgetTester tester,
+    ProviderContainer container,
+  ) async {
+    // The fake engine is created in setUp (outside the widget fake clock).
+    // Yield to its real event queue as well as flushing Flutter's fake clock.
+    for (
+      var i = 0;
+      i < 20 && container.read(playerViewModelProvider).learningClipKey != null;
+      i++
+    ) {
+      await tester.runAsync(() async {
+        await Future<void>.delayed(Duration.zero);
+      });
+      await tester.pump();
+    }
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets(
+    'T-LC-05 highlighted cross-cue expression opens exact note, dictionary and clip restore coexist',
+    (tester) async {
+      await loadLearningFixture(tester);
+      audio.advanceTo(1800);
+      await tester.pumpAndSettle();
+      final cue = find.text('Dr. Lee will come');
+      final paragraph = tester.renderObject<RenderParagraph>(cue);
+      final raw = 'Dr. Lee will come';
+      final rect = paragraph
+          .getBoxesForSelection(
+            TextSelection(
+              baseOffset: raw.indexOf('come'),
+              extentOffset: raw.length,
+            ),
+          )
+          .single
+          .toRect();
+      final point = paragraph.localToGlobal(rect.center);
+      await tester.longPressAt(point);
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('關閉單字查詢'), findsOneWidget);
+      await tester.tap(find.byTooltip('關閉單字查詢'));
+      await tester.pumpAndSettle();
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(PlayerPage)),
+      );
+      final vm = container.read(playerViewModelProvider.notifier);
+      await vm.setCuePlaybackMode(CuePlaybackMode.repeatCue);
+      await vm.seekTo(1800);
+      await tester.pumpAndSettle();
+      expect(audio.snapshot.currentLoop, isNotNull);
+      final seeks = audio.seekCalls;
+      final row = tester.renderObject<RenderParagraph>(cue);
+      final location = row.localToGlobal(
+        row
+            .getBoxesForSelection(
+              TextSelection(
+                baseOffset: raw.indexOf('come'),
+                extentOffset: raw.length,
+              ),
+            )
+            .single
+            .toRect()
+            .center,
+      );
+      await tester.tapAt(location);
+      await tester.pumpAndSettle();
+      expect(audio.seekCalls, seeks);
+      expect(find.text('come under fire'), findsOneWidget);
+      final button = find.text('播放字幕原音（整句）');
+      await tester.ensureVisible(button);
+      await tester.pumpAndSettle();
+      expect(find.text('點選的字幕原句'), findsOneWidget);
+      await tester.tap(button);
+      await tester.pumpAndSettle();
+      expect(clipRequests, 1);
+      expect(audio.snapshot.positionMs, 1250);
+      expect(audio.snapshot.currentLoop, isNull);
+      expect(find.text('停止原音'), findsOneWidget);
+      expect(
+        container.read(playerViewModelProvider).learning!.playbackMode,
+        CuePlaybackMode.repeatCue,
+      );
+      audio.advanceTo(6250);
+      await drainClipEvents(tester, container);
+      expect(audio.snapshot.positionMs, 1800);
+      expect(audio.snapshot.playing, isTrue);
+      expect(audio.snapshot.currentLoop!.startMs, 1250);
+      expect(audio.snapshot.currentLoop!.endMs, 3250);
+      expect(progress.checkpoints.where((p) => p.positionMs == 6250), isEmpty);
+      expect(indexLoads, 1);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('本句學習重點'), findsWidgets);
+    },
+  );
+
+  testWidgets(
+    'T-LC-05 current cue filter follows player without repository reload; masking hides learning entry',
+    (tester) async {
+      await loadLearningFixture(tester);
+      audio.advanceTo(1800);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('學習筆記'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('跟隨目前播放字幕'));
+      await tester.pumpAndSettle();
+      expect(find.text('單字 (0)'), findsOneWidget);
+      audio.advanceTo(4200);
+      await tester.pumpAndSettle();
+      expect(find.text('單字 (1)'), findsOneWidget);
+      expect(find.text('fire'), findsOneWidget);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(indexLoads, 1);
+      await tester.tap(find.byTooltip('精聽'));
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('本句學習重點'), findsNothing);
+      await tester.tap(find.byTooltip('退出精聽'));
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('本句學習重點'), findsWidgets);
+    },
+  );
+
+  testWidgets(
+    'T-LC-05 seeking cancels preview, lifecycle stops without leaking clip progress',
+    (tester) async {
+      await loadLearningFixture(tester);
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(PlayerPage)),
+      );
+      final vm = container.read(playerViewModelProvider.notifier);
+      await vm.seekTo(1800);
+      await vm.togglePlayback();
+      await tester.pumpAndSettle();
+      final task = vm.playLearningClip(
+        material.id,
+        'clip',
+        TimeRange(3250, 6250),
+        authorized: () => true,
+      );
+      await tester.pumpAndSettle();
+      expect(audio.snapshot.positionMs, 3250);
+      final seek = vm.seekTo(9000);
+      await drainClipEvents(tester, container);
+      await seek;
+      await tester.pumpAndSettle();
+      expect(await task, isFalse);
+      expect(audio.snapshot.positionMs, 9000);
+      expect(audio.snapshot.playing, isFalse);
+      expect(container.read(playerViewModelProvider).learningClipKey, isNull);
+      await vm.togglePlayback();
+      final second = vm.playLearningClip(
+        material.id,
+        'clip',
+        TimeRange(1250, 6250),
+        authorized: () => true,
+      );
+      await tester.pumpAndSettle();
+      final exit = vm.onLifecycleExit();
+      await drainClipEvents(tester, container);
+      await exit;
+      await tester.pumpAndSettle();
+      expect(await second, isFalse);
+      expect(audio.snapshot.positionMs, 9000);
+      expect(audio.snapshot.playing, isFalse);
+      expect(progress.checkpoints.last.positionMs, 9000);
+    },
+  );
 
   testWidgets('subtitle sheet exposes manual import and inactive tools', (
     tester,
@@ -447,6 +711,44 @@ void main() {
     expect(find.text('一句練習句。'), findsNothing);
     expect(audio.seekCalls, 0);
   });
+
+  testWidgets(
+    'T-LC-06 player opens notes without seeking and blocks intensive access',
+    (tester) async {
+      enableLearningNotes = true;
+      await tester.pumpWidget(buildApp());
+      await tester.pumpAndSettle();
+      audio.advanceTo(1800);
+      await tester.pumpAndSettle();
+      final entry = find.byTooltip('學習筆記');
+      expect(entry, findsOneWidget);
+      await tester.tap(entry);
+      await tester.pumpAndSettle();
+      expect(find.textContaining('尚未匯入學習教材'), findsOneWidget);
+      expect(audio.seekCalls, 0);
+      expect(audio.snapshot.positionMs, 1800);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(find.text('A sentence to learn.'), findsOneWidget);
+      await tester.tap(find.byTooltip('精聽'));
+      await tester.pumpAndSettle();
+      final disabled = find.byTooltip('離開精聽或顯示字幕後可開啟學習筆記');
+      expect(disabled, findsOneWidget);
+      expect(
+        tester
+            .widget<IconButton>(
+              find.ancestor(of: disabled, matching: find.byType(IconButton)),
+            )
+            .onPressed,
+        isNull,
+      );
+      expect(find.text('A sentence to learn.'), findsNothing);
+      await tester.tap(find.byTooltip('退出精聽'));
+      await tester.pumpAndSettle();
+      expect(entry, findsOneWidget);
+      expect(audio.seekCalls, 0);
+    },
+  );
 
   testWidgets('hide and intensive reveal use the same subtitle visibility', (
     tester,
@@ -827,4 +1129,11 @@ final class _FakeMaterialRepository implements MaterialRepository {
     SubtitleTrack track, {
     required bool manual,
   }) => throw UnsupportedError('Not needed in bookmark playback test.');
+}
+
+class _FixtureSpeech implements SpeechPort {
+  @override
+  Future<void> speak(String text, String locale) async {}
+  @override
+  Future<void> stop() async {}
 }

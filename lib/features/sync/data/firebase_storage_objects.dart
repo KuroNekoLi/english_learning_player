@@ -182,11 +182,46 @@ final class FirebaseStorageObjects {
     required String path,
     required List<int> bytes,
     required String digest,
+  }) => _putSmallObject(
+    uid: uid,
+    path: path,
+    bytes: bytes,
+    digest: digest,
+    type: 'application/x-subrip',
+  );
+
+  Future<void> putLearningObject({
+    required String uid,
+    required String path,
+    required List<int> bytes,
+    required String digest,
+  }) async {
+    if (!path.startsWith('users/$uid/learning/') ||
+        bytes.isEmpty ||
+        bytes.length > 2097152 ||
+        crypto.sha256.convert(bytes).toString() != digest ||
+        !path.endsWith('/$digest')) {
+      _invalidAsset();
+    }
+    await _putSmallObject(
+      uid: uid,
+      path: path,
+      bytes: bytes,
+      digest: digest,
+      type: 'application/json',
+    );
+  }
+
+  Future<void> _putSmallObject({
+    required String uid,
+    required String path,
+    required List<int> bytes,
+    required String digest,
+    required String type,
   }) async {
     var existing = await _objectMetadata(uid, path);
     if (existing == null) {
       final boundary = const Uuid().v4();
-      const type = 'application/x-subrip';
       final metadata = {
         'name': path,
         'contentType': type,
@@ -221,8 +256,15 @@ final class FirebaseStorageObjects {
         existing = await http.json(response);
       }
     }
+    final custom = existing['metadata'];
+    if (type == 'application/json' &&
+        (custom is! Map ||
+            custom['ownerId'] != uid ||
+            custom['sha256'] != digest)) {
+      _invalidAsset();
+    }
     if (existing['name'] != path ||
-        existing['contentType'] != 'application/x-subrip' ||
+        existing['contentType'] != type ||
         int.tryParse('${existing['size']}') != bytes.length) {
       _invalidAsset();
     }

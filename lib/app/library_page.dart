@@ -58,7 +58,19 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
         },
       );
       if (result == null || !context.mounted) return;
-      if (result.audioFailures > 0 || result.subtitleFailures > 0) {
+      if (result.learningImported +
+              result.learningFailures +
+              result.unmatchedLearning >
+          0) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              '學習教材 ${result.learningImported}、未配對 ${result.unmatchedLearning}、失敗 ${result.learningFailures}；'
+              '音訊失敗 ${result.audioFailures}、字幕失敗 ${result.subtitleFailures}、未配對 SRT ${result.unmatchedSubtitles}、字幕歧義 ${result.ambiguousSubtitles}。',
+            ),
+          ),
+        );
+      } else if (result.audioFailures > 0 || result.subtitleFailures > 0) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(

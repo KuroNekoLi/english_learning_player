@@ -579,3 +579,58 @@ test('word contexts are append-only, UID-scoped, and readable by the owner reade
     sourcePath: '/private/file',
   }));
 });
+
+test('learning manifests are immutable, parent-scoped, and owner/reader authorized', async () => {
+  const owner = 'learning-rules-owner';
+  const material = 'lesson';
+  const id = 'd'.repeat(64);
+  const digest = 'e'.repeat(64);
+  const path = 'users/' + owner + '/materials/' + material + '/learningDocuments/' + id;
+  const manifest = {
+    schemaVersion: 1, ownerId: owner, materialId: material, documentId: id,
+    sha256: digest, byteLength: 10,
+    storagePath: 'users/' + owner + '/learning/' + material + '/' + digest,
+  };
+  const db = environment.authenticatedContext(owner).firestore();
+  const reader = environment.authenticatedContext('learning-reader', {elpReadOnlyOwnerUid: owner}).firestore();
+  const other = environment.authenticatedContext('learning-stranger').firestore();
+  const anonymous = environment.unauthenticatedContext().firestore();
+  await assertFails(setDoc(doc(db, path), manifest));
+  await environment.withSecurityRulesDisabled(async context => {
+    await setDoc(doc(context.firestore(), 'users/' + owner + '/materials/' + material), {ownerId: owner, materialId: material});
+  });
+  await assertFails(setDoc(doc(db, path), {...manifest, byteLength: 2097153}));
+  await assertFails(setDoc(doc(db, path), {...manifest, storagePath: 'users/other/private'}));
+  await assertFails(setDoc(doc(db, path), {...manifest, sourcePath: '/private/file'}));
+  await assertSucceeds(setDoc(doc(db, path), manifest));
+  await assertSucceeds(setDoc(doc(db, path), manifest));
+  await assertSucceeds(getDoc(doc(reader, path)));
+  await assertFails(getDoc(doc(other, path)));
+  await assertFails(getDoc(doc(anonymous, path)));
+  await assertFails(setDoc(doc(reader, path), manifest));
+  await assertFails(setDoc(doc(other, path), manifest));
+  await assertFails(setDoc(doc(db, path), {...manifest, byteLength: 11}));
+  await assertFails(deleteDoc(doc(db, path)));
+});
+
+test('learning objects enforce size, MIME, UID, and immutable bytes', async () => {
+  const owner = 'learning-storage-owner';
+  const bytes = Buffer.from('{"test":1}');
+  const digest = createHash('sha256').update(bytes).digest('hex');
+  const path = 'users/' + owner + '/learning/lesson/' + digest;
+  const storage = environment.authenticatedContext(owner).storage();
+  const reader = environment.authenticatedContext('learning-storage-reader', {elpReadOnlyOwnerUid: owner}).storage();
+  const other = environment.authenticatedContext('learning-storage-other').storage();
+  const guest = environment.unauthenticatedContext().storage();
+  const metadata = {contentType: 'application/json', customMetadata: {ownerId: owner, sha256: digest}};
+  await assertFails(uploadBytes(ref(storage,path), bytes, {...metadata,contentType:'text/plain'}));
+  await assertFails(uploadBytes(ref(storage,path), Buffer.alloc(2097153), metadata));
+  await assertFails(uploadBytes(ref(storage,path), bytes, {...metadata,customMetadata:{ownerId:'other',sha256:digest}}));
+  await assertSucceeds(uploadBytes(ref(storage,path),bytes,metadata));
+  await assertSucceeds(getBytes(ref(reader,path)));
+  await assertFails(getBytes(ref(other,path)));
+  await assertFails(getBytes(ref(guest,path)));
+  await assertFails(uploadBytes(ref(reader,path),bytes,metadata));
+  await assertFails(uploadBytes(ref(storage,path),Buffer.from('{"test":2}'),metadata));
+  await assertFails(deleteObject(ref(storage,path)));
+});

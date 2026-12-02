@@ -306,3 +306,29 @@
 - Firebase 專案所有權、Auth providers / Firestore / Storage / Rules、計費方案。
 - iCloud 測試資料夾的明確使用者選取，不掃描未授權資料夾。
 - 若缺任何一項，該項標 BLOCKED，其餘可測純 Dart 工作照常推進。
+
+## WP-32 待決設計與風險（規劃提案，非已核准 ADR）
+
+- Sidecar 為交換格式，App 以帳號 SQLite 為權威；schema migration 與 WP-31 合併時重審。
+- Cue ID 僅來源內有效，使用版本化 anchors 與失效政策，禁止猜測定位。
+- AI 生成可能出錯，須 schema、原文對齊及語意審查；CEFR 只為估計。
+- 正式服務、獨立 AI 同意、預算與雲端規則另審；禁止自動部署或跨帳號重用私人教材。
+- 視覺配置、payload 限制、遠端路徑為候選。詳見 [WP-32 規格](agent/wp-32-learning-content-spec.md)。
+
+WP-32.2 實作紀錄：schema v19、四表及交易式指標已完成；本機重複匯入不回退，歷史版本需明確 activate。跨分支 schema 編號、遠端版本衝突、播放時 snapshot 效能仍待後續驗證。見 [WP-32.2 交棒](agent/wp-32.2-learning-persistence-handoff.md)。
+
+WP-32.3 實作紀錄：採巢狀 material learningDocuments manifest 與 immutable Storage JSON；schema v20 持久化遠端 pending，保留現有 current pointer，空白裝置才選最新已驗證教材；正式 Rules 部署、實機與跨分支 migration 尚待驗證。見 [WP-32.3 交棒](agent/wp-32.3-learning-import-sync-handoff.md)。
+
+WP-32.4 實作紀錄：沿用 Editorial Reader 單欄學習頁、既有字典與單字庫；原句與 AI 例句分離，歷史版本只預覽，精聽不揭露教材。即時 cue/版本跟隨及原音 clip 留 WP-32.6；四平台實機與完整無障礙審查仍待驗收。見 [WP-32.4 交棒](agent/wp-32.4-learning-notes-ui-handoff.md)。
+
+WP-32.5 實作紀錄：Grammar/SentenceAnalysis 延伸 Learning Notes，手動 CEFR 精確等級與未分級篩選，不推斷使用者程度；AI 改寫、主幹及步驟僅解說，不能當定位證據。保持 schema v20；即時定位/原音與真實語意品質仍待後續。見 [WP-32.5 交棒](agent/wp-32.5-grammar-sentence-ui-handoff.md)。
+
+WP-32.6：同來源原音預覽借用 AudioEngine，暫停正常 cue/進度紀錄並恢復 loop/位置；不改 media session OS command routing。四平台真機、鎖屏、WP-31 串流合併與專用高亮 Golden 待驗證。見 [WP-32.6 交棒](agent/wp-32.6-playback-integration-handoff.md)。
+
+WP-32.7 實作：本機 CLI 與模型分離，以已審查 digest 明確核准，候選不提供時間或座標；不自動覆寫、不中斷其他有效檔案。真實私有教材、獨立人工品質與雲端檔案系統/長教材仍需驗收。見 [WP-32.7 交棒](agent/wp-32.7-codepilot-batch-handoff.md)。
+
+WP-32.7.1 真實試行：長新聞標題佔用較多首屏；99 resolved highlight intervals / 14 cross-cue occurrences、原音 paused 恢復實機 PASS；循環恢復與原生 folder grant/watch、跨平台/OS controls 尚待真機驗收。隔離診斷 entrypoint 非產品功能。見 [WP-32.7.1](agent/wp-32.7.1-real-content-integration-handoff.md)。
+
+WP-32.8：learner state 與 generated immutable revisions 分離，owner/material/item identity；無法唯一遷移保留待定位；單字收藏既有 word bank。CEFR 自選/估計非能力認證；個人狀態本機，未實作跨裝置同步；WP-31 合併重查 schema v21。詳見 [WP-32.8 交棒](agent/wp-32.8-personalized-learning-handoff.md)。
+
+WP-32.8.1：直接重用純 Dart 編譯 JS，Python 管理檔案與審查，不維護第二套 parser。修正 JS integral number runtimeType parity；Python 拒絕 lexical float/duplicate keys。一般 ChatGPT 需 Python/Node、附件工具，不能保證所有對話可執行。優先 WP-32.10，暫緩 WP-32.9。詳見 [交棒](agent/wp-32.8.1-chatgpt-learning-kit-handoff.md)。

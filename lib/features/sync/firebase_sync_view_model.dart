@@ -112,6 +112,11 @@ final class FirebaseSyncViewModel extends Notifier<FirebaseSyncViewState> {
       _refreshLibrary();
       state = state.copyWith(materials: List.unmodifiable(catalog));
       await _downloadMissing(runtime, catalog);
+      if (await _canPresent(runtime) &&
+          !state.busy &&
+          runtime.learningStatus != null) {
+        state = state.copyWith(status: runtime.learningStatus);
+      }
     } catch (error) {
       // A failed preflight does not claim a job, so pace the next automatic attempt.
       if (!ref.mounted || ref.read(accountScopeProvider).ownerId != owner) {
@@ -175,6 +180,15 @@ final class FirebaseSyncViewModel extends Notifier<FirebaseSyncViewState> {
       status: wordBankIssue ?? _message(result),
     );
     await _downloadMissing(runtime, catalog);
+    if (await _canPresent(runtime) && runtime.learningStatus != null) {
+      state = state.copyWith(
+        status: [
+          wordBankIssue,
+          _message(result),
+          runtime.learningStatus,
+        ].whereType<String>().join(' '),
+      );
+    }
   });
 
   Future<String?> _syncWordBank(

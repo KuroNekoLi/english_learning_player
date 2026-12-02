@@ -2,6 +2,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/db/account_database_providers.dart';
 import '../subtitles/services/subtitle_import_service.dart';
+import '../learning_content/services/learning_sidecar_importer.dart';
+import '../learning_content/data/sqlite_learning_content_repository.dart';
 import '../subtitles/subtitle_dependencies.dart';
 import 'library_dependencies.dart';
 import 'material_repository.dart';
@@ -45,20 +47,34 @@ final libraryImportProvider =
       })
     >((ref) {
       return ({onProgress}) async {
-        final owner = ref.read(accountScopeProvider).ownerId;
+        final scope = ref.read(accountScopeProvider);
+        final owner = scope.ownerId;
         bool isCurrent() =>
-            ref.mounted && ref.read(accountScopeProvider).ownerId == owner;
+            ref.mounted &&
+            ref.read(accountScopeProvider).ownerId == owner &&
+            ref.read(accountScopeProvider).cloudUid == scope.cloudUid;
         final files = await ref.read(audioFilePickerProvider).pickMediaFiles();
         if (files.isEmpty || !isCurrent()) return null;
         final audioImporter = ref.read(audioImportServiceProvider.future);
         final repository = await ref.read(materialRepositoryProvider.future);
         final importer = await audioImporter;
         if (!isCurrent()) return null;
+        final learning = files.any((file) => isLearningSidecar(file.name))
+            ? LearningSidecarImporter(
+                SqliteLearningContentRepository(
+                  scope: scope,
+                  database: await ref.read(localDatabaseProvider.future),
+                  isCurrent: isCurrent,
+                ),
+              )
+            : null;
+        if (!isCurrent()) return null;
         final result =
             await MediaSelectionImportService(
               ownerId: owner,
               repository: repository,
               audioImporter: importer,
+              learningImporter: learning,
               subtitleImporter: SubtitleImportService(repository: repository),
             ).importFiles(
               files,

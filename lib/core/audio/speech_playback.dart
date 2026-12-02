@@ -40,6 +40,17 @@ final class SpeechPlayback {
     });
   }
 
+  /// Explicitly starting original audio supersedes any synthesized speech.
+  Future<void> stopAll() {
+    _owner = null;
+    _latestCommand = null;
+    return _queue(() async {
+      if (!_started) return;
+      await _speech.stop();
+      _started = false;
+    });
+  }
+
   Future<void> stop(Object owner) {
     if (_owner != owner) return Future.value();
     _owner = null;

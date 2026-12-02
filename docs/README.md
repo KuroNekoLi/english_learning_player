@@ -56,3 +56,20 @@
 - [WP-24 單字庫多段原句與回填](agent/wp-24-multi-context-handoff.md) 記錄逐帳號字幕掃描、本機回填、append-only 雲端同步與唯讀規則。
 - [WP-28 本機資料權威與 Repository 收斂](agent/wp-28-local-data-ssot.md) 記錄資料來源、同步投影、持久化邊界與驗收。
 - [WP-29 原生背景下載](agent/wp-29-background-download-handoff.md) 記錄 Android/iOS 原生下載 Adapter、權限與同意邊界、測試和實機驗收狀態。
+
+- [WP-32 AI Learning Content Engine 規格](agent/wp-32-learning-content-spec.md)：字幕教材、sidecar、版本、離線、同步、UI、生成與驗收；規劃草案。
+- [WP-32.1 實作交棒](agent/wp-32.1-learning-content-handoff.md)：實際 v1 契約、24 項新增測試及全專案回歸結果。
+- [WP-32.2 持久化交棒](agent/wp-32.2-learning-persistence-handoff.md)：schema v19、Repository、版本與索引、16 項新增測試及回歸。
+- [WP-32.3 匯入與同步交棒](agent/wp-32.3-learning-import-sync-handoff.md)：schema v20、手動／資料夾匯入、durable outbox、Firebase Rules／Emulator、待驗證教材與版本選擇。
+- [WP-32.4 單字與片語 UI 交棒](agent/wp-32.4-learning-notes-ui-handoff.md)：Learning Notes、字典整合、44 項新增測試與 Golden。
+- [WP-32.5 文法與長難句 UI 交棒](agent/wp-32.5-grammar-sentence-ui-handoff.md)：四分類、手動 CEFR 篩選、原句與分析、7 項新增測試與 Golden。
+- [WP-32.6 字幕高亮與原音整合交棒](agent/wp-32.6-playback-integration-handoff.md)：validated index、clip lifecycle、17 項新增測試。
+
+- [WP-32.7 CodePilot 批次生成交棒](agent/wp-32.7-codepilot-batch-handoff.md)：CLI、13 項測試、合成三案例。
+- [批次生成操作指南](learning-content/batch-generation-guide.md)：prepare/assemble/publish、審查與安全。
+
+- [WP-32.7.1 真實教材整合驗收](agent/wp-32.7.1-real-content-integration-handoff.md)：10 份修訂教材、110 notes/130 contexts、macOS 原生隔離驗收與剩餘 Gate。
+
+- [WP-32.8 CEFR 與個人化學習交棒](agent/wp-32.8-personalized-learning-handoff.md)：schema v21、本機個人化、13 新測試、macOS 隔離操作。
+
+- [WP-32.8.1 ChatGPT 教材生成套件](agent/wp-32.8.1-chatgpt-learning-kit-handoff.md)：可攜 ZIP、31 組 VM/JS parity、真正 importer 驗收、使用方式。

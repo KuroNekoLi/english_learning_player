@@ -38,7 +38,7 @@ final class FolderInventoryReader {
           }
           guard values.isRegularFile == true else { continue }
           let ext = url.pathExtension.lowercased()
-          guard ["m4a", "mp3", "webm", "srt"].contains(ext) else { continue }
+          guard ["m4a", "mp3", "webm", "srt"].contains(ext) || url.lastPathComponent.lowercased().hasSuffix(".learning.json") else { continue }
           let relativePath = String(url.path.dropFirst(coordinatedRoot.path.count + 1))
           guard !relativePath.isEmpty, !relativePath.hasPrefix("../") else { continue }
           let status: String

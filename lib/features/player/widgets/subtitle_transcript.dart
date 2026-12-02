@@ -10,6 +10,7 @@ import '../../subtitles/domain/subtitle_time.dart';
 import '../../subtitles/domain/subtitle_timeline.dart';
 import 'subtitle_cue_card.dart';
 import '../subtitle_style.dart';
+import '../../learning_content/domain/learning_playback_index.dart';
 
 final class SubtitleTranscript extends StatefulWidget {
   const SubtitleTranscript({
@@ -17,6 +18,8 @@ final class SubtitleTranscript extends StatefulWidget {
     required this.timeline,
     this.style = const SubtitleStyle(),
     this.savedWords = const {},
+    this.learningIndex,
+    this.onLearningTap,
     required this.materialId,
     required this.materialTitle,
     required this.visibility,
@@ -32,6 +35,8 @@ final class SubtitleTranscript extends StatefulWidget {
   final SubtitleTimeline timeline;
   final SubtitleStyle style;
   final Set<String> savedWords;
+  final LearningPlaybackIndex? learningIndex;
+  final void Function(String cueId, LearningHighlight highlight)? onLearningTap;
   final String materialId;
   final String materialTitle;
   final SubtitleVisibility visibility;
@@ -178,6 +183,24 @@ final class _SubtitleTranscriptState extends State<SubtitleTranscript> {
                     line: line,
                     style: widget.style,
                     savedWords: widget.savedWords,
+                    learningHighlights:
+                        widget.intensive ||
+                            widget.visibility == SubtitleVisibility.hidden ||
+                            widget.visibility == SubtitleVisibility.chineseOnly
+                        ? const []
+                        : widget.learningIndex?.highlights(
+                                line.cue.id,
+                                line.english
+                                    .replaceAll(RegExp(r'\s+'), ' ')
+                                    .trim(),
+                              ) ??
+                              const [],
+                    onLearningTap: widget.onLearningTap == null
+                        ? null
+                        : (h) {
+                            _dictionaryLookup.close();
+                            widget.onLearningTap!(line.cue.id, h);
+                          },
                     translationOverride: canToggleTranslation && overridden,
                     onToggleTranslation: canToggleTranslation
                         ? () => setState(() {

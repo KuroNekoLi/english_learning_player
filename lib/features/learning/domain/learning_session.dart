@@ -92,6 +92,7 @@ final class LearningSession {
   bool _sessionLoopEnabled = false;
   bool _pauseAfterCue = false;
   bool _disposed = false;
+  bool _previewSuspended = false;
 
   SubtitleVisibility normalVisibility;
 
@@ -367,8 +368,15 @@ final class LearningSession {
     return TimeRange(boundedStart, boundedEnd);
   }
 
-  void _onPlaybackSnapshot(PlaybackSnapshot snapshot) {
+  /// A temporary in-place clip must not move the normal cue/one-shot state.
+  void setPreviewSuspended(bool value) {
     if (_disposed) return;
+    _previewSuspended = value;
+    if (!value) _refreshFromPlayback();
+  }
+
+  void _onPlaybackSnapshot(PlaybackSnapshot snapshot) {
+    if (_disposed || _previewSuspended) return;
     if (snapshot.materialId != _englishTrack.materialId) {
       _sessionLoopEnabled = false;
       _oneShotCueEndMs = null;

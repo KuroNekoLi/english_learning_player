@@ -91,6 +91,35 @@ service firebase.storage {
       allow delete: if canWriteOwner() && !materialId.matches('^standalone-.*$');
     }
 
+    match /users/{uid}/learning/{materialId}/{sha256} {
+      function canReadLearning() {
+        return request.auth != null && (request.auth.uid == uid ||
+          request.auth.token.get('elpReadOnlyOwnerUid', '') == uid);
+      }
+      function canWriteLearning() {
+        return request.auth != null && request.auth.uid == uid &&
+          request.auth.token.get('elpReadOnlyOwnerUid', '') == '';
+      }
+      function validLearning() {
+        return request.resource != null && request.resource.size > 0
+          && request.resource.size <= 2097152
+          && request.resource.contentType == 'application/json'
+          && materialId.matches('^[A-Za-z0-9_-]{1,128}$')
+          && sha256.matches('^[a-f0-9]{64}$')
+          && request.resource.metadata.keys().hasOnly(['ownerId','sha256'])
+          && request.resource.metadata.keys().hasAll(['ownerId','sha256'])
+          && request.resource.metadata.ownerId == uid
+          && request.resource.metadata.sha256 == sha256;
+      }
+      allow read: if canReadLearning();
+      allow create: if canWriteLearning() && resource == null && validLearning();
+      allow update: if canWriteLearning() && validLearning()
+        && request.resource.md5Hash == resource.md5Hash
+        && request.resource.crc32c == resource.crc32c
+        && request.resource.metadata == resource.metadata;
+      allow delete: if false;
+    }
+
     match /{allPaths=**} {
       allow read, write: if false;
     }

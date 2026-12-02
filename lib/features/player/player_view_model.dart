@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/audio/audio_engine.dart';
 import '../../core/audio/audio_engine_provider.dart';
+import '../../core/audio/speech_playback.dart';
 import '../../core/audio/audio_media_session_provider.dart';
 import '../../core/sync/progress_policy.dart';
 import '../../features/learning/domain/learning_session.dart';
@@ -18,6 +19,7 @@ import '../subtitles/services/subtitle_import_service.dart';
 import '../subtitles/subtitle_dependencies.dart';
 import 'player_dependencies.dart';
 import 'services/material_playback_loader.dart';
+import 'services/learning_clip_playback.dart';
 import 'services/player_bookmarks.dart';
 import 'services/player_playback_startup.dart';
 import 'services/player_session_resources.dart';
@@ -40,6 +42,7 @@ final class PlayerPreviewResume {
 
 final class PlayerViewModel extends Notifier<PlayerViewState> {
   late AudioEngine _audioEngine;
+  late LearningClipPlayback _learningClip;
   late LearningSessionFactory _sessionFactory;
   final _resources = PlayerSessionResources();
   LearningSession? get _session => _resources.learning;
@@ -54,6 +57,7 @@ final class PlayerViewModel extends Notifier<PlayerViewState> {
   @override
   PlayerViewState build() {
     _audioEngine = ref.watch(audioEngineProvider);
+    _learningClip = LearningClipPlayback(_audioEngine);
     _sessionFactory = ref.watch(learningSessionFactoryProvider);
     ref.onDispose(() => unawaited(_disposeResources()));
     return const PlayerViewState();
@@ -66,6 +70,8 @@ final class PlayerViewModel extends Notifier<PlayerViewState> {
   }) async {
     _ensureUsable();
     if (_closingAccount) return;
+    await _learningClip.stop(resumePlaying: false);
+    if (_closingAccount || _disposed) return;
     if (state.isReady &&
         state.material?.id == material.id &&
         initialCueId == null) {
@@ -154,6 +160,10 @@ final class PlayerViewModel extends Notifier<PlayerViewState> {
   }
 
   Future<void> togglePlayback() async {
+    if (_learningClip.active) {
+      await stopLearningClip();
+      return;
+    }
     final playback = state.playback;
     if (!state.isReady || playback == null) return;
     if (playback.playing) {
@@ -164,6 +174,7 @@ final class PlayerViewModel extends Notifier<PlayerViewState> {
   }
 
   Future<void> seekTo(int positionMs) async {
+    await _learningClip.stop(resumePlaying: false);
     _session?.cancelOneShotPlayback();
     await _runAudioCommand(
       () => _audioEngine.seekTo(Duration(milliseconds: positionMs)),
@@ -171,12 +182,69 @@ final class PlayerViewModel extends Notifier<PlayerViewState> {
     );
   }
 
-  Future<void> onLifecycleExit() =>
-      _resources.onLifecycleExit(_audioEngine.snapshot);
+  Future<void> onLifecycleExit() async {
+    await _learningClip.stop(resumePlaying: false);
+    await _resources.onLifecycleExit(_audioEngine.snapshot);
+  }
+
+  Future<void> stopLearningClip({bool resumePlaying = true}) =>
+      _learningClip.stop(resumePlaying: resumePlaying);
+
+  /// Only the current open material can lend its loaded source. The caller
+  /// resolves the validated occurrence immediately before this command.
+  Future<bool> playLearningClip(
+    String materialId,
+    String key,
+    TimeRange range, {
+    required bool Function() authorized,
+  }) async {
+    if (_learningClip.active ||
+        _closingAccount ||
+        !state.isReady ||
+        state.material?.id != materialId ||
+        _session == null ||
+        _session?.state.mode == LearningMode.intensive ||
+        state.normalVisibility == SubtitleVisibility.hidden ||
+        !authorized()) {
+      return false;
+    }
+    final generation = _openGeneration;
+    final session = _session!;
+    await ref.read(speechPlaybackProvider).stopAll();
+    if (!_isCurrent(generation) ||
+        !identical(_session, session) ||
+        !authorized() ||
+        _session?.state.mode == LearningMode.intensive ||
+        state.normalVisibility == SubtitleVisibility.hidden) {
+      return false;
+    }
+    bool current() => _isCurrent(generation) && identical(_session, session);
+    try {
+      return await _learningClip.play(
+        range,
+        isCurrent: current,
+        mayStart: authorized,
+        suspend: (value) {
+          _resources.previewSuspended = value;
+          session.setPreviewSuspended(value);
+          if (!current()) return;
+          state = state.copyWith(
+            learningClipKey: value ? key : null,
+            clearLearningClip: !value,
+            playback: value ? state.playback : _audioEngine.snapshot,
+          );
+        },
+      );
+    } catch (_) {
+      if (current()) state = state.copyWith(errorMessage: '無法播放或恢復原音片段。');
+      return false;
+    }
+  }
 
   /// Pauses progress recording while another feature temporarily borrows the
   /// shared AudioEngine. The caller must later restore this session.
   Future<PlayerPreviewResume?> suspendForOriginalContext() async {
+    await _learningClip.stop(resumePlaying: false);
     final material = state.material;
     if (!state.isReady || material == null || _bundle == null) return null;
     final generation = _openGeneration;
@@ -324,6 +392,14 @@ final class PlayerViewModel extends Notifier<PlayerViewState> {
   }
 
   void toggleIntensiveMode() {
+    if (_learningClip.active) {
+      unawaited(
+        _learningClip.stop(resumePlaying: false).then((_) {
+          if (!_disposed) toggleIntensiveMode();
+        }),
+      );
+      return;
+    }
     final session = _session;
     if (session == null) return;
     if (session.state.mode == LearningMode.intensive) {
@@ -349,6 +425,9 @@ final class PlayerViewModel extends Notifier<PlayerViewState> {
   }
 
   void setNormalVisibility(SubtitleVisibility visibility) {
+    if (_learningClip.active) {
+      unawaited(_learningClip.stop(resumePlaying: false));
+    }
     state = state.copyWith(normalVisibility: visibility);
     _session?.setNormalVisibility(visibility);
     if (_session != null) _syncLearningState(_session!.state);
@@ -370,6 +449,7 @@ final class PlayerViewModel extends Notifier<PlayerViewState> {
   }
 
   Future<bool> importSubtitle({required AudioImportSource source}) async {
+    await _learningClip.stop(resumePlaying: false);
     final material = state.material;
     final generation = _openGeneration;
     if (material == null || !state.isReady) return false;
@@ -446,6 +526,7 @@ final class PlayerViewModel extends Notifier<PlayerViewState> {
     SubtitleTrack track, {
     required bool manual,
   }) async {
+    await _learningClip.stop(resumePlaying: false);
     final generation = _openGeneration;
     final material = state.material;
     if (material == null || !state.isReady) return;
@@ -549,6 +630,8 @@ final class PlayerViewModel extends Notifier<PlayerViewState> {
   }) async {
     final generation = _openGeneration;
     if (_closingAccount || !state.isReady) return;
+    await _learningClip.stop(resumePlaying: false);
+    if (!_isCurrent(generation)) return;
     try {
       await command();
       if (!_isCurrent(generation)) return;
@@ -567,6 +650,7 @@ final class PlayerViewModel extends Notifier<PlayerViewState> {
   Future<void> closeForAccountChange() async {
     _closingAccount = true;
     _openGeneration++;
+    await _learningClip.stop(resumePlaying: false);
     try {
       await Future.wait([_releaseSession(), _audioEngine.unload()]);
     } finally {
@@ -586,6 +670,7 @@ final class PlayerViewModel extends Notifier<PlayerViewState> {
   Future<void> _disposeResources() async {
     _disposed = true;
     _openGeneration++;
+    await _learningClip.stop(resumePlaying: false);
     await _releaseSession(finalProgressState: CheckpointState.paused);
   }
 

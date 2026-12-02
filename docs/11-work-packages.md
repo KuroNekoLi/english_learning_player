@@ -31,6 +31,21 @@
 | WP-24 | 單字庫多段原句與雲端回填 | WP-03、WP-17、WP-18、WP-19、WP-20 | 同帳號字幕軌全量 token 掃描 → 每個收藏詞保存多段雙語原句 → UID 隔離的 Firestore append-only contexts 同步／既有單句回填 | 支援字幕先於/後於收藏匯入、offset/時間對齊、重複掃描冪等、重開 DB、帳號範圍及 Firebase Rules；舊單句格式相容；唯讀 reader 僅下載，不能回寫；不使用字幕全文雲端搜尋或背景檔案監聽。詳見 [WP-24 規格](agent/wp-24-multi-context-handoff.md)。 |
 | WP-28 | 本機資料權威與 Repository 收斂 | WP-12、WP-19、WP-21、WP-23、WP-24 | 帳號範圍的 SQLite 讀寫 → 共用 Repository 和投影 → 教材清單、單字庫、續播紀錄與同步 | 快取命中零 API、DB 重開與帳號隔離、收藏切帳號與唯讀限制、改名及墓碑投影一致、最近播放排序一致。見 [WP-28 交棒](agent/wp-28-local-data-ssot.md)。 |
 | WP-29 | Android/iOS 原生背景下載 | WP-08、WP-14、WP-17、WP-28 | 已同意同步的 owner-scoped 雲端媒體 → Android WorkManager／iOS background URLSession → 私有暫存、SHA-256 驗證、MediaStore/Repository 發布 | App system suspend/termination 可續傳或下次啟動重接；同意撤回/登出取消；hash/大小/MIME/UID 不符不得發布；format/analyze/test、Android/iOS builds 與兩台實機的系統背景生命週期驗收分開記錄。force-stop/force-quit 明確列為不保證。見 [WP-29 交棒](agent/wp-29-background-download-handoff.md)。 |
+| WP-32.0 | 規劃 | main | 原始碼基準 → 規格、依賴、風險 | 本規格與 backlog；僅文件驗收 |
+| WP-32.1 | Schema/字幕對齊 | 32.0,03 | portable schema、重組、anchor validator、fixture | T-LC-01/02；純 Dart |
+| WP-32.2 | Local repository | 32.1,28 | Drift migration、交易、Riverpod、查詢索引 | T-LC-03；帳號隔離 |
+| WP-32.3 | 匯入與同步 | 32.2,08,18 | 手動/資料夾 sidecar、outbox、Rules | T-LC-04；離線與 reader |
+| WP-32.4 | 單字與片語 UI | 32.2,19,20,22 | 學習面板、語境、字典/收藏 | T-LC-06；不覆寫字典 |
+| WP-32.5 | 文法與長難句 UI | 32.4 | 結構拆解與原句 | T-LC-06；分級篩選 |
+| WP-32.6 | 字幕及播放整合 | 32.3,32.5,04,05,20 | span 高亮、clip、精聽 | T-LC-05；WP-31 合併回歸 |
+| WP-32.7 | 外部批次生成 | 32.1,32.3 | CodePilot/CLI、manifest、驗證 | T-LC-07；私有素材不得 commit |
+| WP-32.8 | 個人化 | 32.6,32.7 | CEFR 排序、個人狀態、收藏遷移、schema v21 | T-LC-09 PASS、本機與 macOS 隔離驗收；learner state 跨裝置同步未實作 |
+| WP-32.8.1 | ChatGPT Learning Content Generation Kit | 32.7,32.8 | 可攜 JS/Python、Schema、Skill、Prompt、核准輸出 | T-LC-10 PASS；新對話實際素材試行待驗 |
+| WP-32.9 | AI Backend（暫緩、待批准） | 32.7 | job queue、quota、consent、API secrets | T-LC-08；不自動部署 |
+| WP-32.10 | 品質 Benchmark | 32.6,32.7 | 跨平台回歸、內容人工審查 | T-LC-01～07；未驗項明列 |
+| WP-32.11 | 複習（P2） | 32.8,32.10 | 間隔複習、卡片 | 狀態遷移與離線 |
+| WP-32.12 | 測驗（P2） | 32.11 | 語境、聽力、文法測驗 | 答案可追溯、評分驗證 |
+| WP-32.13 | 跨教材知識（P3） | 32.8,32.10 | 詞義/文法多原句索引 | 不同詞義區分、原音定位 |
 
 ## 工作包共通 Definition of Done
 1. 產出既有模組介面可使用，不引入未核准的隱藏相依。

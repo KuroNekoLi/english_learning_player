@@ -173,6 +173,15 @@ final class _SubtitleStyleSheetState extends State<SubtitleStyleSheet> {
                   () => _style = _style.copyWith(highlightSavedWords: v),
                 ),
               ),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('高亮學習教材'),
+                subtitle: const Text('底線表示可點擊的單字或片語；長按仍可查字典。'),
+                value: _style.highlightLearningContent,
+                onChanged: (v) => setState(
+                  () => _style = _style.copyWith(highlightLearningContent: v),
+                ),
+              ),
               FilledButton(
                 onPressed: () => Navigator.of(context).pop(_style),
                 child: const Text('儲存字幕樣式'),

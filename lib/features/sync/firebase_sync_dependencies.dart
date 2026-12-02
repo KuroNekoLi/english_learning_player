@@ -19,6 +19,8 @@ import 'data/firebase_material_transport.dart';
 import 'data/background_download_port.dart';
 import 'data/firebase_progress_transport.dart';
 import 'data/firebase_subtitle_sync.dart';
+import 'data/firebase_learning_sync.dart';
+import '../learning_content/data/sqlite_learning_content_repository.dart';
 import 'data/firebase_standalone_subtitle_sync.dart';
 import 'services/cloud_material_download_service.dart';
 import 'services/cloud_sync_coordinator.dart';
@@ -94,6 +96,19 @@ final firebaseSyncRuntimeProvider = FutureProvider<FirebaseSyncRuntime?>((
     repository: repository,
     consent: consent,
   );
+  final learning = FirebaseLearningSync(
+    uid: account.cloudUid,
+    documents: transport.documents,
+    objects: transport.objects,
+    repository: SqliteLearningContentRepository(
+      scope: account,
+      database: db,
+      isCurrent: () =>
+          ref.mounted && platform.isCurrentSyncAccount(ref, account.ownerId),
+    ),
+    consent: consent,
+    readOnly: session.isReadOnly,
+  );
   final library = FirebaseLibrarySync(
     uid: account.cloudUid,
     documents: transport.documents,
@@ -126,6 +141,7 @@ final firebaseSyncRuntimeProvider = FutureProvider<FirebaseSyncRuntime?>((
             mediaStore: files,
             transport: transport,
             publishSubtitles: subtitles.publish,
+            publishLearning: learning.publish,
             publishStandaloneSubtitle: standaloneSubtitles.publish,
           ),
     downloader: CloudMaterialDownloadService(
@@ -141,6 +157,7 @@ final firebaseSyncRuntimeProvider = FutureProvider<FirebaseSyncRuntime?>((
     consent: consent,
     repository: repository,
     subtitles: subtitles,
+    learning: learning,
     standaloneSubtitles: standaloneSubtitles,
     progress: progress,
     progressTransport: progressTransport,

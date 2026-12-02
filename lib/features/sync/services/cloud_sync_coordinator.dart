@@ -33,6 +33,7 @@ final class CloudSyncCoordinator {
     required this._transport,
     this._publishSubtitles,
     this._publishStandaloneSubtitle,
+    this._publishLearning,
     SyncClock? clock,
     SyncRandom? random,
   }) : _clock = clock ?? DateTime.now,
@@ -54,6 +55,8 @@ final class CloudSyncCoordinator {
     required String payloadHash,
   })?
   _publishStandaloneSubtitle;
+  final Future<void> Function(String materialId, String documentId)?
+  _publishLearning;
   final SyncClock _clock;
   final SyncRandom _random;
 
@@ -63,10 +66,15 @@ final class CloudSyncCoordinator {
     final identity = await _identityProvider.currentIdentity();
     if (identity == null || identity.uid != _scope.ownerId) return 0;
     if (!await _consentProvider.isCloudSyncEnabled(identity.uid)) return 0;
-    return _outbox.retryPermissionDeniedStandaloneSubtitles(
-      identity.uid,
-      _clock(),
-    );
+    final outbox = _outbox;
+    final learning = outbox is SqliteSyncOutbox
+        ? await outbox.retryLearningNeedsAttention(identity.uid, _clock())
+        : 0;
+    return learning +
+        await _outbox.retryPermissionDeniedStandaloneSubtitles(
+          identity.uid,
+          _clock(),
+        );
   }
 
   Future<SyncRunResult> runOne() async {
@@ -96,6 +104,50 @@ final class CloudSyncCoordinator {
       }
       if (operation.kind == SyncOperationKind.standaloneSubtitle) {
         return await _runStandaloneSubtitleOperation(operation);
+      }
+      if (operation.kind == SyncOperationKind.learning) {
+        final publish = _publishLearning;
+        Object? decoded;
+        try {
+          decoded = jsonDecode(operation.payloadJson);
+        } on FormatException {
+          throw const SyncFailure(
+            SyncFailureKind.invalidData,
+            'invalid_learning_payload',
+          );
+        }
+        if (publish == null ||
+            decoded is! Map<String, dynamic> ||
+            decoded.length != 3 ||
+            decoded['schemaVersion'] != 1 ||
+            decoded['materialId'] != operation.entityId ||
+            decoded['documentId'] is! String ||
+            !RegExp(r'^[a-f0-9]{64}$')
+                .hasMatch(decoded['documentId'] as String) ||
+            SqliteSyncOutbox.payloadHash(operation.payloadJson) !=
+                operation.payloadHash) {
+          throw const SyncFailure(
+            SyncFailureKind.invalidData,
+            'invalid_learning_payload',
+          );
+        }
+        if (!await _stillSameIdentity(identity.uid)) {
+          throw const SyncFailure(
+            SyncFailureKind.unauthenticated,
+            'account_changed',
+          );
+        }
+        await _requireConsent(identity.uid);
+        await publish(operation.entityId, decoded['documentId'] as String);
+        if (!await _stillSameIdentity(identity.uid)) {
+          throw const SyncFailure(
+            SyncFailureKind.unauthenticated,
+            'account_changed',
+          );
+        }
+        await _requireConsent(identity.uid);
+        await _outbox.complete(identity.uid, operation.opId, _clock());
+        return SyncRunResult.uploaded;
       }
       final payload = _parsePayload(operation);
       final asset = await _materials.audioAssetForMaterial(operation.entityId);

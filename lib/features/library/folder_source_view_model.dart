@@ -7,6 +7,8 @@ import '../../core/db/account_scope.dart';
 import '../../core/platform/folder_access_gateway.dart';
 import '../../core/platform/folder_access_gateway_provider.dart';
 import '../subtitles/services/subtitle_import_service.dart';
+import '../learning_content/services/learning_sidecar_importer.dart';
+import '../learning_content/data/sqlite_learning_content_repository.dart';
 import '../subtitles/standalone_subtitle_file_repository.dart';
 import 'data/sqlite_folder_import_choices.dart';
 import 'domain/folder_import_choice.dart';
@@ -47,6 +49,19 @@ final reconcileFolderInventoryProvider =
         final choices = ref.read(folderImportChoiceRepositoryProvider.future);
         final source = ref.read(folderSourceViewModelProvider);
         final repository = await materials;
+        final learning =
+            entries.any((entry) => isLearningSidecar(entry.relativePath))
+            ? LearningSidecarImporter(
+                SqliteLearningContentRepository(
+                  scope: scope,
+                  database: await ref.read(localDatabaseProvider.future),
+                  isCurrent: () =>
+                      ref.mounted &&
+                      ref.read(accountScopeProvider).ownerId == scope.ownerId &&
+                      ref.read(accountScopeProvider).cloudUid == scope.cloudUid,
+                ),
+              )
+            : null;
         return FolderImportReconciler(
           gateway: gateway,
           repository: repository as FolderReconciliationRepository,
@@ -54,6 +69,7 @@ final reconcileFolderInventoryProvider =
           audioImporter: await importer,
           subtitleImporter: SubtitleImportService(repository: repository),
           standaloneSubtitles: repository as StandaloneSubtitleFileRepository,
+          learningImporter: learning,
           ownerId: scope.ownerId,
           bindingId: bindingId,
           libraryFolders: await libraryFolders,
@@ -364,9 +380,13 @@ final class FolderSourceViewModel extends Notifier<FolderSourceState> {
                     result.importedSubtitles +
                     result.renamedAudio +
                     result.failures +
-                    result.ambiguousSubtitles >
+                    result.ambiguousSubtitles +
+                    result.importedLearning +
+                    result.unmatchedLearning +
+                    result.learningFailures >
                 0
             ? '新增媒體 ${result.importedAudio}、字幕 ${result.importedSubtitles}、'
+                  '學習教材 ${result.importedLearning}、未配對 ${result.unmatchedLearning}、失敗 ${result.learningFailures}；'
                   '改名沿用 ${result.renamedAudio}、歧義 ${result.ambiguousSubtitles}、'
                   '失敗 ${result.failures}'
             : null,

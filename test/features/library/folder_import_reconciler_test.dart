@@ -6,6 +6,8 @@ import 'package:drift/drift.dart' show Variable, driftRuntimeOptions;
 import 'package:english_learning_player/core/db/account_database_service.dart';
 import 'package:english_learning_player/core/db/account_scope.dart';
 import 'package:english_learning_player/core/db/local_database.dart';
+import 'package:english_learning_player/features/learning_content/data/sqlite_learning_content_repository.dart';
+import 'package:english_learning_player/features/learning_content/services/learning_sidecar_importer.dart';
 import 'package:english_learning_player/core/platform/folder_access_gateway.dart';
 import 'package:english_learning_player/core/files/app_media_store.dart';
 import 'package:english_learning_player/features/bookmarks/data/sqlite_bookmark_repository.dart';
@@ -93,6 +95,59 @@ void main() {
     ).addMaterial(folder, result.material.id);
     return result.material.id;
   }
+
+  test(
+    'T-LC-04 folder sidecars match directory and wait for ready sources',
+    () async {
+      final learning = SqliteLearningContentRepository(
+        scope: scope,
+        database: database,
+      );
+      final scanner = FolderImportReconciler(
+        gateway: gateway,
+        repository: materials,
+        materials: materials,
+        audioImporter: importer(),
+        subtitleImporter: SubtitleImportService(repository: materials),
+        standaloneSubtitles: materials,
+        ownerId: scope.ownerId,
+        learningImporter: LearningSidecarImporter(learning),
+      );
+      final srt = File('test/fixtures/learning_content/synthetic.srt')
+          .readAsBytesSync();
+      final json = File(
+        'test/fixtures/learning_content/synthetic.learning.json',
+      ).readAsBytesSync();
+      gateway.put('A/News.mp3', [1, 2, 3]);
+      gateway.put('A/News.srt', srt);
+      gateway.put('A/News.learning.json', json);
+      gateway.put('B/News.mp3', [3, 2, 1]);
+      gateway.put('C/News.learning.json', json);
+      gateway.pendingPaths.add('A/News.learning.json');
+      final first = await scanner.reconcile();
+      expect(first.importedLearning, 0);
+      expect(first.unmatchedLearning, 1);
+      expect(first.pendingDownload, greaterThanOrEqualTo(1));
+      gateway.pendingPaths.clear();
+      final second = await scanner.reconcile();
+      expect(second.importedLearning, 1);
+      expect(second.learningFailures, 0);
+      final sources = await materials.listFolderSources(
+        'primary-icloud-source',
+      );
+      final id = sources
+          .singleWhere((s) => s.relativePath == 'A/News.mp3')
+          .materialId;
+      final other = sources
+          .singleWhere((s) => s.relativePath == 'B/News.mp3')
+          .materialId;
+      expect((await learning.current(id))!.canLocate, isTrue);
+      expect(await learning.current(other), isNull);
+      gateway.remove('A/News.learning.json');
+      await scanner.reconcile();
+      expect((await learning.current(id))!.canLocate, isTrue);
+    },
+  );
 
   test(
     'existing manual hierarchy and media IDs are reused when SRT arrives',

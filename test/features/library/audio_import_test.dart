@@ -4,6 +4,9 @@ import 'dart:io';
 import 'package:drift/drift.dart' show driftRuntimeOptions;
 import 'package:english_learning_player/core/db/account_database_service.dart';
 import 'package:english_learning_player/core/db/account_scope.dart';
+import 'package:english_learning_player/core/db/local_database.dart';
+import 'package:english_learning_player/features/learning_content/data/sqlite_learning_content_repository.dart';
+import 'package:english_learning_player/features/learning_content/services/learning_sidecar_importer.dart';
 import 'package:english_learning_player/core/files/app_media_store.dart';
 import 'package:english_learning_player/features/library/data/sqlite_material_repository.dart';
 import 'package:english_learning_player/features/library/domain/audio_import_source.dart';
@@ -22,6 +25,7 @@ void main() {
   late AccountScope accountA;
   late AccountScope accountB;
   late SqliteMaterialRepository repositoryA;
+  late LocalDatabase dbA;
   late SqliteMaterialRepository repositoryB;
 
   setUp(() async {
@@ -31,7 +35,7 @@ void main() {
     accountB = AccountScope('user-b');
     repositoryA = SqliteMaterialRepository(
       scope: accountA,
-      database: await storage.open(accountA),
+      database: dbA = await storage.open(accountA),
     );
     repositoryB = SqliteMaterialRepository(
       scope: accountB,
@@ -64,6 +68,51 @@ void main() {
     openRead: () async* {
       yield value.sublist(0, value.length ~/ 2);
       yield value.sublist(value.length ~/ 2);
+    },
+  );
+
+  test(
+    'T-LC-04 manual media selection imports sidecar after subtitles',
+    () async {
+      final learning = SqliteLearningContentRepository(
+        scope: accountA,
+        database: dbA,
+      );
+      final importer = MediaSelectionImportService(
+        ownerId: accountA.ownerId,
+        repository: repositoryA,
+        audioImporter: service(accountA, repositoryA),
+        subtitleImporter: SubtitleImportService(repository: repositoryA),
+        learningImporter: LearningSidecarImporter(learning),
+      );
+      final srt = File('test/fixtures/learning_content/synthetic.srt')
+          .readAsBytesSync();
+      final json = File(
+        'test/fixtures/learning_content/synthetic.learning.json',
+      ).readAsBytesSync();
+      final result = await importer.importFiles([
+        bytes('News.learning.json', json, sourceKey: 'json'),
+        bytes('News.srt', srt, sourceKey: 'srt'),
+        bytes('News.mp3', [1, 2, 3], sourceKey: 'audio'),
+      ]);
+      expect(result.learningImported, 1);
+      expect(result.learningFailures, 0);
+      final id = result.importedMaterials.single.id;
+      expect((await learning.current(id))!.canLocate, isTrue);
+      final duplicate = await importer.importFiles([
+        bytes('News.learning.json', json, sourceKey: 'json'),
+      ]);
+      expect(duplicate.learningImported, 1);
+      expect((await learning.history(id)).length, 1);
+      final unmatched = await importer.importFiles([
+        bytes('News2.learning.json', json, sourceKey: 'json2'),
+      ]);
+      expect(unmatched.unmatchedLearning, 1);
+      final ambiguous = await importer.importFiles([
+        bytes('News.learning.json', json, sourceKey: 'json'),
+        bytes('NEWS.learning.json', json, sourceKey: 'json2'),
+      ]);
+      expect(ambiguous.unmatchedLearning, 2);
     },
   );
 

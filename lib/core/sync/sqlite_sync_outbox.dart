@@ -133,6 +133,14 @@ final class SqliteSyncOutbox implements SyncOutbox {
           AND (
             job.entity_type = 'material'
             OR job.entity_type = 'standaloneSubtitle'
+            OR (job.entity_type = 'learning'
+              AND NOT EXISTS (
+                SELECT 1 FROM sync_outbox AS parent
+                WHERE parent.owner_id = job.owner_id AND parent.entity_id = job.entity_id
+                  AND parent.entity_type IN ('material','subtitle')
+                  AND parent.state != 'completed'
+              )
+            )
             OR (job.entity_type = 'subtitle'
               AND EXISTS (
                 SELECT 1 FROM sync_outbox AS parent
@@ -339,7 +347,7 @@ final class SqliteSyncOutbox implements SyncOutbox {
     await _db.customStatement(
       '''UPDATE sync_outbox SET state = 'queued', next_retry_at_ms = ?,
         last_error = NULL, updated_at_ms = ?
-        WHERE owner_id = ? AND entity_type IN ('material', 'subtitle', 'standaloneSubtitle')
+        WHERE owner_id = ? AND entity_type IN ('material', 'subtitle', 'standaloneSubtitle', 'learning')
           AND state = 'waitingForAuth' ''',
       [nowMs, nowMs, ownerId],
     );
@@ -362,7 +370,7 @@ final class SqliteSyncOutbox implements SyncOutbox {
       final row = await _db
           .customSelect(
             '''SELECT entity_type, entity_id FROM sync_outbox WHERE owner_id = ? AND op_id = ?
-           AND entity_type IN ('material', 'subtitle', 'standaloneSubtitle') AND state = 'needsAttention' ''',
+           AND entity_type IN ('material', 'subtitle', 'standaloneSubtitle', 'learning') AND state = 'needsAttention' ''',
             variables: [
               Variable.withString(ownerId),
               Variable.withString(opId),
@@ -409,12 +417,34 @@ final class SqliteSyncOutbox implements SyncOutbox {
     return result.read<int>('affected');
   }
 
+  Future<int> retryLearningNeedsAttention(String ownerId, DateTime now) async {
+    _checkOwner(ownerId);
+    final nowMs = now.millisecondsSinceEpoch;
+    return _db.transaction(() async {
+      await _db.customStatement(
+        """
+        UPDATE sync_outbox SET state='queued', attempts=0, next_retry_at_ms=?,
+          lease_until_ms=NULL,last_error=NULL,updated_at_ms=?
+        WHERE owner_id=? AND entity_type='learning' AND state='needsAttention'
+          AND (last_error='learning_material_not_published' OR last_error='firebase_http_403'
+            OR last_error='subtitle_write_denied' OR last_error IN ('firebase_http_408','firebase_http_409','firebase_http_429','firebase_network_error','firebase_transport_unavailable')
+            OR last_error LIKE 'firebase_http_5%')
+      """,
+        [nowMs, nowMs, ownerId],
+      );
+      return (await _db
+              .customSelect('SELECT changes() AS affected')
+              .getSingle())
+          .read<int>('affected');
+    });
+  }
+
   Future<SyncOperation> _findLeased(String ownerId, String opId) async {
     final rows = await _db
         .customSelect(
           '''SELECT op_id, entity_id, entity_type, payload_json, payload_hash, attempts
         FROM sync_outbox WHERE owner_id = ? AND op_id = ? AND state = 'leased'
-          AND entity_type IN ('material', 'subtitle', 'standaloneSubtitle') ''',
+          AND entity_type IN ('material', 'subtitle', 'standaloneSubtitle', 'learning') ''',
           variables: [Variable.withString(ownerId), Variable.withString(opId)],
         )
         .get();

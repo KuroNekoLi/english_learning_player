@@ -87,6 +87,25 @@ service cloud.firestore {
       allow delete: if false;
     }
 
+    match /users/{uid}/materials/{materialId}/learningDocuments/{documentId} {
+      function validLearning() {
+        let d = request.resource.data;
+        return d.keys().hasOnly(['schemaVersion','ownerId','materialId','documentId','sha256','byteLength','storagePath'])
+          && d.keys().hasAll(['schemaVersion','ownerId','materialId','documentId','sha256','byteLength','storagePath'])
+          && d.schemaVersion == 1 && d.ownerId == uid && d.materialId == materialId
+          && d.documentId == documentId && documentId.matches('^[a-f0-9]{64}$')
+          && d.sha256 is string && d.sha256.matches('^[a-f0-9]{64}$')
+          && d.byteLength is int && d.byteLength > 0 && d.byteLength <= 2097152
+          && d.storagePath == 'users/' + uid + '/learning/' + materialId + '/' + d.sha256
+          && exists(/databases/$(database)/documents/users/$(uid)/materials/$(materialId));
+      }
+      allow read: if canReadOwner(uid);
+      allow create: if canWriteOwner(uid) && validLearning();
+      allow update: if canWriteOwner(uid) && validLearning()
+        && request.resource.data == resource.data;
+      allow delete: if false;
+    }
+
     match /users/{uid}/materials/{materialId}/subtitleTracks/{language} {
       function validSubtitle() {
         let data = request.resource.data;

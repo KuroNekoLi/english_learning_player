@@ -156,6 +156,7 @@ final class SqliteSubtitleTrackStore {
           nowMs: DateTime.now().millisecondsSinceEpoch,
         );
       }
+      _database.notifyUpdates({const TableUpdate('subtitle_tracks')});
       return track.copyWith(
         selectionMode: manual
             ? SubtitleSelectionMode.manual

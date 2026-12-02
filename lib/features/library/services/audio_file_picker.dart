@@ -12,17 +12,19 @@ abstract interface class AudioFilePicker {
 final class NativeAudioFilePicker implements AudioFilePicker {
   static const _audioFiles = XTypeGroup(
     label: 'Media and subtitles',
-    extensions: ['m4a', 'mp3', 'webm', 'srt'],
+    extensions: ['m4a', 'mp3', 'webm', 'srt', 'json'],
     mimeTypes: [
       'audio/mp4',
       'audio/mpeg',
       'video/webm',
       'application/x-subrip',
+      'application/json',
     ],
     uniformTypeIdentifiers: [
       'public.mpeg-4-audio',
       'public.mp3',
       'com.subrip.subrip',
+      'public.json',
     ],
   );
 

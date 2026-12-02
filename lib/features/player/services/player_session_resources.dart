@@ -12,6 +12,7 @@ import '../../progress/services/playback_progress_recorder.dart';
 /// Owns the subscriptions and progress recorder for an open material.
 final class PlayerSessionResources {
   LearningSession? learning;
+  bool previewSuspended = false;
   PlaybackProgressRecorder? _progress;
   StreamSubscription<PlaybackSnapshot>? _playbackSubscription;
   StreamSubscription<LearningSessionState>? _learningSubscription;
@@ -44,7 +45,7 @@ final class PlayerSessionResources {
       clock: DateTime.now,
     );
     _playbackSubscription = audio.snapshots.listen((snapshot) {
-      if (!isCurrent()) return;
+      if (!isCurrent() || previewSuspended) return;
       unawaited(
         recorder
             .onPlaybackSnapshot(
@@ -58,6 +59,7 @@ final class PlayerSessionResources {
   }
 
   Future<void> savePosition(PlaybackSnapshot snapshot) async {
+    if (previewSuspended) return;
     await _progress?.onSeekCompleted(
       snapshot.positionMs,
       playing: snapshot.playing,
@@ -65,6 +67,7 @@ final class PlayerSessionResources {
   }
 
   Future<void> onLifecycleExit(PlaybackSnapshot snapshot) async {
+    if (previewSuspended) return;
     await _progress?.onLifecycleExit(positionMs: snapshot.positionMs);
   }
 

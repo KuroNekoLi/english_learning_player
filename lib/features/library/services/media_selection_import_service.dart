@@ -2,6 +2,7 @@ import 'package:path/path.dart' as p;
 import 'package:flutter/foundation.dart';
 
 import '../../subtitles/domain/subtitle_filename_matcher.dart';
+import '../../learning_content/services/learning_sidecar_importer.dart';
 import '../../subtitles/domain/subtitle_models.dart';
 import '../../subtitles/services/subtitle_import_service.dart';
 import '../domain/audio_import_source.dart';
@@ -15,6 +16,7 @@ final class MediaSelectionImportService {
     required this._audioImporter,
     required this._subtitleImporter,
     this._matcher = const SubtitleFilenameMatcher(),
+    this.learningImporter,
   });
 
   final String ownerId;
@@ -22,6 +24,7 @@ final class MediaSelectionImportService {
   final AudioImportService _audioImporter;
   final SubtitleImportService _subtitleImporter;
   final SubtitleFilenameMatcher _matcher;
+  final LearningSidecarImporter? learningImporter;
 
   Future<MediaSelectionImportResult> importFiles(
     List<AudioImportSource> files, {
@@ -188,6 +191,51 @@ final class MediaSelectionImportService {
         }
       }
     }
+    var learningImported = 0, learningFailures = 0, unmatchedLearning = 0;
+    final sidecars = files
+        .where((file) => isLearningSidecar(file.name))
+        .toList();
+    if (sidecars.isNotEmpty) {
+      final learningTargets = <LearningSidecarTarget>[
+        if (audioFiles.isNotEmpty)
+          for (final entry in sourceNamesByMaterial.entries)
+            (materialId: entry.key, mediaPath: p.basename(entry.value))
+        else
+          for (final material in await _repository.listMaterials())
+            (materialId: material.id, mediaPath: '${material.title}.m4a'),
+      ];
+      for (final file in sidecars) {
+        final id = matchLearningSidecar(p.basename(file.name), learningTargets);
+        if (id == null ||
+            sidecars
+                    .where(
+                      (other) =>
+                          p.basename(other.name).toLowerCase() ==
+                          p.basename(file.name).toLowerCase(),
+                    )
+                    .length !=
+                1) {
+          unmatchedLearning++;
+          continue;
+        }
+        final importer = learningImporter;
+        if (importer == null) {
+          learningFailures++;
+          continue;
+        }
+        try {
+          await importer.importForMaterial(
+            materialId: id,
+            sourceName: file.name,
+            bytes: file.openRead(),
+            byteLength: file.byteLength,
+          );
+          learningImported++;
+        } catch (_) {
+          learningFailures++;
+        }
+      }
+    }
     final unmatchedSubtitles = subtitleFiles
         .where((file) => !matchedSubtitles.contains(p.basename(file.name)))
         .length;
@@ -199,6 +247,9 @@ final class MediaSelectionImportService {
       audioFailures: audioFailures,
       subtitleFailures: subtitleFailures,
       unmatchedSubtitles: unmatchedSubtitles,
+      learningImported: learningImported,
+      learningFailures: learningFailures,
+      unmatchedLearning: unmatchedLearning,
     );
   }
 
@@ -277,6 +328,9 @@ final class MediaSelectionImportResult {
     required this.audioFailures,
     required this.subtitleFailures,
     required this.unmatchedSubtitles,
+    this.learningImported = 0,
+    this.learningFailures = 0,
+    this.unmatchedLearning = 0,
   }) : importedMaterials = List.unmodifiable(importedMaterials);
 
   final List<LearningMaterial> importedMaterials;
@@ -285,4 +339,5 @@ final class MediaSelectionImportResult {
   final int audioFailures;
   final int subtitleFailures;
   final int unmatchedSubtitles;
+  final int learningImported, learningFailures, unmatchedLearning;
 }

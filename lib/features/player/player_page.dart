@@ -13,6 +13,11 @@ import '../../features/library/material_repository.dart';
 import 'player_view_model.dart';
 import 'subtitle_style.dart';
 import '../dictionary/dictionary_dependencies.dart';
+import '../../core/db/account_database_providers.dart';
+import '../learning_content/widgets/learning_notes_page.dart';
+import '../learning_content/learning_playback_dependencies.dart';
+import '../learning_content/domain/learning_notes.dart';
+import '../learning_content/learning_content_repository.dart';
 import 'widgets/subtitle_style_sheet.dart';
 import 'widgets/playback_controls.dart';
 import 'widgets/subtitle_empty_state.dart';
@@ -78,6 +83,7 @@ final class _PlayerPageState extends ConsumerState<PlayerPage>
   Widget build(BuildContext context) {
     final state = ref.watch(playerViewModelProvider);
     final viewModel = ref.read(playerViewModelProvider.notifier);
+    final scope = ref.watch(accountScopeProvider);
     return CallbackShortcuts(
       bindings: {
         const SingleActivator(LogicalKeyboardKey.space):
@@ -93,6 +99,32 @@ final class _PlayerPageState extends ConsumerState<PlayerPage>
         autofocus: true,
         child: Scaffold(
           appBar: AppBar(
+            actions: [
+              if (scope.ownerId == widget.material.ownerId && state.isReady)
+                IconButton(
+                  tooltip: canOpenLearningNotes(state, widget.material.id)
+                      ? '學習筆記'
+                      : '離開精聽或顯示字幕後可開啟學習筆記',
+                  onPressed: canOpenLearningNotes(state, widget.material.id)
+                      ? () => Navigator.of(context).push(
+                          MaterialPageRoute<void>(
+                            builder: (_) => LearningNotesPage(
+                              request: (
+                                ownerId: scope.ownerId,
+                                cloudUid: scope.cloudUid,
+                                materialId: widget.material.id,
+                                materialTitle: widget.material.title,
+                                documentId: null,
+                              ),
+                              initialCueId: state.learning?.currentCue?.id,
+                              guardPlayer: true,
+                            ),
+                          ),
+                        )
+                      : null,
+                  icon: const Icon(Icons.auto_stories_outlined),
+                ),
+            ],
             title: Tooltip(
               message: widget.material.title,
               excludeFromSemantics: true,
@@ -144,6 +176,33 @@ final class _PlayerPageState extends ConsumerState<PlayerPage>
     final savedWords = style.highlightSavedWords
         ? ref.watch(savedDictionaryWordKeysProvider)
         : const <String>{};
+    final scope = ref.watch(accountScopeProvider);
+    final english = state.englishTrack;
+    final chinese = state.subtitleTracks
+        .where(
+          (t) => t.isSelected && t.languageTag.toLowerCase().startsWith('zh'),
+        )
+        .firstOrNull;
+    final indexRequest =
+        english != null &&
+            scope.ownerId == widget.material.ownerId &&
+            state.material?.id == widget.material.id &&
+            style.highlightLearningContent &&
+            canOpenLearningNotes(state, widget.material.id)
+        ? (
+            ownerId: scope.ownerId,
+            cloudUid: scope.cloudUid,
+            materialId: widget.material.id,
+            english: english,
+            chinese: chinese,
+          )
+        : null;
+    final asyncIndex = indexRequest == null
+        ? null
+        : ref.watch(learningPlaybackIndexProvider(indexRequest));
+    final index = asyncIndex?.isLoading == false
+        ? asyncIndex?.asData?.value
+        : null;
     return SafeArea(
       child: Center(
         child: ConstrainedBox(
@@ -177,6 +236,79 @@ final class _PlayerPageState extends ConsumerState<PlayerPage>
                             timeline: state.timeline!,
                             style: style,
                             savedWords: savedWords,
+                            learningIndex: index,
+                            onLearningTap: index == null
+                                ? null
+                                : (cueId, highlight) {
+                                    final current = ref.read(
+                                      playerViewModelProvider,
+                                    );
+                                    final currentScope = ref.read(
+                                      accountScopeProvider,
+                                    );
+                                    if (!canOpenLearningNotes(
+                                          current,
+                                          widget.material.id,
+                                        ) ||
+                                        currentScope.ownerId != scope.ownerId ||
+                                        currentScope.cloudUid !=
+                                            scope.cloudUid ||
+                                        current.englishTrack != english ||
+                                        current.subtitleTracks
+                                                .where(
+                                                  (t) =>
+                                                      t.isSelected &&
+                                                      t.languageTag
+                                                          .toLowerCase()
+                                                          .startsWith('zh'),
+                                                )
+                                                .firstOrNull !=
+                                            chinese ||
+                                        ref
+                                            .read(
+                                              learningPlaybackIndexProvider(
+                                                indexRequest!,
+                                              ),
+                                            )
+                                            .isLoading ||
+                                        ref
+                                                .read(
+                                                  learningPlaybackIndexProvider(
+                                                    indexRequest,
+                                                  ),
+                                                )
+                                                .asData
+                                                ?.value !=
+                                            index) {
+                                      return;
+                                    }
+                                    Navigator.of(context).push(
+                                      MaterialPageRoute<void>(
+                                        builder: (_) => LearningNotesPage(
+                                          request: (
+                                            ownerId: scope.ownerId,
+                                            cloudUid: scope.cloudUid,
+                                            materialId: widget.material.id,
+                                            materialTitle:
+                                                widget.material.title,
+                                            documentId: null,
+                                          ),
+                                          initialCueId: cueId,
+                                          guardPlayer: true,
+                                          initialCategory:
+                                              highlight.kind ==
+                                                  LearningItemKind.expression
+                                              ? LearningNotesCategory.expression
+                                              : LearningNotesCategory
+                                                    .vocabulary,
+                                          initialItemId: highlight.itemId,
+                                          initialOccurrenceIndex:
+                                              highlight.occurrenceIndex,
+                                          initialDocumentId: index.documentId,
+                                        ),
+                                      ),
+                                    );
+                                  },
                             materialId: widget.material.id,
                             materialTitle: widget.material.title,
                             visibility:

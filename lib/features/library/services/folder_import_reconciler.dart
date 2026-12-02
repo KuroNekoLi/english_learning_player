@@ -7,6 +7,8 @@ import 'package:path/path.dart' as p;
 import '../../../core/files/audio_file_type.dart';
 import '../../../core/platform/folder_access_gateway.dart';
 import '../../subtitles/domain/subtitle_filename_matcher.dart';
+import '../../learning_content/services/learning_sidecar_importer.dart';
+import '../../learning_content/domain/learning_document.dart';
 import '../../subtitles/domain/subtitle_models.dart';
 import '../../subtitles/standalone_subtitle_file_repository.dart';
 import '../../subtitles/services/subtitle_import_service.dart';
@@ -32,6 +34,7 @@ final class FolderImportReconciler {
     required this._standaloneSubtitles,
     required this.ownerId,
     this.libraryFolders,
+    this.learningImporter,
     this.choiceRepository,
     this.bindingId = 'primary-icloud-source',
     this.playlistTitle = 'iCloud 資料夾',
@@ -46,6 +49,7 @@ final class FolderImportReconciler {
   final String ownerId;
   final LibraryFolderRepository? libraryFolders;
   final FolderImportChoiceRepository? choiceRepository;
+  final LearningSidecarImporter? learningImporter;
   final String bindingId;
   final String playlistTitle;
   final SubtitleFilenameMatcher _matcher = const SubtitleFilenameMatcher();
@@ -441,6 +445,60 @@ final class FolderImportReconciler {
       }
     }
 
+    // Sidecars are considered only after all subtitle tracks have been saved.
+    var importedLearning = 0, unmatchedLearning = 0, learningFailures = 0;
+    final sidecars = inventory
+        .where((entry) => isLearningSidecar(entry.relativePath))
+        .toList();
+    final learningTargets = <LearningSidecarTarget>[
+      for (final entry in materialByAudioPath.entries)
+        (materialId: entry.value.id, mediaPath: entry.key),
+    ];
+    for (final entry in sidecars) {
+      if (entry.status == FolderEntryStatus.pendingDownload) {
+        pending++;
+        continue;
+      }
+      final id = matchLearningSidecar(entry.relativePath, learningTargets);
+      if (id == null ||
+          sidecars
+                  .where(
+                    (other) =>
+                        other.relativePath.toLowerCase() ==
+                        entry.relativePath.toLowerCase(),
+                  )
+                  .length !=
+              1) {
+        unmatchedLearning++;
+        continue;
+      }
+      final importer = learningImporter;
+      if (importer == null) {
+        learningFailures++;
+        continue;
+      }
+      File? staged;
+      try {
+        if (entry.byteLength != null && entry.byteLength! > maxLearningBytes) {
+          throw const FormatException('learning payload too large');
+        }
+        staged = File.fromUri(
+          await _gateway.stageFile(bindingId, entry.relativePath),
+        );
+        await importer.importForMaterial(
+          materialId: id,
+          sourceName: entry.relativePath,
+          bytes: staged.openRead(),
+          byteLength: await staged.length(),
+        );
+        importedLearning++;
+      } catch (_) {
+        learningFailures++;
+      } finally {
+        await _deleteStaging(staged);
+      }
+    }
+
     // Preserve every source SRT independently of whether it matched a media
     // item or could be parsed into a subtitle track. This keeps the complete
     // directory tree portable to another device.
@@ -478,6 +536,9 @@ final class FolderImportReconciler {
       renamedAudio: renamed,
       duplicateAudio: duplicates,
       importedSubtitles: subtitlesImported,
+      importedLearning: importedLearning,
+      unmatchedLearning: unmatchedLearning,
+      learningFailures: learningFailures,
       pendingDownload: pending,
       ambiguousSubtitles: ambiguousSubtitles,
       failures: failures,
@@ -534,12 +595,16 @@ final class FolderReconciliationResult {
     required this.failures,
     required this.missingSourceEntries,
     this.conflicts = const [],
+    this.importedLearning = 0,
+    this.unmatchedLearning = 0,
+    this.learningFailures = 0,
   });
 
   final int importedAudio;
   final int renamedAudio;
   final int duplicateAudio;
   final int importedSubtitles;
+  final int importedLearning, unmatchedLearning, learningFailures;
   final int pendingDownload;
   final int ambiguousSubtitles;
   final int failures;

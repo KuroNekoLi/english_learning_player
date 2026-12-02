@@ -13,6 +13,7 @@ final class SubtitleStyle {
     this.translationOpacity = 1,
     this.readingWidth = 900,
     this.highlightSavedWords = true,
+    this.highlightLearningContent = true,
   });
 
   final double englishSize,
@@ -21,7 +22,7 @@ final class SubtitleStyle {
       spacing,
       translationOpacity,
       readingWidth;
-  final bool highlightSavedWords;
+  final bool highlightSavedWords, highlightLearningContent;
 
   SubtitleStyle copyWith({
     double? englishSize,
@@ -31,6 +32,7 @@ final class SubtitleStyle {
     double? translationOpacity,
     double? readingWidth,
     bool? highlightSavedWords,
+    bool? highlightLearningContent,
   }) => SubtitleStyle(
     englishSize: englishSize ?? this.englishSize,
     chineseSize: chineseSize ?? this.chineseSize,
@@ -39,6 +41,8 @@ final class SubtitleStyle {
     translationOpacity: translationOpacity ?? this.translationOpacity,
     readingWidth: readingWidth ?? this.readingWidth,
     highlightSavedWords: highlightSavedWords ?? this.highlightSavedWords,
+    highlightLearningContent:
+        highlightLearningContent ?? this.highlightLearningContent,
   );
 
   Map<String, Object> toJson() => {
@@ -49,6 +53,7 @@ final class SubtitleStyle {
     'translationOpacity': translationOpacity,
     'readingWidth': readingWidth,
     'highlightSavedWords': highlightSavedWords,
+    'highlightLearningContent': highlightLearningContent,
   };
 
   factory SubtitleStyle.fromJson(Map<String, dynamic> json) {
@@ -67,6 +72,7 @@ final class SubtitleStyle {
       translationOpacity: read('translationOpacity', 1, 0.5, 1),
       readingWidth: read('readingWidth', 900, 480, 1200),
       highlightSavedWords: json['highlightSavedWords'] != false,
+      highlightLearningContent: json['highlightLearningContent'] != false,
     );
   }
 }

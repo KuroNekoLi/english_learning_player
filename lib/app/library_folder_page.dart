@@ -80,7 +80,13 @@ final class _LibraryFolderPageState extends ConsumerState<LibraryFolderPage> {
       }
       if (!mounted) return;
       final failures = result.audioFailures + result.subtitleFailures;
-      final message = result.importedMaterials.isNotEmpty
+      final message =
+          result.learningImported +
+                  result.learningFailures +
+                  result.unmatchedLearning >
+              0
+          ? '學習教材 ${result.learningImported}、未配對 ${result.unmatchedLearning}、失敗 ${result.learningFailures}；音訊 ${result.importedMaterials.length}、字幕 ${result.subtitlesImported}、媒體失敗 $failures。'
+          : result.importedMaterials.isNotEmpty
           ? '已匯入 ${result.importedMaterials.length} 個教材至「${widget.folder.title}」'
                 '${failures > 0 ? '；另有 $failures 個檔案失敗' : '。'}'
           : result.subtitlesImported > 0
