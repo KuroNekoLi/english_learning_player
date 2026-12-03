@@ -45,12 +45,15 @@ abstract interface class RangeFetcher {
   );
 }
 
-/// A fresh client per bounded request makes cancellation independent.
+/// Reuse idle clients only. A client is exclusively checked out for a
+/// bounded request, so force-closing a cancelled request cannot abort another.
+/// Pools are profile-scoped; request headers and signed URLs are never cached.
 final class NativeRangeFetcher implements RangeFetcher {
   NativeRangeFetcher({
     required String bucket,
     this.timeout = const Duration(seconds: 20),
-  }) : _endpoint = ((d) {
+  }) : reuseConnections = true,
+       _endpoint = ((d) {
          final uri = d.uri;
          if (uri.scheme != 'https' ||
              uri.host != 'storage.googleapis.com' ||
@@ -68,6 +71,7 @@ final class NativeRangeFetcher implements RangeFetcher {
   NativeRangeFetcher.loopbackFixture(
     Uri endpoint, {
     this.timeout = const Duration(seconds: 5),
+    this.reuseConnections = true,
   }) : _endpoint = ((_) {
          if (endpoint.scheme != 'http' ||
              endpoint.host != '127.0.0.1' ||
@@ -79,6 +83,63 @@ final class NativeRangeFetcher implements RangeFetcher {
 
   final Uri Function(RemotePlaybackDescriptor) _endpoint;
   final Duration timeout;
+
+  final bool reuseConnections;
+  final _idle = <({String profile, HttpClient client})>[];
+  final _active = <HttpClient, String>{};
+  bool _closed = false;
+  static const _maxIdle = 4;
+
+  HttpClient _take(String profile) {
+    if (_closed) throw StateError('Range fetcher closed');
+    final index = _idle.lastIndexWhere((entry) => entry.profile == profile);
+    final client = index >= 0
+        ? _idle.removeAt(index).client
+        : (HttpClient()
+            ..autoUncompress = false
+            ..connectionTimeout = timeout
+            ..idleTimeout = const Duration(seconds: 15)
+            ..maxConnectionsPerHost = 1);
+    _active[client] = profile;
+    return client;
+  }
+
+  void _return(HttpClient client, String profile, {required bool reusable}) {
+    final owned = _active.remove(client) != null;
+    if (!owned || _closed || !reusable || !reuseConnections) {
+      client.close(force: true);
+      return;
+    }
+    if (_idle.length >= _maxIdle) {
+      _idle.removeAt(0).client.close(force: true);
+    }
+    _idle.add((profile: profile, client: client));
+  }
+
+  /// In-flight requests are also cancelled by the reader's scope cancellation.
+  void revokeProfile(String profile) {
+    for (final entry in _idle.where((e) => e.profile == profile).toList()) {
+      _idle.remove(entry);
+      entry.client.close(force: true);
+    }
+    for (final entry
+        in _active.entries.where((e) => e.value == profile).toList()) {
+      _active.remove(entry.key);
+      entry.key.close(force: true);
+    }
+  }
+
+  void close() {
+    _closed = true;
+    for (final entry in _idle) {
+      entry.client.close(force: true);
+    }
+    for (final client in _active.keys) {
+      client.close(force: true);
+    }
+    _idle.clear();
+    _active.clear();
+  }
 
   @override
   Future<Uint8List> fetch(
@@ -99,17 +160,18 @@ final class NativeRangeFetcher implements RangeFetcher {
         'end': endExclusive,
       });
     }
-    final client = HttpClient()
-      ..autoUncompress = false
-      ..connectionTimeout = timeout;
+    // Validate every descriptor, including a pooled connection.
+    final endpoint = _endpoint(descriptor);
+    final client = _take(descriptor.profileId);
     var finished = false;
+    var reusable = false;
     unawaited(
       cancellation.whenCancelled.then((_) {
         if (!finished) client.close(force: true);
       }),
     );
     try {
-      final req = await client.getUrl(_endpoint(descriptor)).timeout(timeout);
+      final req = await client.getUrl(endpoint).timeout(timeout);
       cancellation.check();
       req.followRedirects = false;
       req.headers.set(
@@ -176,6 +238,7 @@ final class NativeRangeFetcher implements RangeFetcher {
           'bytes': bytes.length,
         });
       }
+      reusable = true;
       return bytes.takeBytes();
     } on RangeFetchException catch (error) {
       if (kDebugMode) {
@@ -202,7 +265,11 @@ final class NativeRangeFetcher implements RangeFetcher {
       throw const RangeFetchException(RangeFailure.network);
     } finally {
       finished = true;
-      client.close(force: true);
+      _return(
+        client,
+        descriptor.profileId,
+        reusable: reusable && !cancellation.cancelled,
+      );
     }
   }
 }

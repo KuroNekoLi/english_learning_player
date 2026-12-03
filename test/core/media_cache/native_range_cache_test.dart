@@ -19,7 +19,9 @@ void main() {
   late MediaCacheManager manager;
   late NativeRangeReader reader;
   late List<String> ranges;
+  late List<int> ports;
   late String mode;
+  Completer<void>? heldRequest, heldRelease;
   late RemotePlaybackDescriptor descriptor;
 
   MediaCacheManager create({int max = 1024 * 1024}) => MediaCacheManager(
@@ -35,13 +37,21 @@ void main() {
     root = await Directory.systemTemp.createTemp('elp-range-test-');
     server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     ranges = [];
+    ports = [];
     mode = 'valid';
+    heldRequest = null;
+    heldRelease = null;
     server.listen((req) async {
       final range = req.headers.value('range')!;
       ranges.add(range);
+      ports.add(req.connectionInfo!.remotePort);
       final match = RegExp(r'bytes=(\d+)-(\d+)').firstMatch(range)!;
       final start = int.parse(match[1]!);
       final end = int.parse(match[2]!);
+      if (start == 0 && heldRelease != null) {
+        heldRequest!.complete();
+        await heldRelease!.future;
+      }
       final res = req.response;
       if (mode == 'full') {
         res.statusCode = 200;
@@ -58,7 +68,9 @@ void main() {
         );
         res.headers.contentType = ContentType('audio', 'mp4');
         if (mode == 'compressed') res.headers.set('content-encoding', 'gzip');
-        res.add(data.sublist(start, mode == 'short' ? end : end + 1));
+        final payload = data.sublist(start, mode == 'short' ? end : end + 1);
+        res.contentLength = payload.length;
+        res.add(payload);
       }
       try {
         await res.close();
@@ -90,6 +102,110 @@ void main() {
     reader.close();
     await server.close(force: true);
     await root.delete(recursive: true);
+  });
+
+  test(
+    'successive ranges reuse socket, cancelling a completed token is harmless',
+    () async {
+      final fetch = NativeRangeFetcher.loopbackFixture(
+        Uri(scheme: 'http', host: '127.0.0.1', port: server.port),
+      );
+      addTearDown(fetch.close);
+      final first = RangeCancellation();
+      expect(await fetch.fetch(descriptor, 0, 4, first), data.sublist(0, 4));
+      first.cancel();
+      expect(
+        await fetch.fetch(descriptor, 4, 8, RangeCancellation()),
+        data.sublist(4, 8),
+      );
+      expect(ports.toSet(), hasLength(1));
+      fetch.revokeProfile(descriptor.profileId);
+      expect(
+        await fetch.fetch(descriptor, 8, 12, RangeCancellation()),
+        data.sublist(8, 12),
+      );
+      expect(ports.toSet(), hasLength(2));
+    },
+  );
+
+  test(
+    'cancelling an active pooled client does not close another request',
+    () async {
+      final fetch = NativeRangeFetcher.loopbackFixture(
+        Uri(scheme: 'http', host: '127.0.0.1', port: server.port),
+      );
+      addTearDown(fetch.close);
+      heldRequest = Completer<void>();
+      heldRelease = Completer<void>();
+      final cancellation = RangeCancellation();
+      final pending = fetch.fetch(descriptor, 0, 4, cancellation);
+      final cancelled = expectLater(
+        pending,
+        throwsA(
+          isA<RangeFetchException>().having(
+            (e) => e.failure,
+            'failure',
+            RangeFailure.cancelled,
+          ),
+        ),
+      );
+      await heldRequest!.future;
+      try {
+        final other = fetch.fetch(descriptor, 4, 8, RangeCancellation());
+        cancellation.cancel();
+        await cancelled.timeout(const Duration(seconds: 2));
+        expect(await other, data.sublist(4, 8));
+        expect(ports.toSet(), hasLength(2));
+        await fetch.fetch(descriptor, 8, 12, RangeCancellation());
+        expect(ports[2], ports[1]);
+      } finally {
+        heldRelease!.complete();
+      }
+    },
+  );
+
+  test(
+    'failed response discards client; next range uses a fresh connection',
+    () async {
+      final fetch = NativeRangeFetcher.loopbackFixture(
+        Uri(scheme: 'http', host: '127.0.0.1', port: server.port),
+      );
+      addTearDown(fetch.close);
+      mode = 'denied';
+      await expectLater(
+        fetch.fetch(descriptor, 0, 4, RangeCancellation()),
+        throwsA(isA<RangeFetchException>()),
+      );
+      mode = 'valid';
+      expect(
+        await fetch.fetch(descriptor, 0, 4, RangeCancellation()),
+        data.sublist(0, 4),
+      );
+      expect(ports.toSet(), hasLength(2));
+    },
+  );
+
+  test('different profiles never share idle client', () async {
+    final fetch = NativeRangeFetcher.loopbackFixture(
+      Uri(scheme: 'http', host: '127.0.0.1', port: server.port),
+    );
+    addTearDown(fetch.close);
+    final other = RemotePlaybackDescriptor(
+      profileId: 'other',
+      cloudUid: descriptor.cloudUid,
+      materialId: descriptor.materialId,
+      sha256: descriptor.sha256,
+      byteLength: descriptor.byteLength,
+      mediaType: descriptor.mediaType,
+      storagePath: descriptor.storagePath,
+      uri: descriptor.uri,
+      expiresAt: descriptor.expiresAt,
+    );
+    await fetch.fetch(descriptor, 0, 4, RangeCancellation());
+    await fetch.fetch(other, 0, 4, RangeCancellation());
+    await fetch.fetch(descriptor, 4, 8, RangeCancellation());
+    expect(ports[0], isNot(ports[1]));
+    expect(ports[2], ports[0]);
   });
 
   test(

@@ -90,3 +90,5 @@
 - [WP-32.6.6 Playback Diagnostics](agent/wp-32.6.6-playback-diagnostics.md)：Debug 原音追蹤、按台灣時間及教材/單字查詢、Release 排除。
 
 - [WP-32.6.7 Playback Reliability & Resource Lifecycle Hardening](agent/wp-32.6.7-playback-reliability-hardening.md)：實作、測試、Debug 操作及未驗收限制。
+
+- [WP-32.6.8 Playback Startup Performance Optimization](agent/wp-32.6.8-startup-performance/README.md)：連線池、效能基準、M4A 稽核及實機驗收限制。

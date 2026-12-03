@@ -249,6 +249,9 @@ final class NativeRangeReader {
   }
 
   void cancelScope(String profileId) {
+    if (fetcher case final NativeRangeFetcher native) {
+      native.revokeProfile(profileId);
+    }
     final scope = CacheKey.scopeFor(profileId);
     for (final entry in _readers.entries.toList()) {
       if (entry.value.descriptor.key.scope == scope) entry.key.cancel();
@@ -257,6 +260,9 @@ final class NativeRangeReader {
 
   void close() {
     _closed = true;
+    if (fetcher case final NativeRangeFetcher native) {
+      native.close();
+    }
     for (final token in _readers.keys.toList()) {
       token.cancel();
     }
