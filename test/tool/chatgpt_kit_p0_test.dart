@@ -9,22 +9,11 @@ import '../../tool/learning_batch/batch_contract.dart';
 import 'learning_batch_test.dart' show fixtureItems;
 
 String time(int s) =>
-    '00:' +
-    (s ~/ 60).toString().padLeft(2, '0') +
-    ':' +
-    (s % 60).toString().padLeft(2, '0') +
-    ',000';
+    '00:${(s ~/ 60).toString().padLeft(2, '0')}:${(s % 60).toString().padLeft(2, '0')},000';
 List<int> srt(List<String> cues) => utf8.encode(
   [
     for (var i = 0; i < cues.length; i++)
-      (i + 1).toString() +
-          '\n' +
-          time(i * 2) +
-          ' --> ' +
-          time(i * 2 + 2) +
-          '\n' +
-          cues[i] +
-          '\n',
+      '${i + 1}\n${time(i * 2)} --> ${time(i * 2 + 2)}\n${cues[i]}\n',
   ].join('\n'),
 );
 
