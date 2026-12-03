@@ -1,5 +1,10 @@
 import 'dart:async';
 
+import 'package:english_learning_player/core/diagnostics/playback_diagnostics.dart';
+
+import '../../core/diagnostics/playback_diagnostics_test.dart'
+    show MemoryPlaybackLogStore, rows;
+
 import 'package:english_learning_player/features/player/widgets/subtitle_cue_card.dart';
 import 'package:english_learning_player/features/player/widgets/playback_controls.dart';
 import 'package:english_learning_player/features/learning_content/domain/personal_learning.dart';
@@ -303,6 +308,49 @@ void main() {
     }
     await tester.pumpAndSettle();
   }
+
+  testWidgets(
+    'WP-32.6.6 Level 3 original button emits correlated debug trace',
+    (tester) async {
+      final journal = PlaybackJournal(MemoryPlaybackLogStore());
+      PlaybackDiagnostics.installTestJournal(journal);
+      addTearDown(() => PlaybackDiagnostics.installTestJournal(null));
+      await loadLearningFixture(tester);
+      await tester.tap(find.text('單字片語'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('片語 (1)'));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('come under fire'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('come under fire'));
+      await tester.pumpAndSettle();
+      final original = find.byTooltip('播放字幕原音（整句）').first;
+      await tester.ensureVisible(original);
+      await tester.pumpAndSettle();
+      await tester.tap(original);
+      await tester.pumpAndSettle();
+      expect(audio.snapshot.positionMs, 1250);
+      audio.advanceTo(6250);
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(PlayerPage)),
+      );
+      await drainClipEvents(tester, container);
+      final data = rows(await journal.export());
+      expect(data.first['event'], 'tap');
+      expect(data.first['word'], 'come under fire');
+      expect(data.first['title'], material.title);
+      expect(
+        data.singleWhere((r) => r['event'] == 'range_resolved')['endMs'],
+        6250,
+      );
+      expect(
+        data.singleWhere((r) => r['event'] == 'clip_result')['reason'],
+        'range_end',
+      );
+      expect(data.last['event'], 'trace_end');
+      expect(data.map((r) => r['trace']).toSet().length, 1);
+    },
+  );
 
   testWidgets(
     'P0 tabs share playback, return to latest cue and locate original',

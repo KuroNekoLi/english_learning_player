@@ -1,5 +1,9 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show kDebugMode;
+
+import '../../core/diagnostics/playback_diagnostics.dart';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/audio/audio_engine.dart';
@@ -668,6 +672,11 @@ final class PlayerViewModel extends Notifier<PlayerViewState> {
   }
 
   Future<void> onLifecycleExit() async {
+    if (kDebugMode) {
+      PlaybackDiagnostics.eventFor(state.material?.id, 'cancel_requested', {
+        'reason': 'lifecycle_exit',
+      });
+    }
     cancelContextualPause();
     await _learningClip.stop(resumePlaying: false);
     await _resources.onLifecycleExit(_audioEngine.snapshot);
@@ -683,6 +692,7 @@ final class PlayerViewModel extends Notifier<PlayerViewState> {
     String key,
     TimeRange range, {
     required bool Function() authorized,
+    PlaybackTrace? diagnostics,
   }) async {
     if (_learningClip.active ||
         _closingAccount ||
@@ -692,6 +702,9 @@ final class PlayerViewModel extends Notifier<PlayerViewState> {
         _session?.state.mode == LearningMode.intensive ||
         state.normalVisibility == SubtitleVisibility.hidden ||
         !authorized()) {
+      if (kDebugMode) {
+        diagnostics?.event('rejected', {'reason': 'player_guard'});
+      }
       return false;
     }
     final generation = _openGeneration;
@@ -702,6 +715,9 @@ final class PlayerViewModel extends Notifier<PlayerViewState> {
         !authorized() ||
         _session?.state.mode == LearningMode.intensive ||
         state.normalVisibility == SubtitleVisibility.hidden) {
+      if (kDebugMode) {
+        diagnostics?.event('rejected', {'reason': 'guard_after_speech_stop'});
+      }
       return false;
     }
     bool current() => _isCurrent(generation) && identical(_session, session);
@@ -710,6 +726,7 @@ final class PlayerViewModel extends Notifier<PlayerViewState> {
         range,
         isCurrent: current,
         mayStart: authorized,
+        diagnostics: diagnostics,
         suspend: (value) {
           _resources.previewSuspended = value;
           session.setPreviewSuspended(value);
@@ -721,7 +738,12 @@ final class PlayerViewModel extends Notifier<PlayerViewState> {
           );
         },
       );
-    } catch (_) {
+    } catch (error) {
+      if (kDebugMode) {
+        diagnostics?.event('player_error', {
+          'type': error.runtimeType.toString(),
+        });
+      }
       if (current()) state = state.copyWith(errorMessage: '無法播放或恢復原音片段。');
       return false;
     }

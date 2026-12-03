@@ -1,5 +1,9 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show kDebugMode;
+
+import '../../core/diagnostics/playback_diagnostics.dart';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/design_system/editorial_typography.dart';
@@ -100,6 +104,11 @@ final class _PlayerPageState extends ConsumerState<PlayerPage>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (kDebugMode) {
+      PlaybackDiagnostics.eventFor(widget.material.id, 'lifecycle', {
+        'state': state.name,
+      });
+    }
     if (state == AppLifecycleState.inactive ||
         state == AppLifecycleState.paused ||
         state == AppLifecycleState.detached) {
@@ -239,6 +248,10 @@ final class _PlayerPageState extends ConsumerState<PlayerPage>
                   tooltip: '更多選項',
                   enabled: state.isReady,
                   onSelected: (value) {
+                    if (kDebugMode && value == 'playbackDiagnostics') {
+                      unawaited(_copyPlaybackDiagnostics());
+                      return;
+                    }
                     if (value == 'immersive') {
                       setState(() => _immersive = !_immersive);
                       return;
@@ -269,6 +282,11 @@ final class _PlayerPageState extends ConsumerState<PlayerPage>
                     );
                   },
                   itemBuilder: (_) => [
+                    if (kDebugMode)
+                      const PopupMenuItem(
+                        value: 'playbackDiagnostics',
+                        child: Text('複製播放診斷紀錄（Debug）'),
+                      ),
                     if (_tab == 0)
                       PopupMenuItem(
                         value: 'immersive',
@@ -805,6 +823,24 @@ final class _PlayerPageState extends ConsumerState<PlayerPage>
             documentId: index.documentId,
           );
         }
+      }
+    }
+  }
+
+  Future<void> _copyPlaybackDiagnostics() async {
+    if (!kDebugMode) return;
+    try {
+      final log = await PlaybackDiagnostics.export();
+      if (!mounted) return;
+      if (log.isNotEmpty) await Clipboard.setData(ClipboardData(text: log));
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(log.isEmpty ? '尚無播放診斷紀錄' : '已複製播放診斷紀錄')),
+      );
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('無法複製播放診斷紀錄')));
       }
     }
   }

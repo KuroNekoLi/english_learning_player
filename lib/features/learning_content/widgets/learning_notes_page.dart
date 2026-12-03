@@ -1,4 +1,11 @@
 import 'dart:async';
+import 'dart:convert';
+
+import 'package:crypto/crypto.dart';
+
+import 'package:flutter/foundation.dart';
+
+import '../../../core/diagnostics/playback_diagnostics.dart';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
@@ -184,11 +191,27 @@ final class _LearningNotesPageState extends ConsumerState<LearningNotesPage> {
   void dispose() {
     _cancelledClip = true;
     final player = _clipPlayer;
-    if (player != null) unawaited(player.stopLearningClip());
+    if (player != null) {
+      if (kDebugMode) {
+        PlaybackDiagnostics.eventFor(
+          widget.request.materialId,
+          'cancel_requested',
+          {'reason': 'page_dispose'},
+        );
+      }
+      unawaited(player.stopLearningClip());
+    }
     super.dispose();
   }
 
-  void _cancelClip({bool resumePlaying = true}) {
+  void _cancelClip({bool resumePlaying = true, String reason = 'ui_action'}) {
+    if (kDebugMode && _clipPlayer != null) {
+      PlaybackDiagnostics.eventFor(
+        widget.request.materialId,
+        'cancel_requested',
+        {'reason': reason},
+      );
+    }
     _cancelledClip = true;
     final player = _clipPlayer;
     if (player != null) {
@@ -276,7 +299,7 @@ final class _LearningNotesPageState extends ConsumerState<LearningNotesPage> {
             next.hasError ||
             !identical(next.asData?.value, widget.contextualIndex)) {
           ref.read(playerViewModelProvider.notifier).cancelContextualPause();
-          _cancelClip(resumePlaying: false);
+          _cancelClip(resumePlaying: false, reason: 'index_refresh_or_changed');
         }
       });
     }
@@ -286,13 +309,15 @@ final class _LearningNotesPageState extends ConsumerState<LearningNotesPage> {
           (s) => canOpenLearningNotes(s, widget.request.materialId),
         ),
         (_, next) {
-          if (!next) _cancelClip(resumePlaying: false);
+          if (!next) {
+            _cancelClip(resumePlaying: false, reason: 'player_guard_changed');
+          }
         },
       );
       ref.listen(accountScopeProvider, (_, next) {
         if (next.ownerId != widget.request.ownerId ||
             next.cloudUid != widget.request.cloudUid) {
-          _cancelClip(resumePlaying: false);
+          _cancelClip(resumePlaying: false, reason: 'account_changed');
         }
       });
       if (allowed) {
@@ -309,7 +334,10 @@ final class _LearningNotesPageState extends ConsumerState<LearningNotesPage> {
                   .read(playerViewModelProvider.notifier)
                   .cancelContextualPause();
             }
-            _cancelClip(resumePlaying: false);
+            _cancelClip(
+              resumePlaying: false,
+              reason: 'notes_refresh_or_changed',
+            );
           }
         });
       }
@@ -1256,6 +1284,29 @@ final class _LearningNotesPageState extends ConsumerState<LearningNotesPage> {
     LearningNote note,
     int index,
   ) async {
+    final trace = kDebugMode
+        ? PlaybackDiagnostics.begin(
+            materialId: widget.request.materialId,
+            title: widget.request.materialTitle,
+            word: note.displayText,
+            category: note.category.name,
+            occurrence: index,
+            surface: widget.contextual ? 'contextual' : 'learning_notes',
+          )
+        : null;
+    try {
+      await _playOriginalImpl(data, note, index, trace);
+    } finally {
+      if (kDebugMode) trace?.close();
+    }
+  }
+
+  Future<void> _playOriginalImpl(
+    LearningNotesState data,
+    LearningNote note,
+    int index,
+    PlaybackTrace? trace,
+  ) async {
     if (!mounted ||
         !canOpenLearningNotes(
           ref.read(playerViewModelProvider),
@@ -1264,18 +1315,46 @@ final class _LearningNotesPageState extends ConsumerState<LearningNotesPage> {
         !_allowed(ref, watch: false) ||
         !data.isCurrent ||
         _historicalId != null) {
+      if (kDebugMode) trace?.event('rejected', {'reason': 'ui_guard'});
       return;
     }
     final player = ref.read(playerViewModelProvider.notifier);
     final current = ref.read(playerViewModelProvider);
     if (current.learningClipKey != null) {
       _cancelledClip = true;
+      if (kDebugMode) {
+        trace?.event('rejected', {'reason': 'toggle_stop'});
+        PlaybackDiagnostics.eventFor(
+          widget.request.materialId,
+          'cancel_requested',
+          {'reason': 'toggle_stop'},
+        );
+      }
       await player.stopLearningClip();
       return;
     }
-    if (_loadingClip || _clipPlayer != null) return;
+    if (_loadingClip || _clipPlayer != null) {
+      if (kDebugMode) trace?.event('rejected', {'reason': 'busy'});
+      return;
+    }
     final english = current.englishTrack;
-    if (english == null) return;
+    if (english == null) {
+      if (kDebugMode) trace?.event('rejected', {'reason': 'missing_english'});
+      return;
+    }
+    if (kDebugMode) {
+      trace?.attach();
+      trace?.event('resolve_start', {
+        'trackRevision': english.revision,
+        'documentFingerprint': sha256
+            .convert(utf8.encode(data.documentId ?? ''))
+            .toString(),
+        'offsetMs': english.offsetMs,
+      });
+      if (current.playback case final snapshot?) {
+        trace?.snapshot('before_resolve', snapshot);
+      }
+    }
     final chinese = current.subtitleTracks
         .where(
           (t) => t.isSelected && t.languageTag.toLowerCase().startsWith('zh'),
@@ -1309,25 +1388,44 @@ final class _LearningNotesPageState extends ConsumerState<LearningNotesPage> {
         index,
         current.playback?.durationMs,
       );
-      if (!mounted || !authorized()) return;
+      if (!mounted || !authorized()) {
+        if (kDebugMode) {
+          trace?.event('rejected', {'reason': 'authorization_after_range'});
+        }
+        return;
+      }
       if (range == null) {
+        if (kDebugMode) {
+          trace?.event('rejected', {'reason': 'range_unavailable'});
+        }
         ScaffoldMessenger.of(context)
             .showSnackBar(const SnackBar(content: Text('字幕或教材已變更，無法播放原音。')));
         return;
+      }
+      if (kDebugMode) {
+        trace?.event('range_resolved', {
+          'startMs': range.startMs,
+          'endMs': range.endMs,
+        });
       }
       final task = player.playLearningClip(
         request.materialId,
         key,
         range,
         authorized: authorized,
+        diagnostics: trace,
       );
       if (mounted) setState(() => _loadingClip = false);
       final played = await task;
+      if (kDebugMode) trace?.event('ui_result', {'success': played});
       if (mounted && !played && authorized()) {
         ScaffoldMessenger.of(context)
             .showSnackBar(const SnackBar(content: Text('原音片段未完成播放。')));
       }
-    } catch (_) {
+    } catch (error) {
+      if (kDebugMode) {
+        trace?.event('ui_error', {'type': error.runtimeType.toString()});
+      }
       if (mounted && authorized()) {
         ScaffoldMessenger.of(context)
             .showSnackBar(const SnackBar(content: Text('無法播放原音片段。')));
@@ -1354,6 +1452,13 @@ final class _LearningNotesPageState extends ConsumerState<LearningNotesPage> {
     setState(() => _openingDictionary = true);
     try {
       _cancelledClip = true;
+      if (kDebugMode && _clipPlayer != null) {
+        PlaybackDiagnostics.eventFor(
+          widget.request.materialId,
+          'cancel_requested',
+          {'reason': 'dictionary_open'},
+        );
+      }
       await _clipPlayer?.stopLearningClip(resumePlaying: false);
       if (!mounted || !_allowed(ref, watch: false)) return;
       final original =
