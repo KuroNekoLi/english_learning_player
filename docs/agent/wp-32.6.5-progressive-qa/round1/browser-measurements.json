@@ -1,0 +1,457 @@
+{
+  "browser": "138.0.7204.49",
+  "results": [
+    {
+      "name": "cloud-light",
+      "w": 393,
+      "h": 661,
+      "theme": "light",
+      "measurements": [
+        {
+          "name": "downloading",
+          "subtitlePanel": {
+            "x": 108.39360046386719,
+            "y": 259,
+            "width": 176.21279907226562,
+            "height": 144
+          },
+          "status": "loading",
+          "subtitlePhase": "downloading",
+          "learningSyncing": true,
+          "timings": {
+            "localSubtitleRead": 0
+          },
+          "hasSubtitles": false,
+          "player": {
+            "x": 0,
+            "y": 571,
+            "width": 393,
+            "height": 90
+          },
+          "primaryPlay": {
+            "x": 174.5,
+            "y": 615,
+            "width": 44,
+            "height": 44
+          },
+          "playing": false,
+          "positionMs": 0
+        },
+        {
+          "name": "reading",
+          "transcript": {
+            "x": 0,
+            "y": 118,
+            "width": 393,
+            "height": 452
+          },
+          "status": "loading",
+          "subtitlePhase": "ready",
+          "learningSyncing": true,
+          "timings": {
+            "localSubtitleRead": 0,
+            "subtitleVisible": 2202,
+            "subtitleSyncSettled": 2202
+          },
+          "hasSubtitles": true,
+          "player": {
+            "x": 0,
+            "y": 571,
+            "width": 393,
+            "height": 90
+          },
+          "primaryPlay": {
+            "x": 174.5,
+            "y": 615,
+            "width": 44,
+            "height": 44
+          },
+          "playing": false,
+          "positionMs": 0
+        },
+        {
+          "name": "audio-ready",
+          "transcript": {
+            "x": 0,
+            "y": 92,
+            "width": 393,
+            "height": 478
+          },
+          "activeCue": {
+            "x": 12,
+            "y": 228,
+            "width": 369,
+            "height": 132
+          },
+          "badge": {
+            "x": 273,
+            "y": 230,
+            "width": 56,
+            "height": 44
+          },
+          "status": "ready",
+          "subtitlePhase": "ready",
+          "learningSyncing": true,
+          "timings": {
+            "localSubtitleRead": 0,
+            "subtitleVisible": 2202,
+            "subtitleSyncSettled": 2202,
+            "audioPrepared": 4901,
+            "playbackReady": 4902
+          },
+          "hasSubtitles": true,
+          "player": {
+            "x": 0,
+            "y": 571,
+            "width": 393,
+            "height": 90
+          },
+          "primaryPlay": {
+            "x": 174.5,
+            "y": 615,
+            "width": 44,
+            "height": 44
+          },
+          "playing": false,
+          "positionMs": 62000
+        },
+        {
+          "name": "complete",
+          "transcript": {
+            "x": 0,
+            "y": 92,
+            "width": 393,
+            "height": 478
+          },
+          "activeCue": {
+            "x": 12,
+            "y": 213.1,
+            "width": 369,
+            "height": 132
+          },
+          "badge": {
+            "x": 273,
+            "y": 215.1,
+            "width": 56,
+            "height": 44
+          },
+          "status": "ready",
+          "subtitlePhase": "ready",
+          "learningSyncing": false,
+          "timings": {
+            "localSubtitleRead": 0,
+            "subtitleVisible": 2202,
+            "subtitleSyncSettled": 2202,
+            "audioPrepared": 4901,
+            "playbackReady": 4902,
+            "learningSyncSettled": 6204
+          },
+          "hasSubtitles": true,
+          "player": {
+            "x": 0,
+            "y": 571,
+            "width": 393,
+            "height": 90
+          },
+          "primaryPlay": {
+            "x": 174.5,
+            "y": 615,
+            "width": 44,
+            "height": 44
+          },
+          "playing": false,
+          "positionMs": 62000
+        }
+      ],
+      "errors": []
+    },
+    {
+      "name": "cached-dark",
+      "w": 390,
+      "h": 650,
+      "theme": "dark",
+      "measurements": [
+        {
+          "name": "reading",
+          "transcript": {
+            "x": 0,
+            "y": 118,
+            "width": 390,
+            "height": 441
+          },
+          "status": "loading",
+          "subtitlePhase": "ready",
+          "learningSyncing": true,
+          "timings": {
+            "localSubtitleRead": 0,
+            "subtitleVisible": 1
+          },
+          "hasSubtitles": true,
+          "player": {
+            "x": 0,
+            "y": 560,
+            "width": 390,
+            "height": 90
+          },
+          "primaryPlay": {
+            "x": 173,
+            "y": 604,
+            "width": 44,
+            "height": 44
+          },
+          "playing": false,
+          "positionMs": 0
+        },
+        {
+          "name": "complete",
+          "transcript": {
+            "x": 0,
+            "y": 92,
+            "width": 390,
+            "height": 467
+          },
+          "activeCue": {
+            "x": 12,
+            "y": 209.25,
+            "width": 366,
+            "height": 132
+          },
+          "badge": {
+            "x": 270,
+            "y": 211.25,
+            "width": 56,
+            "height": 44
+          },
+          "status": "ready",
+          "subtitlePhase": "ready",
+          "learningSyncing": false,
+          "timings": {
+            "localSubtitleRead": 0,
+            "subtitleVisible": 1,
+            "subtitleSyncSettled": 2202,
+            "audioPrepared": 4902,
+            "playbackReady": 4905,
+            "learningSyncSettled": 6204
+          },
+          "hasSubtitles": true,
+          "player": {
+            "x": 0,
+            "y": 560,
+            "width": 390,
+            "height": 90
+          },
+          "primaryPlay": {
+            "x": 173,
+            "y": 604,
+            "width": 44,
+            "height": 44
+          },
+          "playing": false,
+          "positionMs": 62000
+        }
+      ],
+      "errors": []
+    },
+    {
+      "name": "audio-first-narrow",
+      "w": 320,
+      "h": 600,
+      "theme": "light",
+      "measurements": [
+        {
+          "name": "downloading",
+          "subtitlePanel": {
+            "x": 71.89360046386719,
+            "y": 228.5,
+            "width": 176.21279907226562,
+            "height": 144
+          },
+          "status": "loading",
+          "subtitlePhase": "downloading",
+          "learningSyncing": true,
+          "timings": {
+            "localSubtitleRead": 0
+          },
+          "hasSubtitles": false,
+          "player": {
+            "x": 0,
+            "y": 510,
+            "width": 320,
+            "height": 90
+          },
+          "primaryPlay": {
+            "x": 138,
+            "y": 554,
+            "width": 44,
+            "height": 44
+          },
+          "playing": false,
+          "positionMs": 0
+        },
+        {
+          "name": "audio-ready",
+          "subtitlePanel": {
+            "x": 71.89360046386719,
+            "y": 228.5,
+            "width": 176.21279907226562,
+            "height": 144
+          },
+          "status": "ready",
+          "subtitlePhase": "downloading",
+          "learningSyncing": true,
+          "timings": {
+            "localSubtitleRead": 0,
+            "audioPrepared": 1602,
+            "playbackReady": 1602
+          },
+          "hasSubtitles": false,
+          "player": {
+            "x": 0,
+            "y": 510,
+            "width": 320,
+            "height": 90
+          },
+          "primaryPlay": {
+            "x": 138,
+            "y": 554,
+            "width": 44,
+            "height": 44
+          },
+          "playing": false,
+          "positionMs": 62000
+        },
+        {
+          "name": "complete",
+          "transcript": {
+            "x": 0,
+            "y": 92,
+            "width": 320,
+            "height": 417
+          },
+          "activeCue": {
+            "x": 12,
+            "y": 175.64999999999998,
+            "width": 296,
+            "height": 178
+          },
+          "badge": {
+            "x": 200,
+            "y": 177.64999999999998,
+            "width": 56,
+            "height": 44
+          },
+          "status": "ready",
+          "subtitlePhase": "ready",
+          "learningSyncing": false,
+          "timings": {
+            "localSubtitleRead": 0,
+            "audioPrepared": 1602,
+            "playbackReady": 1602,
+            "subtitleVisible": 4902,
+            "subtitleSyncSettled": 4902,
+            "learningSyncSettled": 8905
+          },
+          "hasSubtitles": true,
+          "player": {
+            "x": 0,
+            "y": 510,
+            "width": 320,
+            "height": 90
+          },
+          "primaryPlay": {
+            "x": 138,
+            "y": 554,
+            "width": 44,
+            "height": 44
+          },
+          "playing": false,
+          "positionMs": 62000
+        }
+      ],
+      "errors": []
+    },
+    {
+      "name": "audio-error",
+      "w": 393,
+      "h": 661,
+      "theme": "light",
+      "measurements": [
+        {
+          "name": "error",
+          "transcript": {
+            "x": 0,
+            "y": 92,
+            "width": 393,
+            "height": 457
+          },
+          "status": "error",
+          "subtitlePhase": "ready",
+          "learningSyncing": true,
+          "timings": {
+            "localSubtitleRead": 0,
+            "subtitleVisible": 1,
+            "subtitleSyncSettled": 2201
+          },
+          "hasSubtitles": true,
+          "player": {
+            "x": 0,
+            "y": 550,
+            "width": 393,
+            "height": 111
+          },
+          "primaryPlay": {
+            "x": 174.5,
+            "y": 594,
+            "width": 44,
+            "height": 44
+          },
+          "playing": false,
+          "positionMs": 0
+        }
+      ],
+      "errors": []
+    },
+    {
+      "name": "subtitle-error",
+      "w": 320,
+      "h": 600,
+      "theme": "light",
+      "measurements": [
+        {
+          "name": "error",
+          "subtitlePanel": {
+            "x": 66.99931335449219,
+            "y": 207,
+            "width": 186.00137329101562,
+            "height": 187
+          },
+          "status": "ready",
+          "subtitlePhase": "failed",
+          "learningSyncing": true,
+          "timings": {
+            "localSubtitleRead": 0,
+            "subtitleSyncSettled": 2202,
+            "audioPrepared": 4903,
+            "playbackReady": 4904
+          },
+          "hasSubtitles": false,
+          "player": {
+            "x": 0,
+            "y": 510,
+            "width": 320,
+            "height": 90
+          },
+          "primaryPlay": {
+            "x": 138,
+            "y": 554,
+            "width": 44,
+            "height": 44
+          },
+          "playing": false,
+          "positionMs": 62000
+        }
+      ],
+      "errors": []
+    }
+  ]
+}

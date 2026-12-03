@@ -46,6 +46,8 @@ final class PlayerPage extends ConsumerStatefulWidget {
 
 final class _PlayerPageState extends ConsumerState<PlayerPage>
     with WidgetsBindingObserver {
+  late final String _routeOwner;
+  late final String _routeCloudUid;
   int _tab = 0;
   bool _contextualOpen = false;
   bool _immersive = false;
@@ -75,9 +77,14 @@ final class _PlayerPageState extends ConsumerState<PlayerPage>
   @override
   void initState() {
     super.initState();
+    final scope = ref.read(accountScopeProvider);
+    _routeOwner = scope.ownerId;
+    _routeCloudUid = scope.cloudUid;
     WidgetsBinding.instance.addObserver(this);
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) {
+      if (mounted &&
+          ref.read(accountScopeProvider).ownerId == _routeOwner &&
+          ref.read(accountScopeProvider).cloudUid == _routeCloudUid) {
         unawaited(
           ref
               .read(playerViewModelProvider.notifier)
@@ -108,19 +115,47 @@ final class _PlayerPageState extends ConsumerState<PlayerPage>
 
   @override
   Widget build(BuildContext context) {
-    final state = ref.watch(playerViewModelProvider);
-    final viewModel = ref.read(playerViewModelProvider.notifier);
+    final currentState = ref.watch(playerViewModelProvider);
     final scope = ref.watch(accountScopeProvider);
+    if (scope.ownerId != _routeOwner || scope.cloudUid != _routeCloudUid) {
+      return Scaffold(
+        appBar: AppBar(title: const Text('教材已關閉')),
+        body: const Center(
+          child: Padding(
+            padding: EdgeInsets.all(24),
+            child: Text('帳號已變更，請返回教材列表。', textAlign: TextAlign.center),
+          ),
+        ),
+      );
+    }
+    // A newly pushed route must never paint the previous material before
+    // its post-frame open() runs.
+    final state =
+        currentState.material?.id == widget.material.id &&
+            currentState.material?.ownerId == widget.material.ownerId
+        ? currentState
+        : PlayerViewState(
+            status: PlayerLoadStatus.loading,
+            material: widget.material,
+          );
+    final viewModel = ref.read(playerViewModelProvider.notifier);
     final canStudy =
         scope.ownerId == widget.material.ownerId &&
-        canOpenLearningNotes(state, widget.material.id);
+        canBrowseLearningNotes(state, widget.material.id);
     ref.listen(
       playerViewModelProvider.select(
         (s) => canOpenLearningNotes(s, widget.material.id),
       ),
       (_, allowed) {
         if (!allowed && _contextualOpen) viewModel.cancelContextualPause();
-        if (!allowed && _tab != 0) _selectTab(0);
+        if (!allowed &&
+            _tab != 0 &&
+            !canBrowseLearningNotes(
+              ref.read(playerViewModelProvider),
+              widget.material.id,
+            )) {
+          _selectTab(0);
+        }
       },
     );
     ref.listen(accountScopeProvider, (_, next) {
@@ -155,11 +190,13 @@ final class _PlayerPageState extends ConsumerState<PlayerPage>
                   onPressed: () => setState(() => _immersive = false),
                   icon: const Icon(Icons.fullscreen_exit_rounded),
                 ),
-              if (state.isReady && (_tab == 0 || !canStudy))
+              if (_tab == 0 || !canStudy)
                 PopupMenuButton<SubtitleVisibility>(
                   key: const ValueKey('subtitleLanguageMenu'),
                   tooltip: '字幕語言',
-                  enabled: state.learning?.mode != LearningMode.intensive,
+                  enabled:
+                      state.timeline != null &&
+                      state.learning?.mode != LearningMode.intensive,
                   initialValue: state.normalVisibility,
                   onSelected: viewModel.setNormalVisibility,
                   itemBuilder: (_) => [
@@ -197,9 +234,10 @@ final class _PlayerPageState extends ConsumerState<PlayerPage>
                     ),
                   ),
                 ),
-              if (scope.ownerId == widget.material.ownerId && state.isReady)
+              if (scope.ownerId == widget.material.ownerId)
                 PopupMenuButton<String>(
                   tooltip: '更多選項',
+                  enabled: state.isReady,
                   onSelected: (value) {
                     if (value == 'immersive') {
                       setState(() => _immersive = !_immersive);
@@ -272,30 +310,6 @@ final class _PlayerPageState extends ConsumerState<PlayerPage>
   }
 
   Widget _subtitleContent(PlayerViewState state, PlayerViewModel viewModel) {
-    if (state.isLoading || state.status == PlayerLoadStatus.idle) {
-      return const Center(child: CircularProgressIndicator());
-    }
-    if (state.status == PlayerLoadStatus.error) {
-      return Center(
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const Icon(Icons.error_outline, size: 40),
-              const SizedBox(height: 12),
-              Text(state.errorMessage ?? '無法開啟教材'),
-              const SizedBox(height: 12),
-              FilledButton.tonal(
-                onPressed: () => unawaited(viewModel.open(widget.material)),
-                child: const Text('重試'),
-              ),
-            ],
-          ),
-        ),
-      );
-    }
-
     final style =
         ref.watch(subtitleStyleProvider).asData?.value ?? const SubtitleStyle();
     final savedWords = style.highlightSavedWords
@@ -304,7 +318,7 @@ final class _PlayerPageState extends ConsumerState<PlayerPage>
     final scope = ref.watch(accountScopeProvider);
     final canStudy =
         scope.ownerId == widget.material.ownerId &&
-        canOpenLearningNotes(state, widget.material.id);
+        canBrowseLearningNotes(state, widget.material.id);
     final activeTab = canStudy ? _tab : 0;
     final english = state.englishTrack;
     final chinese = state.subtitleTracks
@@ -429,8 +443,13 @@ final class _PlayerPageState extends ConsumerState<PlayerPage>
                                   padding: EdgeInsets.zero,
                                 ),
                                 iconSize: 18,
-                                onPressed: () =>
-                                    _showSubtitleSettings(context, viewModel),
+                                onPressed:
+                                    state.isReady && !state.subtitlesPending
+                                    ? () => _showSubtitleSettings(
+                                        context,
+                                        viewModel,
+                                      )
+                                    : null,
                                 icon: const Icon(Icons.closed_caption_outlined),
                               ),
                           ],
@@ -447,12 +466,32 @@ final class _PlayerPageState extends ConsumerState<PlayerPage>
                     Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
+                        if (state.timeline != null && state.isLoading)
+                          const _WorkspaceStatusStrip(label: '字幕已就緒 · 正在準備音訊'),
                         Expanded(
                           child: state.timeline == null
-                              ? SubtitleEmptyState(
-                                  onImport: () =>
-                                      _showSubtitleSettings(context, viewModel),
-                                )
+                              ? (state.subtitlesPending
+                                    ? _SubtitlePreparationPanel(
+                                        phase: state.subtitlePhase,
+                                        audioReady: state.isReady,
+                                      )
+                                    : state.subtitlePhase ==
+                                          SubtitleLoadPhase.failed
+                                    ? _SubtitlePreparationPanel(
+                                        phase: state.subtitlePhase,
+                                        audioReady: state.isReady,
+                                        onRetry: () => unawaited(
+                                          viewModel.retrySubtitles(),
+                                        ),
+                                      )
+                                    : SubtitleEmptyState(
+                                        onImport: state.isReady
+                                            ? () => _showSubtitleSettings(
+                                                context,
+                                                viewModel,
+                                              )
+                                            : null,
+                                      ))
                               : Center(
                                   child: ConstrainedBox(
                                     constraints: BoxConstraints(
@@ -479,6 +518,9 @@ final class _PlayerPageState extends ConsumerState<PlayerPage>
                                           style: style,
                                           savedWords: savedWords,
                                           learningIndex: index,
+                                          transportReady:
+                                              state.isReady &&
+                                              state.learning != null,
                                           followSuspended:
                                               _contextualOpen || activeTab != 0,
                                           onLearningTap:
@@ -552,52 +594,90 @@ final class _PlayerPageState extends ConsumerState<PlayerPage>
                       ],
                     ),
                     if (activeTab != 0)
-                      LearningNotesPage(
-                        key: ValueKey(
-                          'embedded-notes-${scope.ownerId}-${scope.cloudUid}-${widget.material.id}-$_noteRevision',
-                        ),
-                        request: (
-                          ownerId: scope.ownerId,
-                          cloudUid: scope.cloudUid,
-                          materialId: widget.material.id,
-                          materialTitle: widget.material.title,
-                          documentId: null,
-                        ),
-                        embedded: true,
-                        guardPlayer: true,
-                        categories: activeTab == 1
-                            ? const [
-                                LearningNotesCategory.vocabulary,
-                                LearningNotesCategory.expression,
-                              ]
-                            : const [
-                                LearningNotesCategory.grammar,
-                                LearningNotesCategory.sentenceAnalysis,
-                              ],
-                        initialCategory: activeTab == 1
-                            ? (_highlight?.kind == LearningItemKind.expression
-                                  ? LearningNotesCategory.expression
-                                  : LearningNotesCategory.vocabulary)
-                            : (_highlight?.kind ==
-                                      LearningItemKind.sentenceAnalysis
-                                  ? LearningNotesCategory.sentenceAnalysis
-                                  : LearningNotesCategory.grammar),
-                        initialCueId: _initialCueId,
-                        initialItemId: _highlight?.itemId,
-                        initialOccurrenceIndex: _highlight?.occurrenceIndex,
-                        initialDocumentId: _documentId,
-                        onLocated: () {
-                          _transcriptRevision++;
-                          _selectTab(0);
-                        },
+                      Column(
+                        children: [
+                          if (!state.isReady)
+                            const _WorkspaceStatusStrip(
+                              label: '目前可閱讀教材，原音控制尚未就緒',
+                              loading: false,
+                            ),
+                          if (state.learningSyncing)
+                            const _WorkspaceStatusStrip(label: '正在同步學習教材…'),
+                          if (state.learningSyncFailed)
+                            _WorkspaceStatusStrip(
+                              label: '教材同步暫時失敗，顯示可用的本機教材',
+                              loading: false,
+                              onRetry: () =>
+                                  unawaited(viewModel.retryLearning()),
+                            ),
+                          Expanded(
+                            child: LearningNotesPage(
+                              key: ValueKey(
+                                'embedded-notes-${scope.ownerId}-${scope.cloudUid}-${widget.material.id}-$_noteRevision',
+                              ),
+                              request: (
+                                ownerId: scope.ownerId,
+                                cloudUid: scope.cloudUid,
+                                materialId: widget.material.id,
+                                materialTitle: widget.material.title,
+                                documentId: null,
+                              ),
+                              embedded: true,
+                              guardPlayer: true,
+                              categories: activeTab == 1
+                                  ? const [
+                                      LearningNotesCategory.vocabulary,
+                                      LearningNotesCategory.expression,
+                                    ]
+                                  : const [
+                                      LearningNotesCategory.grammar,
+                                      LearningNotesCategory.sentenceAnalysis,
+                                    ],
+                              initialCategory: activeTab == 1
+                                  ? (_highlight?.kind ==
+                                            LearningItemKind.expression
+                                        ? LearningNotesCategory.expression
+                                        : LearningNotesCategory.vocabulary)
+                                  : (_highlight?.kind ==
+                                            LearningItemKind.sentenceAnalysis
+                                        ? LearningNotesCategory.sentenceAnalysis
+                                        : LearningNotesCategory.grammar),
+                              initialCueId: _initialCueId,
+                              initialItemId: _highlight?.itemId,
+                              initialOccurrenceIndex:
+                                  _highlight?.occurrenceIndex,
+                              initialDocumentId: _documentId,
+                              onLocated: () {
+                                _transcriptRevision++;
+                                _selectTab(0);
+                              },
+                            ),
+                          ),
+                        ],
                       )
                     else
                       const SizedBox.shrink(),
                   ],
                 ),
               ),
+              if (state.status == PlayerLoadStatus.error)
+                _WorkspaceStatusStrip(
+                  label: state.errorMessage ?? '音訊載入失敗，點擊播放鍵重試。',
+                  loading: false,
+                  error: true,
+                ),
               const Divider(height: 1),
-              PlaybackControls(state: state, viewModel: viewModel),
+              PlaybackControls(
+                state: state,
+                viewModel: viewModel,
+                onRetryAudio: () => unawaited(
+                  viewModel.open(
+                    widget.material,
+                    initialCueId: widget.initialCueId,
+                    autoplay: widget.autoplay,
+                  ),
+                ),
+              ),
             ],
           ),
         ),
@@ -812,4 +892,151 @@ final class _PlayerPageState extends ConsumerState<PlayerPage>
       ),
     ),
   );
+}
+
+/// Localized, truthful loading copy; no synthetic download percentage.
+final class _SubtitlePreparationPanel extends StatelessWidget {
+  const _SubtitlePreparationPanel({
+    required this.phase,
+    this.onRetry,
+    required this.audioReady,
+  });
+  final SubtitleLoadPhase phase;
+  final bool audioReady;
+  final VoidCallback? onRetry;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = EditorialColors.of(context);
+    final theme = Theme.of(context);
+    final failed = phase == SubtitleLoadPhase.failed;
+    final title = switch (phase) {
+      SubtitleLoadPhase.readingLocal => '正在讀取字幕…',
+      SubtitleLoadPhase.checkingCloud => '正在確認雲端字幕…',
+      SubtitleLoadPhase.downloading => '字幕檔下載中，請稍候…',
+      SubtitleLoadPhase.failed => '字幕載入失敗',
+      _ => '正在準備雙語字幕…',
+    };
+    return Center(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.all(24),
+        child: Semantics(
+          liveRegion: true,
+          child: Column(
+            key: const ValueKey('subtitlePreparationPanel'),
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              DecoratedBox(
+                decoration: BoxDecoration(
+                  color: colors.activeSubtitle,
+                  borderRadius: BorderRadius.circular(20),
+                ),
+                child: Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Icon(
+                    failed
+                        ? Icons.cloud_off_outlined
+                        : Icons.closed_caption_outlined,
+                    size: 28,
+                    color: colors.primary,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 16),
+              Text(
+                title,
+                textAlign: TextAlign.center,
+                style: theme.textTheme.titleMedium,
+              ),
+              const SizedBox(height: 8),
+              Text(
+                failed
+                    ? '可重新載入字幕，音訊不受影響。'
+                    : audioReady
+                    ? '音訊已就緒，字幕完成後將自動顯示。'
+                    : '音訊與學習教材將逐步就緒。',
+                textAlign: TextAlign.center,
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: colors.textSecondary,
+                ),
+              ),
+              const SizedBox(height: 16),
+              if (failed)
+                OutlinedButton.icon(
+                  onPressed: onRetry,
+                  icon: const Icon(Icons.refresh),
+                  label: const Text('重試字幕'),
+                )
+              else
+                SizedBox(
+                  width: 112,
+                  child: LinearProgressIndicator(
+                    minHeight: 3,
+                    borderRadius: BorderRadius.circular(4),
+                    semanticsLabel: title,
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+final class _WorkspaceStatusStrip extends StatelessWidget {
+  const _WorkspaceStatusStrip({
+    required this.label,
+    this.loading = true,
+    this.error = false,
+    this.onRetry,
+  });
+  final String label;
+  final bool loading, error;
+  final VoidCallback? onRetry;
+  @override
+  Widget build(BuildContext context) {
+    final colors = EditorialColors.of(context);
+    return Semantics(
+      liveRegion: true,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            if (loading)
+              SizedBox.square(
+                dimension: 12,
+                child: CircularProgressIndicator(
+                  strokeWidth: 1.5,
+                  color: colors.primary,
+                ),
+              )
+            else
+              Icon(
+                error ? Icons.error_outline : Icons.info_outline,
+                size: 14,
+                color: error
+                    ? Theme.of(context).colorScheme.error
+                    : colors.textSecondary,
+              ),
+            const SizedBox(width: 8),
+            Flexible(
+              child: Text(
+                label,
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                  color: error
+                      ? Theme.of(context).colorScheme.error
+                      : colors.textSecondary,
+                ),
+                textAlign: TextAlign.center,
+              ),
+            ),
+            if (onRetry != null)
+              TextButton(onPressed: onRetry, child: const Text('重試')),
+          ],
+        ),
+      ),
+    );
+  }
 }

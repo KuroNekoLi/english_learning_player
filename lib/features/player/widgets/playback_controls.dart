@@ -13,10 +13,12 @@ final class PlaybackControls extends StatefulWidget {
     super.key,
     required this.state,
     required this.viewModel,
+    this.onRetryAudio,
   });
 
   final PlayerViewState state;
   final PlayerViewModel viewModel;
+  final VoidCallback? onRetryAudio;
 
   @override
   State<PlaybackControls> createState() => _PlaybackControlsState();
@@ -107,7 +109,7 @@ final class _PlaybackControlsState extends State<PlaybackControls> {
     final state = widget.state;
     final viewModel = widget.viewModel;
     final playback = state.playback;
-    final duration = playback?.durationMs;
+    final duration = playback?.durationMs ?? state.material?.durationMs;
     final position = _dragPosition?.round() ?? playback?.positionMs ?? 0;
     final canSeek = state.isReady && duration != null && duration > 0;
     final buffered = playback?.bufferedMs;
@@ -171,7 +173,7 @@ final class _PlaybackControlsState extends State<PlaybackControls> {
                 IconButton(
                   tooltip: '上一句 (A / ←)',
                   style: controlStyle,
-                  onPressed: state.englishTrack == null
+                  onPressed: !state.isReady || state.englishTrack == null
                       ? null
                       : () => unawaited(viewModel.previousCue()),
                   icon: const Icon(Icons.skip_previous_rounded),
@@ -189,7 +191,13 @@ final class _PlaybackControlsState extends State<PlaybackControls> {
           ),
           IconButton.filled(
             key: const ValueKey('primaryPlayPauseButton'),
-            tooltip: playback?.playing == true ? '暫停 (Space)' : '播放 (Space)',
+            tooltip: state.isLoading || state.status == PlayerLoadStatus.idle
+                ? '音訊準備中'
+                : state.status == PlayerLoadStatus.error
+                ? '重試音訊'
+                : playback?.playing == true
+                ? '暫停 (Space)'
+                : '播放 (Space)',
             style: IconButton.styleFrom(
               fixedSize: const Size(playSize, playSize),
               minimumSize: const Size(playSize, playSize),
@@ -204,16 +212,32 @@ final class _PlaybackControlsState extends State<PlaybackControls> {
             ),
             onPressed: state.isReady
                 ? () => unawaited(viewModel.togglePlayback())
+                : state.status == PlayerLoadStatus.error
+                ? widget.onRetryAudio
                 : null,
-            icon: Icon(
-              playback?.playing == true
-                  ? Icons.pause_rounded
-                  : Icons.play_arrow_rounded,
-              color: state.isReady
-                  ? editorial.onPrimary
-                  : editorial.textSecondary,
-              size: 24,
-            ),
+            icon: state.isLoading || state.status == PlayerLoadStatus.idle
+                ? SizedBox.square(
+                    dimension: 18,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: editorial.textSecondary,
+                      semanticsLabel: '音訊準備中',
+                    ),
+                  )
+                : Icon(
+                    state.status == PlayerLoadStatus.error
+                        ? Icons.refresh
+                        : playback?.playing == true
+                        ? Icons.pause_rounded
+                        : Icons.play_arrow_rounded,
+                    color:
+                        state.isReady ||
+                            (state.status == PlayerLoadStatus.error &&
+                                widget.onRetryAudio != null)
+                        ? editorial.onPrimary
+                        : editorial.textSecondary,
+                    size: 24,
+                  ),
           ),
           Expanded(
             child: Align(
@@ -224,7 +248,7 @@ final class _PlaybackControlsState extends State<PlaybackControls> {
                   IconButton(
                     tooltip: '下一句 (D / →)',
                     style: controlStyle,
-                    onPressed: state.englishTrack == null
+                    onPressed: !state.isReady || state.englishTrack == null
                         ? null
                         : () => unawaited(viewModel.nextCue()),
                     icon: const Icon(Icons.skip_next_rounded),
@@ -336,7 +360,8 @@ final class _PlaybackControlsState extends State<PlaybackControls> {
                   ),
                 ],
               ),
-            if (state.errorMessage != null)
+            if (state.errorMessage != null &&
+                state.status != PlayerLoadStatus.error)
               Align(
                 alignment: Alignment.centerLeft,
                 child: Text(

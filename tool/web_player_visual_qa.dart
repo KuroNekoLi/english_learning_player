@@ -335,15 +335,17 @@ Future<void> main() async {
         materialRepositoryProvider.overrideWith(
           (ref) async => _FakeMaterialRepository(material, tracks),
         ),
-        materialPlaybackLoaderProvider.overrideWith(
-          (ref) async => _FixedLoader(
-            MaterialPlaybackBundle(
-              material: material,
-              source: MediaSource(materialId: material.id, uri: uri),
-              subtitleTracks: tracks,
-            ),
-          ),
-        ),
+        materialPlaybackLoaderProvider.overrideWith((ref) async {
+          final bundle = MaterialPlaybackBundle(
+            material: material,
+            source: MediaSource(materialId: material.id, uri: uri),
+            subtitleTracks: tracks,
+          );
+          final scenario = Uri.base.queryParameters['progressive'];
+          return scenario == null
+              ? _FixedLoader(bundle)
+              : _ProgressiveFixtureLoader(bundle, scenario);
+        }),
         savedDictionaryWordsProvider.overrideWith((ref) async => []),
         dictionaryRepositoryProvider.overrideWith(
           (ref) async => _FixtureDictionaryRepository(),
@@ -385,7 +387,10 @@ class _MeasureState extends State<_Measure> {
   @override
   void initState() {
     super.initState();
-    timer = Timer.periodic(const Duration(seconds: 1), (_) {
+    final progressive = Uri.base.queryParameters.containsKey('progressive');
+    timer = Timer.periodic(Duration(milliseconds: progressive ? 250 : 1000), (
+      _,
+    ) {
       if (!mounted) return;
       final sizes = <String, Object>{};
       void visit(Element e, {bool activeCue = false}) {
@@ -444,7 +449,21 @@ class _MeasureState extends State<_Measure> {
           final title = (e.widget as OutlinedButton).child;
           if (title is Text && title.data == '查看完整解析') key = 'openFull';
         }
-        if (e.widget is PlaybackControls) key = 'player';
+        if (e.widget is PlaybackControls) {
+          key = 'player';
+          if (progressive) {
+            final state = (e.widget as PlaybackControls).state;
+            sizes['status'] = state.status.name;
+            sizes['subtitlePhase'] = state.subtitlePhase.name;
+            sizes['learningSyncing'] = state.learningSyncing;
+            sizes['timings'] = state.openTimingsMs;
+            sizes['hasSubtitles'] = state.timeline != null;
+          }
+        }
+        if (progressive &&
+            e.widget.key == const ValueKey('subtitlePreparationPanel')) {
+          key = 'subtitlePanel';
+        }
         if (e.widget.key == const ValueKey('subtitleTranscriptList')) {
           key = 'transcript';
         }
@@ -471,7 +490,8 @@ class _MeasureState extends State<_Measure> {
       (context as Element).visitChildren(visit);
       if (sizes.containsKey('player') &&
           (sizes.containsKey('activeCue') ||
-              Uri.base.queryParameters['layers'] == '1')) {
+              Uri.base.queryParameters['layers'] == '1' ||
+              progressive)) {
         sizes['playing'] = widget.audio.snapshot.playing;
         sizes['positionMs'] = widget.audio.snapshot.positionMs;
         debugPrint('ELP_QA ${jsonEncode(sizes)}');
@@ -659,6 +679,53 @@ const _template = r'''{
   ]
 }
 ''';
+
+// Test-only delayed resources. No production credentials or network.
+final class _ProgressiveFixtureLoader implements ProgressivePlaybackLoader {
+  _ProgressiveFixtureLoader(this.bundle, this.scenario)
+    : tracks = scenario == 'cached' || scenario == 'audioError'
+          ? bundle.subtitleTracks
+          : [];
+  final MaterialPlaybackBundle bundle;
+  final String scenario;
+  List<SubtitleTrack> tracks;
+  @override
+  Future<MaterialPlaybackBundle> load(LearningMaterial material) async =>
+      bundle;
+  @override
+  Future<List<SubtitleTrack>> readSubtitles(LearningMaterial material) async =>
+      tracks;
+  @override
+  Future<MediaSource> openAudio(LearningMaterial material) async {
+    await Future<void>.delayed(
+      Duration(milliseconds: scenario == 'audioFirst' ? 1600 : 4900),
+    );
+    if (scenario == 'audioError') throw StateError('fixture audio unavailable');
+    return bundle.source;
+  }
+
+  @override
+  Future<void> refreshSubtitles(
+    LearningMaterial material, {
+    required void Function() onDownload,
+  }) async {
+    if (tracks.isEmpty) onDownload();
+    await Future<void>.delayed(
+      Duration(milliseconds: scenario == 'audioFirst' ? 4900 : 2200),
+    );
+    if (scenario == 'subtitleError') {
+      throw StateError('fixture subtitle unavailable');
+    }
+    tracks = bundle.subtitleTracks;
+  }
+
+  @override
+  Future<void> refreshProgress(LearningMaterial material) async {}
+  @override
+  Future<void> refreshLearning(LearningMaterial material) async {
+    await Future<void>.delayed(const Duration(seconds: 4));
+  }
+}
 
 final class _FixedLoader implements MaterialPlaybackLoader {
   const _FixedLoader(this.bundle);

@@ -49,13 +49,25 @@ final class LearningClipPlayback {
             run.finish();
             return;
           }
-          if (snapshot.playing) began = true;
-          if (snapshot.positionMs >= end ||
-              snapshot.processingState == AudioProcessingState.completed) {
+          // Subscription may replay the paused post-seek state, or a
+          // backend's terminal state from the previous playback. Neither
+          // can certify that this new sentence actually played.
+          if (!began) {
+            if (!snapshot.playing) return;
+            if (snapshot.positionMs < start ||
+                snapshot.positionMs >= end ||
+                snapshot.processingState == AudioProcessingState.completed) {
+              return;
+            }
+            began = true;
+          }
+          if (snapshot.positionMs >= end) {
             completed = true;
             run.finish();
-          } else if (began &&
-              (!snapshot.playing || snapshot.positionMs < start)) {
+          } else if (snapshot.processingState ==
+                  AudioProcessingState.completed ||
+              !snapshot.playing ||
+              snapshot.positionMs < start) {
             interrupted = true;
             run.finish();
           }
@@ -71,6 +83,18 @@ final class LearningClipPlayback {
       );
       if (!ready()) return false;
       await audio.play();
+      final started = audio.snapshot;
+      if (!began && !run.completion.isCompleted) {
+        if (started.playing &&
+            started.positionMs >= start &&
+            started.positionMs < end &&
+            started.processingState != AudioProcessingState.completed) {
+          began = true;
+        } else {
+          interrupted = true;
+          run.finish();
+        }
+      }
       await run.completion.future;
       return completed && !run.cancelled && !interrupted;
     } catch (_) {

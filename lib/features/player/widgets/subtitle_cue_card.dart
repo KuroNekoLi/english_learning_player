@@ -48,8 +48,8 @@ final class SubtitleCueCard extends StatelessWidget {
   final bool playing;
   final SubtitleVisibility visibility;
   final bool bookmarked;
-  final VoidCallback onPlay;
-  final VoidCallback onBookmark;
+  final VoidCallback? onPlay;
+  final VoidCallback? onBookmark;
   final DictionaryLookupCoordinator? dictionaryLookup;
   final List<LearningHighlight> learningHighlights;
   final List<LearningHighlight>? learningItems;

@@ -3,7 +3,7 @@ import 'package:material_ui/material_ui.dart';
 final class SubtitleEmptyState extends StatelessWidget {
   const SubtitleEmptyState({super.key, required this.onImport});
 
-  final VoidCallback onImport;
+  final VoidCallback? onImport;
 
   @override
   Widget build(BuildContext context) => Center(

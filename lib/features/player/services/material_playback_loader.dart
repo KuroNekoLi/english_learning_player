@@ -10,6 +10,20 @@ abstract interface class MaterialPlaybackLoader {
   Future<MaterialPlaybackBundle> load(LearningMaterial material);
 }
 
+/// Independent resources for the workspace. Legacy callers can still load a
+/// complete bundle via MaterialPlaybackLoader.
+abstract interface class ProgressivePlaybackLoader
+    implements MaterialPlaybackLoader {
+  Future<List<SubtitleTrack>> readSubtitles(LearningMaterial material);
+  Future<void> refreshSubtitles(
+    LearningMaterial material, {
+    required void Function() onDownload,
+  });
+  Future<MediaSource> openAudio(LearningMaterial material);
+  Future<void> refreshProgress(LearningMaterial material);
+  Future<void> refreshLearning(LearningMaterial material);
+}
+
 final class MaterialPlaybackBundle {
   MaterialPlaybackBundle({
     required this.material,
@@ -38,13 +52,18 @@ final class MaterialPlaybackBundle {
   }
 }
 
-final class MaterialPlaybackService implements MaterialPlaybackLoader {
+final class MaterialPlaybackService implements ProgressivePlaybackLoader {
   const MaterialPlaybackService({
     required this._repository,
     required this._storage,
     required this._scope,
     this._openStream,
     this._openRemoteSource,
+    this._openProgressiveStream,
+    this._openProgressiveRemoteSource,
+    this._refreshSubtitles,
+    this._refreshProgress,
+    this._refreshLearning,
   });
 
   final MaterialRepository _repository;
@@ -52,6 +71,55 @@ final class MaterialPlaybackService implements MaterialPlaybackLoader {
   final AccountScope _scope;
   final Future<Uri?> Function(String materialId)? _openStream;
   final Future<MediaSource?> Function(String materialId)? _openRemoteSource;
+
+  final Future<Uri?> Function(String materialId)? _openProgressiveStream;
+  final Future<MediaSource?> Function(String materialId)?
+  _openProgressiveRemoteSource;
+  final Future<void> Function(String materialId, void Function() onDownload)?
+  _refreshSubtitles;
+  final Future<void> Function(String materialId)? _refreshProgress,
+      _refreshLearning;
+
+  void _checkMaterial(LearningMaterial material) {
+    if (material.ownerId != _scope.ownerId) {
+      throw ArgumentError.value(material.ownerId, 'material.ownerId');
+    }
+  }
+
+  @override
+  Future<List<SubtitleTrack>> readSubtitles(LearningMaterial material) {
+    _checkMaterial(material);
+    return _repository.listSubtitleTracks(material.id);
+  }
+
+  @override
+  Future<void> refreshSubtitles(
+    LearningMaterial material, {
+    required void Function() onDownload,
+  }) async {
+    _checkMaterial(material);
+    await _refreshSubtitles?.call(material.id, onDownload);
+  }
+
+  @override
+  Future<void> refreshProgress(LearningMaterial material) async {
+    _checkMaterial(material);
+    await _refreshProgress?.call(material.id);
+  }
+
+  @override
+  Future<void> refreshLearning(LearningMaterial material) async {
+    _checkMaterial(material);
+    await _refreshLearning?.call(material.id);
+  }
+
+  @override
+  Future<MediaSource> openAudio(LearningMaterial material) async {
+    _checkMaterial(material);
+    final asset = await _repository.audioAssetForMaterial(material.id);
+    if (asset == null) throw const MaterialPlaybackException('教材音訊資料不存在');
+    return _openSource(material, asset, progressive: true);
+  }
 
   @override
   Future<MaterialPlaybackBundle> load(LearningMaterial material) async {
@@ -78,8 +146,9 @@ final class MaterialPlaybackService implements MaterialPlaybackLoader {
 
   Future<MediaSource> _openSource(
     LearningMaterial material,
-    StoredAudioAsset asset,
-  ) async {
+    StoredAudioAsset asset, {
+    bool progressive = false,
+  }) async {
     MediaSource fromStored(StoredMediaReference ref) => MediaSource(
       materialId: material.id,
       uri: ref.uri,
@@ -90,10 +159,16 @@ final class MaterialPlaybackService implements MaterialPlaybackLoader {
       if (cached != null) return fromStored(cached);
     }
     try {
-      final remote = await _openRemoteSource?.call(material.id);
+      final remoteOpener = progressive
+          ? _openProgressiveRemoteSource ?? _openRemoteSource
+          : _openRemoteSource;
+      final streamOpener = progressive
+          ? _openProgressiveStream ?? _openStream
+          : _openStream;
+      final remote = await remoteOpener?.call(material.id);
       if (remote != null) return remote;
-      final uri = _openRemoteSource == null
-          ? await _openStream?.call(material.id)
+      final uri = remoteOpener == null
+          ? await streamOpener?.call(material.id)
           : null;
       if (uri != null) return MediaSource(materialId: material.id, uri: uri);
     } on SyncFailure {

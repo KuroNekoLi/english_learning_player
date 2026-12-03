@@ -4,9 +4,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/audio/audio_engine.dart';
 import '../../core/audio/audio_engine_provider.dart';
+import '../../core/db/account_database_providers.dart';
 import '../../core/audio/speech_playback.dart';
 import '../../core/audio/audio_media_session_provider.dart';
 import '../../core/sync/progress_policy.dart';
+import '../../core/sync/sync_contracts.dart';
+import '../subtitles/domain/subtitle_timeline.dart';
 import '../../features/learning/domain/learning_session.dart';
 import '../../features/learning/learning_session_provider.dart';
 import '../../features/bookmarks/bookmark_dependencies.dart';
@@ -50,6 +53,7 @@ final class PlayerViewModel extends Notifier<PlayerViewState> {
   LearningSession? get _session => _resources.learning;
   MaterialPlaybackBundle? _bundle;
   int _openGeneration = 0;
+  int _learningAttempt = 0;
   bool _disposed = false;
   bool _closingAccount = false;
   Object? _contextualPause;
@@ -64,6 +68,15 @@ final class PlayerViewModel extends Notifier<PlayerViewState> {
     _audioEngine = ref.watch(audioEngineProvider);
     _learningClip = LearningClipPlayback(_audioEngine);
     _sessionFactory = ref.watch(learningSessionFactoryProvider);
+    ref.listen(accountScopeProvider, (previous, next) {
+      if (previous != null &&
+          (previous.ownerId != next.ownerId ||
+              previous.cloudUid != next.cloudUid) &&
+          state.material != null &&
+          !_closingAccount) {
+        unawaited(closeForAccountChange());
+      }
+    });
     ref.onDispose(() => unawaited(_disposeResources()));
     return const PlayerViewState();
   }
@@ -76,8 +89,15 @@ final class PlayerViewModel extends Notifier<PlayerViewState> {
     _ensureUsable();
     cancelContextualPause();
     if (_closingAccount) return;
+    final scope = ref.read(accountScopeProvider);
     await _learningClip.stop(resumePlaying: false);
-    if (_closingAccount || _disposed) return;
+    if (_closingAccount ||
+        _disposed ||
+        !ref.mounted ||
+        ref.read(accountScopeProvider).ownerId != scope.ownerId ||
+        ref.read(accountScopeProvider).cloudUid != scope.cloudUid) {
+      return;
+    }
     if (state.isReady &&
         state.material?.id == material.id &&
         initialCueId == null) {
@@ -91,14 +111,67 @@ final class PlayerViewModel extends Notifier<PlayerViewState> {
       status: PlayerLoadStatus.loading,
       material: material,
     );
+    _ProgressivePreparation? preparation;
+    final started = Stopwatch()..start();
     await _releaseSession(finalProgressState: CheckpointState.stopped);
     try {
       if (!_isCurrent(generation)) return;
       final loader = await ref.read(materialPlaybackLoaderProvider.future);
-      final bundle = await loader.load(material);
-      if (!_isCurrent(generation)) {
-        await bundle.source.release?.call();
-        return;
+      if (!_isCurrent(generation)) return;
+      final progressive = loader is ProgressivePlaybackLoader ? loader : null;
+      Future<Object?>? remoteProgress;
+      MaterialPlaybackBundle bundle;
+      if (progressive != null) {
+        // Stop the previous material while the new source is being resolved.
+        if (_audioEngine.snapshot.playing) await _audioEngine.pause();
+        if (!_isCurrent(generation)) return;
+        preparation = _ProgressivePreparation(clock: started);
+        state = state.copyWith(
+          learningSyncing: true,
+          learningSyncFailed: false,
+        );
+        final pending = preparation;
+        // The subtitle branch publishes local data immediately. Cloud learning
+        // hydration is chained to the verified subtitle revision, never to audio.
+        pending.subtitles = _prepareSubtitles(
+          progressive,
+          material,
+          pending,
+          generation,
+        );
+        unawaited(
+          _prepareLearning(
+            progressive,
+            material,
+            pending.subtitles,
+            generation,
+            pending.clock,
+          ),
+        );
+        if (!material.hasOfflineAudio || material.cloudAudioUpdateAvailable) {
+          remoteProgress = progressive
+              .refreshProgress(material)
+              .then<Object?>(
+                (_) => null,
+                onError: (Object error, StackTrace stack) => error,
+              );
+        }
+        final source = await progressive.openAudio(material);
+        if (!_isCurrent(generation)) {
+          await source.release?.call();
+          return;
+        }
+        bundle = MaterialPlaybackBundle(
+          material: material,
+          source: source,
+          subtitleTracks: const [],
+        );
+      } else {
+        bundle = await loader.load(material);
+        if (!_isCurrent(generation)) {
+          await bundle.source.release?.call();
+          return;
+        }
       }
       _bundle = bundle;
       final progressRepository = await PlayerPlaybackStartup(_audioEngine)
@@ -108,9 +181,36 @@ final class PlayerViewModel extends Notifier<PlayerViewState> {
             progressRepository: () =>
                 ref.read(progressRepositoryProvider.future),
             restorePosition: initialCueId == null,
+            beforeResume: remoteProgress == null
+                ? null
+                : () async {
+                    final error = await remoteProgress;
+                    // Preserve old local-resume fallback for a transient sync error.
+                    if (error is SyncFailure &&
+                        (error.kind == SyncFailureKind.unauthenticated ||
+                            error.code == 'consent_required')) {
+                      throw error;
+                    }
+                    if (error != null && error is! SyncFailure) throw error;
+                  },
             isCurrent: () => _isCurrent(generation),
           );
       if (progressRepository == null || !_isCurrent(generation)) return;
+      _markOpenTiming('audioPrepared', started, generation);
+      if (preparation != null) {
+        await preparation.localDone.future;
+        if (initialCueId != null && _englishTrack(preparation.tracks) == null) {
+          await preparation.subtitles;
+        }
+        if (!_isCurrent(generation)) return;
+        preparation.finalizing = true;
+        bundle = MaterialPlaybackBundle(
+          material: material,
+          source: bundle.source,
+          subtitleTracks: preparation.tracks,
+        );
+        _bundle = bundle;
+      }
       final durationMs = _audioEngine.snapshot.durationMs;
       if (durationMs != null &&
           durationMs > 0 &&
@@ -139,7 +239,7 @@ final class PlayerViewModel extends Notifier<PlayerViewState> {
         onPlayback: _updatePlayback,
       );
       if (!_isCurrent(generation)) return;
-      state = PlayerViewState(
+      state = state.copyWith(
         status: PlayerLoadStatus.ready,
         material: material,
         playback: _audioEngine.snapshot,
@@ -147,10 +247,28 @@ final class PlayerViewModel extends Notifier<PlayerViewState> {
         englishTrack: bundle.englishTrack,
         timeline: bundle.timeline,
         subtitleTracks: bundle.subtitleTracks,
+        clearEnglishTrack: bundle.englishTrack == null,
+        clearLearning: _session == null,
+        subtitlePhase: bundle.englishTrack != null
+            ? SubtitleLoadPhase.ready
+            : preparation == null
+            ? SubtitleLoadPhase.empty
+            : preparation.phase,
         isCurrentCueBookmarked:
             initialCueId != null ||
             _isBookmarked(_session?.state.currentCue, bundle.englishTrack),
       );
+      if (state.timeline != null) {
+        _markOpenTiming('subtitleVisible', started, generation);
+      }
+      _markOpenTiming('playbackReady', started, generation);
+      if (preparation != null) {
+        preparation.finalizing = false;
+        // If the cloud finished during session setup, attach the first verified
+        // tracks now. Existing visible tracks are not replaced mid-playback.
+        await _attachLateSubtitles(material, preparation, generation);
+        if (!_isCurrent(generation)) return;
+      }
       if (initialCueId != null) {
         await _session?.playCue(initialCueId);
         if (!_isCurrent(generation)) return;
@@ -171,14 +289,257 @@ final class PlayerViewModel extends Notifier<PlayerViewState> {
       final message = error is MaterialPlaybackException
           ? error.message
           : material.hasOfflineAudio && !material.cloudAudioUpdateAvailable
-          ? '無法載入教材，請檢查本機音訊檔案。'
+          ? '無法載入本機音訊，請檢查檔案後重試。'
           : '無法載入雲端音訊，請確認網路連線後重試。';
-      state = PlayerViewState(
+      state = state.copyWith(
         status: PlayerLoadStatus.error,
-        material: material,
         errorMessage: message,
+        subtitlePhase: preparation == null && state.timeline == null
+            ? SubtitleLoadPhase.failed
+            : null,
       );
+      if (preparation != null) {
+        preparation.finalizing = false;
+        _previewSubtitles(preparation, generation);
+      }
     }
+  }
+
+  void _markOpenTiming(String name, Stopwatch clock, int generation) {
+    if (!_isCurrent(generation) || state.openTimingsMs.containsKey(name)) {
+      return;
+    }
+    state = state.copyWith(
+      openTimingsMs: Map.unmodifiable({
+        ...state.openTimingsMs,
+        name: clock.elapsedMilliseconds,
+      }),
+    );
+  }
+
+  SubtitleTrack? _englishTrack(List<SubtitleTrack> tracks) => tracks
+      .where(
+        (track) =>
+            track.isSelected &&
+            track.languageTag.toLowerCase().startsWith('en'),
+      )
+      .firstOrNull;
+
+  void _previewSubtitles(_ProgressivePreparation pending, int generation) {
+    if (!_isCurrent(generation) || pending.finalizing || state.isReady) return;
+    final english = _englishTrack(pending.tracks);
+    final chinese = pending.tracks
+        .where(
+          (track) =>
+              track.isSelected &&
+              track.languageTag.toLowerCase().startsWith('zh'),
+        )
+        .firstOrNull;
+    // Keep the existing timeline instance across loading-phase notifications.
+    final unchanged =
+        english != null &&
+        identical(english, state.englishTrack) &&
+        state.subtitleTracks.length == pending.tracks.length &&
+        identical(
+          chinese,
+          state.subtitleTracks
+              .where(
+                (t) =>
+                    t.isSelected &&
+                    t.languageTag.toLowerCase().startsWith('zh'),
+              )
+              .firstOrNull,
+        );
+    state = state.copyWith(
+      subtitleTracks: pending.tracks,
+      englishTrack: english,
+      timeline: english == null
+          ? null
+          : unchanged
+          ? state.timeline
+          : SubtitleTimeline(english, chinese),
+      clearEnglishTrack: english == null,
+      subtitlePhase: english != null ? SubtitleLoadPhase.ready : pending.phase,
+    );
+  }
+
+  Future<void> _prepareSubtitles(
+    ProgressivePlaybackLoader loader,
+    LearningMaterial material,
+    _ProgressivePreparation pending,
+    int generation,
+  ) async {
+    try {
+      pending.tracks = await loader.readSubtitles(material);
+      _markOpenTiming('localSubtitleRead', pending.clock, generation);
+      _previewSubtitles(pending, generation);
+      if (_englishTrack(pending.tracks) != null) {
+        _markOpenTiming('subtitleVisible', pending.clock, generation);
+        await _attachLateSubtitles(material, pending, generation);
+      }
+    } catch (_) {
+      // A cloud copy may still recover an unavailable local subtitle.
+    } finally {
+      pending.localDone.complete();
+    }
+    if (!_isCurrent(generation)) return;
+    try {
+      pending.phase = SubtitleLoadPhase.checkingCloud;
+      _previewSubtitles(pending, generation);
+      if (state.isReady && state.timeline == null) {
+        state = state.copyWith(subtitlePhase: pending.phase);
+      }
+      await loader.refreshSubtitles(
+        material,
+        onDownload: () {
+          pending.phase = SubtitleLoadPhase.downloading;
+          _previewSubtitles(pending, generation);
+          if (_isCurrent(generation) &&
+              state.isReady &&
+              state.timeline == null) {
+            state = state.copyWith(subtitlePhase: pending.phase);
+          }
+        },
+      );
+      if (!_isCurrent(generation)) return;
+      final refreshed = await loader.readSubtitles(material);
+      if (!_isCurrent(generation)) return;
+      pending.tracks = refreshed;
+      pending.phase = _englishTrack(refreshed) == null
+          ? SubtitleLoadPhase.empty
+          : SubtitleLoadPhase.ready;
+    } catch (_) {
+      pending.phase = _englishTrack(pending.tracks) == null
+          ? SubtitleLoadPhase.failed
+          : SubtitleLoadPhase.ready;
+    }
+    if (!_isCurrent(generation)) return;
+    _previewSubtitles(pending, generation);
+    await _attachLateSubtitles(material, pending, generation);
+    if (_isCurrent(generation)) {
+      if (state.timeline != null) {
+        _markOpenTiming('subtitleVisible', pending.clock, generation);
+      }
+      _markOpenTiming('subtitleSyncSettled', pending.clock, generation);
+    }
+  }
+
+  Future<void> _attachLateSubtitles(
+    LearningMaterial material,
+    _ProgressivePreparation pending,
+    int generation,
+  ) async {
+    if (!_isCurrent(generation) ||
+        !state.isReady ||
+        pending.finalizing ||
+        pending.attaching ||
+        state.timeline != null) {
+      return;
+    }
+    if (_englishTrack(pending.tracks) == null) {
+      state = state.copyWith(subtitlePhase: pending.phase);
+      return;
+    }
+    pending.attaching = true;
+    try {
+      if (await _applySubtitleTracks(material, pending.tracks, generation) &&
+          _isCurrent(generation)) {
+        state = state.copyWith(subtitlePhase: SubtitleLoadPhase.ready);
+      }
+    } catch (_) {
+      if (_isCurrent(generation)) {
+        state = state.copyWith(subtitlePhase: SubtitleLoadPhase.failed);
+      }
+    } finally {
+      pending.attaching = false;
+    }
+  }
+
+  Future<void> _prepareLearning(
+    ProgressivePlaybackLoader loader,
+    LearningMaterial material,
+    Future<void> subtitles,
+    int generation,
+    Stopwatch clock,
+  ) async {
+    final attempt = ++_learningAttempt;
+    bool current() => _isCurrent(generation) && attempt == _learningAttempt;
+    try {
+      await subtitles;
+      if (!current()) return;
+      await loader.refreshLearning(material);
+      if (current()) {
+        state = state.copyWith(learningSyncing: false);
+      }
+    } catch (_) {
+      if (current()) {
+        state = state.copyWith(
+          learningSyncing: false,
+          learningSyncFailed: true,
+        );
+      }
+    } finally {
+      if (current()) _markOpenTiming('learningSyncSettled', clock, generation);
+    }
+  }
+
+  Future<void> retryLearning() async {
+    final material = state.material;
+    if (material == null ||
+        state.learningSyncing ||
+        state.subtitlesPending ||
+        _closingAccount) {
+      return;
+    }
+    final generation = _openGeneration;
+    final loader = await ref.read(materialPlaybackLoaderProvider.future);
+    if (!_isCurrent(generation) ||
+        loader is! ProgressivePlaybackLoader ||
+        state.learningSyncing) {
+      return;
+    }
+    state = state.copyWith(learningSyncing: true, learningSyncFailed: false);
+    await _prepareLearning(
+      loader,
+      material,
+      Future<void>.value(),
+      generation,
+      Stopwatch()..start(),
+    );
+  }
+
+  Future<void> retrySubtitles() async {
+    final material = state.material;
+    if (material == null || state.subtitlesPending || _closingAccount) return;
+    final generation = _openGeneration;
+    final loader = await ref.read(materialPlaybackLoaderProvider.future);
+    if (!_isCurrent(generation) ||
+        loader is! ProgressivePlaybackLoader ||
+        state.subtitlesPending) {
+      return;
+    }
+    final pending = _ProgressivePreparation();
+    state = state.copyWith(
+      subtitlePhase: SubtitleLoadPhase.readingLocal,
+      learningSyncing: true,
+      learningSyncFailed: false,
+    );
+    pending.subtitles = _prepareSubtitles(
+      loader,
+      material,
+      pending,
+      generation,
+    );
+    unawaited(
+      _prepareLearning(
+        loader,
+        material,
+        pending.subtitles,
+        generation,
+        pending.clock,
+      ),
+    );
+    await pending.subtitles;
   }
 
   void _updatePlayback(PlaybackSnapshot snapshot) {
@@ -779,6 +1140,7 @@ final class PlayerViewModel extends Notifier<PlayerViewState> {
     cancelContextualPause();
     _closingAccount = true;
     _openGeneration++;
+    if (!_disposed && ref.mounted) state = const PlayerViewState();
     await _learningClip.stop(resumePlaying: false);
     try {
       await Future.wait([_releaseSession(), _audioEngine.unload()]);
@@ -810,6 +1172,18 @@ final class PlayerViewModel extends Notifier<PlayerViewState> {
   void _ensureUsable() {
     if (_disposed) throw StateError('PlayerViewModel has been disposed.');
   }
+}
+
+final class _ProgressivePreparation {
+  _ProgressivePreparation({Stopwatch? clock})
+    : clock = clock ?? (Stopwatch()..start());
+  final Stopwatch clock;
+  final localDone = Completer<void>();
+  late final Future<void> subtitles;
+  List<SubtitleTrack> tracks = const [];
+  SubtitleLoadPhase phase = SubtitleLoadPhase.readingLocal;
+  bool finalizing = false;
+  bool attaching = false;
 }
 
 final playerViewModelProvider =

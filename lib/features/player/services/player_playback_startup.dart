@@ -15,6 +15,7 @@ final class PlayerPlaybackStartup {
     required Future<ProgressRepository> Function() progressRepository,
     required bool restorePosition,
     required bool Function() isCurrent,
+    Future<void> Function()? beforeResume,
   }) async {
     await _audio.load(bundle.source);
     if (!isCurrent()) return null;
@@ -29,6 +30,8 @@ final class PlayerPlaybackStartup {
     } catch (_) {
       // A platform media session failure cannot block foreground playback.
     }
+    if (!isCurrent()) return null;
+    await beforeResume?.call();
     if (!isCurrent()) return null;
     final repository = await progressRepository();
     if (!isCurrent()) return null;

@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/db/account_database_providers.dart';
+import '../../core/audio/audio_engine.dart';
 import '../../core/media_cache/media_cache_playback_gateway.dart';
 import '../library/library_dependencies.dart';
 import '../sync/firebase_sync_dependencies.dart';
@@ -13,46 +14,74 @@ final materialPlaybackLoaderProvider = FutureProvider<MaterialPlaybackLoader>((
   final scope = ref.watch(accountScopeProvider);
   final repository = ref.watch(materialRepositoryProvider.future);
   final gateway = ref.watch(mediaCachePlaybackGatewayProvider);
+  bool current() =>
+      ref.mounted &&
+      ref.read(accountScopeProvider).ownerId == scope.ownerId &&
+      ref.read(accountScopeProvider).cloudUid == scope.cloudUid;
+  Future<FirebaseSyncRuntime?> runtimeForScope() async {
+    if (!current()) return null;
+    final runtime = await ref.read(firebaseSyncRuntimeProvider.future);
+    return current() &&
+            runtime?.scopeId == scope.ownerId &&
+            runtime?.uid == scope.cloudUid
+        ? runtime
+        : null;
+  }
+
+  Future<MediaSource?> remote(String id, {required bool hydrate}) async {
+    final cache = gateway;
+    if (cache == null) return null;
+    final generation = cache.generation(scope.ownerId);
+    bool sameSession() =>
+        current() && cache.generation(scope.ownerId) == generation;
+    final runtime = await runtimeForScope();
+    if (!sameSession() || runtime == null) return null;
+    final descriptor = await runtime.openPlaybackDescriptor(
+      id,
+      hydrate: hydrate,
+    );
+    if (!sameSession() || descriptor == null) return null;
+    return cache.open(
+      descriptor,
+      isCurrent: (d) async =>
+          sameSession() && await runtime.isPlaybackCurrent(d) && sameSession(),
+      refresh: (d) async {
+        if (!sameSession()) return null;
+        final next = await runtime.refreshPlaybackDescriptor(d);
+        return sameSession() ? next : null;
+      },
+    );
+  }
+
+  Future<Uri?> stream(String id, {required bool hydrate}) async {
+    final runtime = await runtimeForScope();
+    final uri = await runtime?.openStream(id, hydrate: hydrate);
+    return current() ? uri : null;
+  }
+
   return MaterialPlaybackService(
     repository: await repository,
     storage: await ref.watch(mediaStoreProvider.future),
     scope: scope,
     openRemoteSource: gateway == null
         ? null
-        : (id) async {
-            final generation = gateway.generation(scope.ownerId);
-            bool sameSession() =>
-                ref.mounted &&
-                ref.read(accountScopeProvider).ownerId == scope.ownerId &&
-                ref.read(accountScopeProvider).cloudUid == scope.cloudUid &&
-                gateway.generation(scope.ownerId) == generation;
-            if (!sameSession()) return null;
-            final runtime = await ref.read(firebaseSyncRuntimeProvider.future);
-            if (!sameSession() ||
-                runtime == null ||
-                runtime.scopeId != scope.ownerId ||
-                runtime.uid != scope.cloudUid) {
-              return null;
-            }
-            final descriptor = await runtime.openPlaybackDescriptor(id);
-            if (!sameSession() || descriptor == null) return null;
-            return gateway.open(
-              descriptor,
-              isCurrent: (d) async =>
-                  sameSession() &&
-                  await runtime.isPlaybackCurrent(d) &&
-                  sameSession(),
-              refresh: (d) async {
-                if (!sameSession()) return null;
-                final next = await runtime.refreshPlaybackDescriptor(d);
-                return sameSession() ? next : null;
-              },
-            );
-          },
-    openStream: (id) async {
-      final runtime = await ref.read(firebaseSyncRuntimeProvider.future);
-      if (!ref.mounted || runtime?.scopeId != scope.ownerId) return null;
-      return runtime?.openStream(id);
+        : (id) => remote(id, hydrate: true),
+    openProgressiveRemoteSource: gateway == null
+        ? null
+        : (id) => remote(id, hydrate: false),
+    openStream: (id) => stream(id, hydrate: true),
+    openProgressiveStream: (id) => stream(id, hydrate: false),
+    refreshSubtitles: (id, onDownload) async {
+      final runtime = await runtimeForScope();
+      await runtime?.preparePlaybackSubtitles(id, onDownload: onDownload);
+    },
+    refreshProgress: (id) async {
+      final runtime = await runtimeForScope();
+      await runtime?.preparePlaybackProgress(id);
+    },
+    refreshLearning: (id) async {
+      final runtime = await runtimeForScope();
+      await runtime?.preparePlaybackLearning(id);
     },
   );
 }, retry: (_, _) => null);

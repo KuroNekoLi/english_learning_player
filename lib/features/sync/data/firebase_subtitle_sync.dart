@@ -93,13 +93,17 @@ final class FirebaseSubtitleSync {
         track.cues.every((cue) => cue.id.endsWith('-$key'));
   }
 
-  Future<void> download(String materialId) async {
+  Future<void> download(
+    String materialId, {
+    void Function()? onDownload,
+  }) async {
     await _checkConsent();
     final manifests = await documents.listDocuments(
       uid,
       _collection(materialId),
     );
     final tracks = await repository.listSubtitleTracks(materialId);
+    final objectsByDigest = <String, Uint8List>{};
     for (final manifest in manifests) {
       final source = _source(materialId, manifest, manifests);
       final cached = tracks.where((track) => track.id == source.id).firstOrNull;
@@ -127,7 +131,15 @@ final class FirebaseSubtitleSync {
       )) {
         continue;
       }
-      final track = await _readTrack(materialId, source);
+      final bytes = objectsByDigest[source.digest] ??= await (() async {
+        onDownload?.call();
+        return _verifiedRead(
+          _object(materialId, source.digest),
+          source.digest,
+          source.size,
+        );
+      })();
+      final track = await _readTrack(materialId, source, bytes: bytes);
       if (!await _isCurrentTrack(materialId, manifest)) continue;
       await repository.saveDownloadedSubtitleTrack(track);
     }

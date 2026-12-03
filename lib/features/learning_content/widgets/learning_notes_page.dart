@@ -29,6 +29,14 @@ bool canOpenLearningNotes(PlayerViewState state, String materialId) =>
     (state.learning?.subtitleVisibility ?? state.normalVisibility) !=
         SubtitleVisibility.hidden;
 
+/// Reading verified local notes does not require an initialized audio engine.
+bool canBrowseLearningNotes(PlayerViewState state, String materialId) =>
+    state.material?.id == materialId &&
+    (state.isReady || state.timeline != null) &&
+    state.learning?.mode != LearningMode.intensive &&
+    (state.learning?.subtitleVisibility ?? state.normalVisibility) !=
+        SubtitleVisibility.hidden;
+
 /// Shared full-page or embedded learning surface. Browsing does not seek;
 /// explicit original-location actions reuse the validated player command.
 final class LearningNotesPage extends ConsumerStatefulWidget {
@@ -246,7 +254,9 @@ final class _LearningNotesPageState extends ConsumerState<LearningNotesPage> {
     final selector = playerViewModelProvider.select(
       (s) =>
           s.material?.ownerId == widget.request.ownerId &&
-          canOpenLearningNotes(s, widget.request.materialId),
+          (widget.embedded && !widget.contextual
+              ? canBrowseLearningNotes(s, widget.request.materialId)
+              : canOpenLearningNotes(s, widget.request.materialId)),
     );
     return watch ? ref.watch(selector) : ref.read(selector);
   }
@@ -879,6 +889,13 @@ final class _LearningNotesPageState extends ConsumerState<LearningNotesPage> {
     required String? activeClip,
     bool deep = false,
   }) {
+    final transportAvailable =
+        !widget.guardPlayer ||
+        ref.watch(
+          playerViewModelProvider.select(
+            (s) => canOpenLearningNotes(s, widget.request.materialId),
+          ),
+        );
     final expanded =
         _expandedDocument == data.documentId && _expandedItem == note.id;
     return _LearningNoteTile(
@@ -886,6 +903,7 @@ final class _LearningNotesPageState extends ConsumerState<LearningNotesPage> {
           ? ValueKey('deep-${note.id}')
           : ValueKey(note.id),
       contextual: widget.contextual,
+      transportAvailable: transportAvailable,
       deep: deep,
       expanded: expanded,
       onToggle: () => setState(() {
@@ -921,14 +939,16 @@ final class _LearningNotesPageState extends ConsumerState<LearningNotesPage> {
       activeClipKey: activeClip,
       clipEnabled: !_loadingClip,
       onClip:
-          widget.guardPlayer &&
+          transportAvailable &&
+              widget.guardPlayer &&
               data.isCurrent &&
               _historicalId == null &&
               data.documentId != null
           ? (occurrence) => _playOriginal(data, note, occurrence)
           : null,
       onLocate:
-          widget.onLocated != null &&
+          transportAvailable &&
+              widget.onLocated != null &&
               widget.guardPlayer &&
               data.isCurrent &&
               _historicalId == null &&
@@ -1155,7 +1175,11 @@ final class _LearningNotesPageState extends ConsumerState<LearningNotesPage> {
     LearningNote note,
     int index,
   ) async {
-    if (_loadingClip ||
+    if (!canOpenLearningNotes(
+          ref.read(playerViewModelProvider),
+          widget.request.materialId,
+        ) ||
+        _loadingClip ||
         _clipPlayer != null ||
         !_allowed(ref, watch: false) ||
         !data.isCurrent ||
@@ -1233,6 +1257,10 @@ final class _LearningNotesPageState extends ConsumerState<LearningNotesPage> {
     int index,
   ) async {
     if (!mounted ||
+        !canOpenLearningNotes(
+          ref.read(playerViewModelProvider),
+          widget.request.materialId,
+        ) ||
         !_allowed(ref, watch: false) ||
         !data.isCurrent ||
         _historicalId != null) {
@@ -1328,7 +1356,14 @@ final class _LearningNotesPageState extends ConsumerState<LearningNotesPage> {
       _cancelledClip = true;
       await _clipPlayer?.stopLearningClip(resumePlaying: false);
       if (!mounted || !_allowed(ref, watch: false)) return;
-      final original = _historicalId != null || !data.isCurrent
+      final original =
+          _historicalId != null ||
+              !data.isCurrent ||
+              (widget.guardPlayer &&
+                  !canOpenLearningNotes(
+                    ref.read(playerViewModelProvider),
+                    widget.request.materialId,
+                  ))
           ? null
           : await ref.read(learningDictionaryContextProvider)(
               request,
@@ -1383,6 +1418,7 @@ final class _LearningNoteTile extends StatefulWidget {
     this.focusedOccurrence,
     this.activeClipKey,
     this.clipEnabled = true,
+    this.transportAvailable = true,
     this.onClip,
     this.onLocate,
     this.onDictionary,
@@ -1402,7 +1438,7 @@ final class _LearningNoteTile extends StatefulWidget {
   final bool contextual, deep, expanded;
   final VoidCallback? onToggle, onDeep;
   final int? focusedOccurrence;
-  final bool clipEnabled;
+  final bool clipEnabled, transportAvailable;
   final String? activeClipKey;
   final ValueChanged<int>? onClip;
   final ValueChanged<int>? onLocate;
@@ -1509,6 +1545,7 @@ final class _LearningNoteTileState extends State<_LearningNoteTile> {
                       ),
                     if (note.grammar != null || note.sentenceAnalysis != null)
                       DictionarySpeechButton(
+                        enabled: widget.transportAvailable,
                         text: original.english,
                         locale: 'en-US',
                         label: '朗讀字幕原句',
@@ -1557,6 +1594,7 @@ final class _LearningNoteTileState extends State<_LearningNoteTile> {
       if (note.category == LearningNotesCategory.vocabulary ||
           note.category == LearningNotesCategory.expression)
         DictionarySpeechButton(
+          enabled: widget.transportAvailable,
           text: note.lemma ?? note.displayText,
           locale: 'en-US',
           label: '朗讀 ${note.displayText}',
@@ -1738,6 +1776,7 @@ final class _LearningNoteTileState extends State<_LearningNoteTile> {
                             ),
                           ),
                           DictionarySpeechButton(
+                            enabled: widget.transportAvailable,
                             text: example.english,
                             locale: 'en-US',
                             label: '朗讀 AI 英文例句',
@@ -1757,6 +1796,7 @@ final class _LearningNoteTileState extends State<_LearningNoteTile> {
                       Align(
                         alignment: Alignment.centerLeft,
                         child: DictionarySpeechButton(
+                          enabled: widget.transportAvailable,
                           text: example.english,
                           locale: 'en-US',
                           label: '朗讀 AI 英文例句',
@@ -1923,6 +1963,7 @@ final class _LearningNoteTileState extends State<_LearningNoteTile> {
             ),
             if (!deep && _lexical)
               DictionarySpeechButton(
+                enabled: widget.transportAvailable,
                 text: note.lemma ?? note.displayText,
                 locale: 'en-US',
                 label: '朗讀 ${note.displayText}',
@@ -2158,6 +2199,7 @@ final class _LearningNoteTileState extends State<_LearningNoteTile> {
                 )
               else
                 DictionarySpeechButton(
+                  enabled: widget.transportAvailable,
                   text: original.english,
                   locale: 'en-US',
                   label: '朗讀字幕原句',
@@ -2257,6 +2299,7 @@ final class _LearningNoteTileState extends State<_LearningNoteTile> {
               ),
             ),
             DictionarySpeechButton(
+              enabled: widget.transportAvailable,
               text: example.english,
               locale: 'en-US',
               label: '朗讀 AI 英文例句',

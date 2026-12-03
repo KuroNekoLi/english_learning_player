@@ -6,6 +6,16 @@ import '../subtitles/domain/subtitle_timeline.dart';
 
 enum PlayerLoadStatus { idle, loading, ready, error }
 
+/// Subtitle availability is independent of audio transport readiness.
+enum SubtitleLoadPhase {
+  readingLocal,
+  checkingCloud,
+  downloading,
+  ready,
+  empty,
+  failed,
+}
+
 final class PlayerViewState {
   const PlayerViewState({
     this.status = PlayerLoadStatus.idle,
@@ -19,6 +29,10 @@ final class PlayerViewState {
     this.errorMessage,
     this.isCurrentCueBookmarked = false,
     this.learningClipKey,
+    this.subtitlePhase = SubtitleLoadPhase.readingLocal,
+    this.learningSyncing = false,
+    this.learningSyncFailed = false,
+    this.openTimingsMs = const {},
   });
 
   final PlayerLoadStatus status;
@@ -32,6 +46,14 @@ final class PlayerViewState {
   final String? errorMessage;
   final bool isCurrentCueBookmarked;
   final String? learningClipKey;
+  final SubtitleLoadPhase subtitlePhase;
+  final bool learningSyncing, learningSyncFailed;
+  final Map<String, int> openTimingsMs;
+
+  bool get subtitlesPending =>
+      subtitlePhase == SubtitleLoadPhase.readingLocal ||
+      subtitlePhase == SubtitleLoadPhase.checkingCloud ||
+      subtitlePhase == SubtitleLoadPhase.downloading;
 
   bool get isLoading => status == PlayerLoadStatus.loading;
   bool get isReady => status == PlayerLoadStatus.ready;
@@ -52,8 +74,16 @@ final class PlayerViewState {
     bool? isCurrentCueBookmarked,
     String? learningClipKey,
     bool clearLearningClip = false,
+    SubtitleLoadPhase? subtitlePhase,
+    bool? learningSyncing,
+    bool? learningSyncFailed,
+    Map<String, int>? openTimingsMs,
   }) => PlayerViewState(
     status: status ?? this.status,
+    subtitlePhase: subtitlePhase ?? this.subtitlePhase,
+    learningSyncing: learningSyncing ?? this.learningSyncing,
+    learningSyncFailed: learningSyncFailed ?? this.learningSyncFailed,
+    openTimingsMs: openTimingsMs ?? this.openTimingsMs,
     learningClipKey: clearLearningClip
         ? null
         : learningClipKey ?? this.learningClipKey,

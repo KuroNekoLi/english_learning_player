@@ -146,6 +146,12 @@ final class FakeAudioPlayerPort
     _emitPosition();
   }
 
+  void completePlayback() {
+    _position = _duration ?? _position;
+    _emitPosition();
+    _setState(AudioPortProcessingState.completed);
+  }
+
   void bufferTo(int positionMs) {
     _bufferedPosition = Duration(milliseconds: positionMs);
     _buffered.add(_bufferedPosition);

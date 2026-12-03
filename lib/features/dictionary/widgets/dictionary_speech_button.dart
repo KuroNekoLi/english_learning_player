@@ -12,12 +12,14 @@ final class DictionarySpeechButton extends ConsumerStatefulWidget {
     required this.locale,
     required this.label,
     this.caption,
+    this.enabled = true,
   });
 
   final String text;
   final String locale;
   final String label;
   final String? caption;
+  final bool enabled;
 
   @override
   ConsumerState<DictionarySpeechButton> createState() =>
@@ -58,12 +60,16 @@ final class _DictionarySpeechButtonState
       return Tooltip(
         message: widget.label,
         child: TextButton.icon(
-          onPressed: _speak,
+          onPressed: widget.enabled ? _speak : null,
           icon: icon,
           label: Text(caption),
         ),
       );
     }
-    return IconButton(tooltip: widget.label, onPressed: _speak, icon: icon);
+    return IconButton(
+      tooltip: widget.label,
+      onPressed: widget.enabled ? _speak : null,
+      icon: icon,
+    );
   }
 }

@@ -85,3 +85,5 @@
 - [WP-32.6.4 V2.3 Minimal Reading Workspace](agent/wp-32.6.4-workspace-qa/README.md)：三輪截圖、設計審查、量測與回歸結果。
 
 - [三層式教材 UI 三輪截圖及整合發布驗收](agent/wp-32.6.4-visual-qa/README.md)
+
+- [WP-32.6.5 Player V2.4 Instant Open & Progressive Loading](agent/wp-32.6.5-progressive-qa/README.md)：分區載入、兩輪截圖、全量回歸與正式發布驗收。

@@ -24,6 +24,7 @@ final class SubtitleTranscript extends StatefulWidget {
     this.onLearningTap,
     this.onLearningCueTap,
     this.followSuspended = false,
+    this.transportReady = true,
     required this.materialId,
     required this.materialTitle,
     required this.visibility,
@@ -44,6 +45,7 @@ final class SubtitleTranscript extends StatefulWidget {
   final void Function(String cueId, List<LearningHighlight> items)?
   onLearningCueTap;
   final bool followSuspended;
+  final bool transportReady;
   final String materialId;
   final String materialTitle;
   final SubtitleVisibility visibility;
@@ -314,7 +316,7 @@ final class _SubtitleTranscriptState extends State<SubtitleTranscript> {
               }
             })
           : null,
-      originalContext: originalContext,
+      originalContext: widget.transportReady ? originalContext : null,
       offsetMs: widget.timeline.offsetMs,
       hasChineseTrack: widget.timeline.hasChineseTrack,
       active: active,
@@ -323,18 +325,22 @@ final class _SubtitleTranscriptState extends State<SubtitleTranscript> {
           ? SubtitleVisibility.hidden
           : widget.visibility,
       bookmarked: widget.isCurrentCueBookmarked,
-      onPlay: () {
-        setState(() {
-          _following = true;
-          _invalidateScroll();
-        });
-        if (active) {
-          unawaited(widget.onTogglePlayback());
-        } else {
-          unawaited(widget.onPlayCue(line.cue.id));
-        }
-      },
-      onBookmark: () => unawaited(widget.onBookmark()),
+      onPlay: !widget.transportReady
+          ? null
+          : () {
+              setState(() {
+                _following = true;
+                _invalidateScroll();
+              });
+              if (active) {
+                unawaited(widget.onTogglePlayback());
+              } else {
+                unawaited(widget.onPlayCue(line.cue.id));
+              }
+            },
+      onBookmark: !widget.transportReady
+          ? null
+          : () => unawaited(widget.onBookmark()),
     );
   }
 

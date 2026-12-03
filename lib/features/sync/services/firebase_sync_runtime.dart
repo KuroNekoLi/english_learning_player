@@ -50,6 +50,94 @@ final class FirebaseSyncRuntime {
   final Future<bool> Function(DateTime now) hasDueMedia;
   Future<SyncRunResult>? _mediaPass;
   Future<List<CloudMaterialMetadata>>? _catalogPass;
+  final _subtitlePasses = <String, Future<void>>{};
+  final _learningPasses = <String, Future<bool>>{};
+  final _subtitleDownloadObservers = <String, Set<void Function()>>{};
+  final _downloadingSubtitleIds = <String>{};
+  final _progressPasses = <String, Future<void>>{};
+
+  Future<void> _join(
+    Map<String, Future<void>> passes,
+    String id,
+    Future<void> Function() action,
+  ) {
+    return passes[id] ??= Future<void>.sync(action)
+        .whenComplete(() => passes.remove(id));
+  }
+
+  Future<void> _downloadSubtitles(
+    String id, {
+    void Function()? onDownload,
+  }) async {
+    if (onDownload != null) {
+      (_subtitleDownloadObservers[id] ??= {}).add(onDownload);
+      if (_downloadingSubtitleIds.contains(id)) onDownload();
+    }
+    try {
+      await _join(_subtitlePasses, id, () async {
+        try {
+          await subtitles.download(
+            id,
+            onDownload: () {
+              _downloadingSubtitleIds.add(id);
+              for (final observer in List.of(
+                _subtitleDownloadObservers[id] ?? const <void Function()>{},
+              )) {
+                observer();
+              }
+            },
+          );
+        } finally {
+          _downloadingSubtitleIds.remove(id);
+        }
+      });
+    } finally {
+      if (onDownload != null) {
+        final observers = _subtitleDownloadObservers[id];
+        observers?.remove(onDownload);
+        if (observers?.isEmpty == true) _subtitleDownloadObservers.remove(id);
+      }
+    }
+  }
+
+  Future<bool> _downloadLearning(String id) =>
+      _learningPasses[id] ??= _pullLearning(id)
+          .whenComplete(() => _learningPasses.remove(id));
+
+  Future<void> _downloadProgress(String id) =>
+      _join(_progressPasses, id, () => _pullProgress(id));
+
+  Future<bool> _canPrepare(String id) async {
+    if (await repository.readCloudMaterial(id) == null ||
+        await isMaterialDeleted(id)) {
+      return false;
+    }
+    await _checkConsent();
+    return true;
+  }
+
+  Future<void> preparePlaybackSubtitles(
+    String id, {
+    required void Function() onDownload,
+  }) async {
+    if (await _canPrepare(id)) {
+      await _downloadSubtitles(id, onDownload: onDownload);
+    }
+  }
+
+  Future<void> preparePlaybackLearning(String id) async {
+    if (await _canPrepare(id) && !await _downloadLearning(id)) {
+      throw const SyncFailure(
+        SyncFailureKind.transient,
+        'learning_sync_unavailable',
+      );
+    }
+  }
+
+  Future<void> preparePlaybackProgress(String id) async {
+    if (await _canPrepare(id)) await _downloadProgress(id);
+  }
+
   final FirebaseMaterialTransport transport;
   final CloudSyncCoordinator? coordinator;
   final CloudMaterialDownloadService downloader;
@@ -77,13 +165,14 @@ final class FirebaseSyncRuntime {
     return '學習教材待驗證 $_learningPending 份、無效 $_learningInvalid 份。';
   }
 
-  Future<void> _pullLearning(String materialId) async {
+  Future<bool> _pullLearning(String materialId) async {
     final service = learning;
-    if (service == null) return;
+    if (service == null) return true;
     try {
       final report = await service.download(materialId);
       _learningPending += report.pending;
       _learningInvalid += report.invalid;
+      return true;
     } on SyncFailure catch (error) {
       if (error.kind == SyncFailureKind.unauthenticated ||
           error.code == 'consent_required') {
@@ -93,6 +182,7 @@ final class FirebaseSyncRuntime {
       // not prevent existing audio/subtitle/progress synchronization.
       _learningUnavailable = true;
       _learningErrorCode ??= safeSyncCode(error.code);
+      return false;
     }
   }
 
@@ -140,10 +230,10 @@ final class FirebaseSyncRuntime {
           catalog.skip(start).take(batchSize).map((item) async {
             await Future.wait([
               hydrate(() async {
-                await subtitles.download(item.materialId);
-                await _pullLearning(item.materialId);
+                await _downloadSubtitles(item.materialId);
+                await _downloadLearning(item.materialId);
               }),
-              hydrate(() => _pullProgress(item.materialId)),
+              hydrate(() => _downloadProgress(item.materialId)),
             ]);
             onHydration?.call(++hydrated, catalog.length);
           }),
@@ -159,40 +249,44 @@ final class FirebaseSyncRuntime {
     return catalog;
   }
 
-  Future<Uri?> openStream(String materialId) async =>
-      (await _openPlayback(materialId))?.uri;
+  Future<Uri?> openStream(String materialId, {bool hydrate = true}) async =>
+      (await _openPlayback(materialId, hydrate: hydrate))?.uri;
 
   Future<RemotePlaybackDescriptor?> openPlaybackDescriptor(
-    String materialId,
-  ) async {
-    final result = await _openPlayback(materialId);
+    String materialId, {
+    bool hydrate = true,
+  }) async {
+    final result = await _openPlayback(materialId, hydrate: hydrate);
     if (result == null) return null;
     return _descriptor(result.item, result.uri);
   }
 
   Future<({CloudMaterialMetadata item, Uri uri})?> _openPlayback(
-    String materialId,
-  ) async {
+    String materialId, {
+    bool hydrate = true,
+  }) async {
     final item = await repository.readCloudMaterial(materialId);
     if (item == null || await isMaterialDeleted(materialId)) return null;
     await _checkConsent();
     final uri = await transport.requestPlaybackUri(uid, item);
-    try {
-      // A learner can open a row as soon as the catalog is visible, before the
-      // background pass reaches this lesson's subtitles and resume position.
-      await Future.wait([
-        () async {
-          await subtitles.download(materialId);
-          await _pullLearning(materialId);
-        }(),
-        _pullProgress(materialId),
-      ]);
-    } on SyncFailure catch (error) {
-      if (error.kind == SyncFailureKind.unauthenticated ||
-          error.code == 'consent_required') {
-        rethrow;
+    if (hydrate) {
+      try {
+        // A learner can open a row as soon as the catalog is visible, before the
+        // background pass reaches this lesson's subtitles and resume position.
+        await Future.wait([
+          () async {
+            await _downloadSubtitles(materialId);
+            await _downloadLearning(materialId);
+          }(),
+          _downloadProgress(materialId),
+        ]);
+      } on SyncFailure catch (error) {
+        if (error.kind == SyncFailureKind.unauthenticated ||
+            error.code == 'consent_required') {
+          rethrow;
+        }
+        // Use the last verified local subtitle and progress data on failure.
       }
-      // Use the last verified local subtitle and progress data on failure.
     }
     await _checkConsent();
     if (await isMaterialDeleted(materialId)) return null;
@@ -278,9 +372,9 @@ final class FirebaseSyncRuntime {
       },
     );
     if (await isMaterialDeleted(metadata.materialId)) return;
-    await subtitles.download(metadata.materialId);
-    await _pullLearning(metadata.materialId);
-    await _pullProgress(metadata.materialId);
+    await _downloadSubtitles(metadata.materialId);
+    await _downloadLearning(metadata.materialId);
+    await _downloadProgress(metadata.materialId);
   }
 
   Future<bool> isMaterialDeleted(String id) async =>

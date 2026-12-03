@@ -1,0 +1,137 @@
+{
+  "baseCommit": "11dda2af7fc1dbb68a3d64697ae54ba877945639",
+  "workingTree": "uncommitted integration including pre-existing concurrent audio fixes",
+  "testFiles": 71,
+  "testGroups": {
+    "core-audio-auth": {
+      "pass": 136,
+      "skip": 0,
+      "fail": 0
+    },
+    "learning": {
+      "pass": 171,
+      "skip": 0,
+      "fail": 0
+    },
+    "library": {
+      "pass": 114,
+      "skip": 0,
+      "fail": 0
+    },
+    "player": {
+      "pass": 91,
+      "skip": 0,
+      "fail": 0
+    },
+    "remaining": {
+      "pass": 27,
+      "skip": 0,
+      "fail": 0
+    },
+    "sync": {
+      "pass": 25,
+      "skip": 5,
+      "fail": 0
+    }
+  },
+  "testFileInventory": [
+    "test/core/db/local_database_media_migration_test.dart",
+    "test/core/db/web_storage_policy_test.dart",
+    "test/core/design_system/editorial_theme_test.dart",
+    "test/core/files/media_store_contract_test.dart",
+    "test/core/media_cache/loopback_media_gateway_test.dart",
+    "test/core/media_cache/media_cache_manager_test.dart",
+    "test/core/media_cache/native_cached_playback_test.dart",
+    "test/core/media_cache/native_range_cache_test.dart",
+    "test/core/platform/method_channel_folder_access_gateway_test.dart",
+    "test/core/sync/cloud_sync_coordinator_test.dart",
+    "test/features/audio/english_audio_handler_test.dart",
+    "test/features/audio/just_audio_adapter_test.dart",
+    "test/features/auth/account_sign_in_test.dart",
+    "test/features/auth/firebase_username_session_test.dart",
+    "test/features/auth/google_desktop_oauth_test.dart",
+    "test/features/auth/link_read_only_username_dialog_test.dart",
+    "test/features/auth/platform_social_sign_in_macos_config_test.dart",
+    "test/features/auth/username_login_test.dart",
+    "test/features/auth/web_account_sign_in_test.dart",
+    "test/features/bookmarks/bookmark_repository_test.dart",
+    "test/features/dictionary/dictionary_repository_test.dart",
+    "test/features/dictionary/dictionary_word_text_test.dart",
+    "test/features/dictionary/original_context_matcher_test.dart",
+    "test/features/dictionary/original_context_playback_test.dart",
+    "test/features/dictionary/word_bank_account_test.dart",
+    "test/features/dictionary/word_bank_repository_test.dart",
+    "test/features/learning/learning_session_test.dart",
+    "test/features/learning_content/learning_content_test.dart",
+    "test/features/learning_content/learning_notes_page_test.dart",
+    "test/features/learning_content/learning_notes_projection_test.dart",
+    "test/features/learning_content/learning_playback_index_test.dart",
+    "test/features/learning_content/learning_repository_test.dart",
+    "test/features/learning_content/learning_sync_test.dart",
+    "test/features/learning_content/personal_learning_test.dart",
+    "test/features/library/audio_import_test.dart",
+    "test/features/library/folder_import_reconciler_test.dart",
+    "test/features/library/folder_source_panel_test.dart",
+    "test/features/library/folder_source_view_model_test.dart",
+    "test/features/library/importing_audio_tile_test.dart",
+    "test/features/library/library_folder_repository_test.dart",
+    "test/features/library/library_item_menu_test.dart",
+    "test/features/library/library_material_list_test.dart",
+    "test/features/library/web_library_import_progress_test.dart",
+    "test/features/player/learning_clip_playback_test.dart",
+    "test/features/player/material_playback_service_test.dart",
+    "test/features/player/playback_history_list_test.dart",
+    "test/features/player/player_page_test.dart",
+    "test/features/player/progressive_workspace_test.dart",
+    "test/features/player/recent_playback_mini_player_test.dart",
+    "test/features/player/subtitle_settings_sheet_test.dart",
+    "test/features/player/subtitle_transcript_test.dart",
+    "test/features/progress/progress_sync_test.dart",
+    "test/features/subtitles/standalone_subtitle_file_repository_test.dart",
+    "test/features/subtitles/subtitle_engine_test.dart",
+    "test/features/subtitles/subtitle_repository_test.dart",
+    "test/features/sync/background_download_request_test.dart",
+    "test/features/sync/cloud_material_download_test.dart",
+    "test/features/sync/firebase_emulator_transport_test.dart",
+    "test/features/sync/firebase_learning_emulator_test.dart",
+    "test/features/sync/sync_activity_banner_test.dart",
+    "test/features/sync/sync_diagnostics_panel_test.dart",
+    "test/features/sync/sync_diagnostics_store_test.dart",
+    "test/features/sync/sync_landing_test.dart",
+    "test/features/sync/sync_preference_test.dart",
+    "test/tool/chatgpt_learning_kit_test.dart",
+    "test/tool/learning_batch_test.dart",
+    "test/unit/adapter_contracts_test.dart",
+    "test/unit/progress_policy_test.dart",
+    "test/web/web_firebase_media_sync_browser_test.dart",
+    "test/web/web_media_store_browser_test.dart",
+    "test/widget_test.dart"
+  ],
+  "analyze": "PASS, 0 issues",
+  "golden": "PASS, unchanged baselines",
+  "qaBuild": "PASS",
+  "productionBuild": "PASS",
+  "productionHashes": {
+    "index.html": "ae0dbf8cef70362c31606d4442a93568a59a0c4244204ae974071256cfc2bf65",
+    "flutter_bootstrap.js": "35fc67c1fd49520d07a01e5040a52b9820230f9650b5dc3ba242b9e5d832bd1d",
+    "main.dart.js": "5e93c599e8b76edef9472353c13438ac303e7ba22a4bdf44f9fae8ff779056b1",
+    "version.json": "d2d7e3305e19d4a52e5a59607f036bf45978a8abebd5813acb7d619dad7d0ac6"
+  },
+  "productionSmoke": {
+    "http": 200,
+    "title": "English Learning Player",
+    "jsResponses": [
+      {
+        "name": "flutter_bootstrap.js?v=35fc67c1fd49520d07a0",
+        "status": 200
+      },
+      {
+        "name": "main.dart.js?v=5e93c599e8b76edef947",
+        "status": 200
+      }
+    ],
+    "errors": []
+  },
+  "deployed": false,
+  "committed": false
+}
