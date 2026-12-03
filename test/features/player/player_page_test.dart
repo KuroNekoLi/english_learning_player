@@ -88,6 +88,7 @@ void main() {
   LearningPlaybackIndex? learningIndex;
   Completer<LearningPlaybackIndex?>? pendingIndexRefresh;
   LearningNotesState learningNotes = const LearningNotesState();
+  Completer<LearningNotesState>? pendingNotesRefresh;
   int indexLoads = 0;
   int clipRequests = 0;
   bool rejectClipRange = false;
@@ -96,6 +97,7 @@ void main() {
     enableLearningNotes = false;
     learningIndex = null;
     pendingIndexRefresh = null;
+    pendingNotesRefresh = null;
     learningNotes = const LearningNotesState();
     indexLoads = 0;
     clipRequests = 0;
@@ -189,7 +191,9 @@ void main() {
                 (ref, key) async => const PersonalLearningSnapshot(),
               ),
               learningNotesProvider.overrideWith(
-                (ref, key) async => learningNotes,
+                (ref, key) async => pendingNotesRefresh == null
+                    ? learningNotes
+                    : pendingNotesRefresh!.future,
               ),
             ],
             audioEngineProvider.overrideWithValue(audio),
@@ -921,6 +925,59 @@ void main() {
       expect(audio.snapshot.positionMs, 9000);
       expect(audio.snapshot.playing, isFalse);
       expect(progress.checkpoints.last.positionMs, 9000);
+    },
+  );
+
+  testWidgets(
+    'original preview survives unrelated notes refresh and stops at full sentence end',
+    (tester) async {
+      await loadLearningFixture(tester);
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(PlayerPage)),
+      );
+      final vm = container.read(playerViewModelProvider.notifier);
+      await vm.seekTo(9000);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('單字片語'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('片語 (1)'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('come under fire'));
+      await tester.pumpAndSettle();
+      final button = find.byTooltip('播放字幕原音（整句）').first;
+      await tester.ensureVisible(button);
+      await tester.pumpAndSettle();
+      await tester.tap(button);
+      await tester.pumpAndSettle();
+      expect(audio.snapshot.positionMs, 1250);
+      expect(audio.snapshot.playing, isTrue);
+      final request = (
+        ownerId: material.ownerId,
+        cloudUid: container.read(accountScopeProvider).cloudUid,
+        materialId: material.id,
+        materialTitle: material.title,
+        documentId: null as String?,
+      );
+      pendingNotesRefresh = Completer<LearningNotesState>();
+      container.invalidate(learningNotesProvider(request));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(audio.snapshot.playing, isTrue);
+      expect(
+        container.read(playerViewModelProvider).learningClipKey,
+        isNotNull,
+      );
+      pendingNotesRefresh!.complete(learningNotes);
+      await tester.pumpAndSettle();
+      audio.advanceTo(2250);
+      await tester.pump();
+      expect(audio.snapshot.playing, isTrue);
+      audio.advanceTo(6250);
+      await drainClipEvents(tester, container);
+      expect(audio.snapshot.positionMs, 9000);
+      expect(audio.snapshot.playing, isFalse);
+      expect(container.read(playerViewModelProvider).learningClipKey, isNull);
+      expect(progress.checkpoints.where((p) => p.positionMs == 6250), isEmpty);
     },
   );
 

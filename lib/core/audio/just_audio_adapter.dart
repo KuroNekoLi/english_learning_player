@@ -246,6 +246,17 @@ final class JustAudioAdapter implements AudioEngine {
       }
       await _player.seekTo(target);
       _positionMs = target;
+      // A backend (notably Web) can retain its terminal state after a
+      // successful backward seek. The explicit target must win; otherwise
+      // play() rewinds to zero and a preview observes a false completion.
+      final effectiveEnd = _loopRange?.endMs ?? _sourceDurationMs;
+      if (_processingState == AudioProcessingState.completed &&
+          (effectiveEnd == null || target < effectiveEnd)) {
+        final backend = _mapProcessingState(_player.processingState);
+        _processingState = backend == AudioProcessingState.completed
+            ? AudioProcessingState.ready
+            : backend;
+      }
       _publish();
     });
   }

@@ -29,6 +29,38 @@ void main() {
   Future<void> flush() => Future<void>.delayed(Duration.zero);
   Future<bool> play(TimeRange range) =>
       clip.play(range, isCurrent: () => current, suspend: suspension.add);
+  test('original sentence playback after media completion keeps 12.68 second range', () async {
+    final port = FakeAudioPlayerPort()
+      ..loadHandler = (_) async => const Duration(milliseconds: 330327);
+    final engine = JustAudioAdapter(player: port);
+    final preview = LearningClipPlayback(engine);
+    addTearDown(engine.dispose);
+    await engine.load(MediaSource(materialId: 'm', uri: uri));
+    await engine.play();
+    port.completePlayback();
+    await flush();
+    expect(engine.snapshot.processingState, AudioProcessingState.completed);
+    final task = preview.play(
+      TimeRange(12440, 25120),
+      isCurrent: () => true,
+      suspend: (_) {},
+    );
+    await flush();
+    expect(preview.active, isTrue);
+    expect(engine.snapshot.positionMs, 12440);
+    expect(engine.snapshot.playing, isTrue);
+    port.advanceTo(13440);
+    await flush();
+    expect(preview.active, isTrue);
+    port.advanceTo(25119);
+    await flush();
+    expect(preview.active, isTrue);
+    port.advanceTo(25120);
+    expect(await task, isTrue);
+    expect(engine.snapshot.positionMs, 330327);
+    expect(engine.snapshot.playing, isFalse);
+  });
+
   test('T-LC-05 real adapter restores loop before original position', () async {
     final port = FakeAudioPlayerPort();
     final engine = JustAudioAdapter(player: port);
