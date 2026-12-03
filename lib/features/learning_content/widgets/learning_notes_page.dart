@@ -82,6 +82,16 @@ final class _LearningNotesPageState extends ConsumerState<LearningNotesPage> {
       .firstOrNull;
   bool _followCurrentCue = false;
   bool _showEmbeddedFilters = false;
+  String? _expandedItem, _expandedDocument, _deepItem, _deepDocument;
+  void _closeDeep() {
+    if (!mounted) return;
+    _cancelClip();
+    setState(() {
+      _deepItem = null;
+      _deepDocument = null;
+    });
+  }
+
   String? _historicalId;
   LearningNotesLevel _level = LearningNotesLevel.all;
   bool _onlyInitialCue = false;
@@ -345,42 +355,12 @@ final class _LearningNotesPageState extends ConsumerState<LearningNotesPage> {
                   data,
                   personal?.value,
                   personal?.isLoading != true && personal?.hasError != true,
+                  actions: widget.embedded ? actions : const [],
                 ),
               )
         : _message('目前無法檢視學習筆記', '帳號、教材或精聽模式已變更。請返回播放器。');
     if (widget.contextual) return content;
-    if (widget.embedded) {
-      return Column(
-        children: [
-          if (allowed)
-            Padding(
-              padding: const EdgeInsets.symmetric(
-                horizontal: EditorialSpacing.lg,
-              ),
-              child: Wrap(
-                alignment: WrapAlignment.spaceBetween,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  TextButton.icon(
-                    onPressed: () => setState(() {
-                      _focusedItem = null;
-                      _showEmbeddedFilters = !_showEmbeddedFilters;
-                    }),
-                    icon: Icon(
-                      _showEmbeddedFilters
-                          ? Icons.expand_less
-                          : Icons.filter_list,
-                    ),
-                    label: Text(_showEmbeddedFilters ? '收合篩選' : '篩選'),
-                  ),
-                  Wrap(children: actions),
-                ],
-              ),
-            ),
-          Expanded(child: content),
-        ],
-      );
-    }
+    if (widget.embedded) return content;
     return Scaffold(
       appBar: AppBar(title: const Text('學習筆記'), actions: actions),
       body: SafeArea(child: content),
@@ -409,8 +389,9 @@ final class _LearningNotesPageState extends ConsumerState<LearningNotesPage> {
   Widget _content(
     LearningNotesState data,
     PersonalLearningSnapshot? personal,
-    bool personalReady,
-  ) {
+    bool personalReady, {
+    List<Widget> actions = const [],
+  }) {
     if (widget.contextual) {
       if (!data.isCurrent || data.documentId != widget.initialDocumentId) {
         return _message('教材已變更', '請關閉學習卡片，再由字幕重新開啟。');
@@ -466,7 +447,12 @@ final class _LearningNotesPageState extends ConsumerState<LearningNotesPage> {
             ...allNotes.where((n) => n.id != focusedId),
           ];
     int count(LearningNotesCategory category) => filtered(category).length;
-    return Center(
+    final deep = _deepDocument == data.documentId
+        ? data.notes
+              .where((n) => n.id == _deepItem && n.category == _category)
+              .firstOrNull
+        : null;
+    final list = Center(
       child: ConstrainedBox(
         constraints: const BoxConstraints(
           maxWidth: EditorialSize.readerDefault,
@@ -550,22 +536,23 @@ final class _LearningNotesPageState extends ConsumerState<LearningNotesPage> {
                           _notice(
                             '尚未匯入學習教材。請匯入與音訊同名的 .learning.json，或同步已生成的教材。',
                           ),
-                        if (data.availability != null &&
+                        if (widget.embedded)
+                          _categoryBar(
+                            context,
+                            count,
+                            actions,
+                            hasCategories:
+                                data.availability != null &&
+                                data.availability !=
+                                    LearningAvailability.invalid,
+                          )
+                        else if (data.availability != null &&
                             data.availability != LearningAvailability.invalid)
-                          EditorialLanguageControl<LearningNotesCategory>(
-                            options: {
-                              for (final category in widget.categories)
-                                category:
-                                    '${switch (category) {
-                                      LearningNotesCategory.vocabulary => '單字',
-                                      LearningNotesCategory.expression => '片語',
-                                      LearningNotesCategory.grammar => '文法',
-                                      LearningNotesCategory.sentenceAnalysis => '長難句',
-                                    }} (${count(category)})',
-                            },
-                            selected: _category,
-                            onChanged: (value) =>
-                                setState(() => _category = value),
+                          _categoryBar(
+                            context,
+                            count,
+                            const [],
+                            hasCategories: true,
                           ),
                         if (showFilters &&
                             data.availability != null &&
@@ -712,9 +699,173 @@ final class _LearningNotesPageState extends ConsumerState<LearningNotesPage> {
               personalReady,
               focusedId: focusedId,
               activeClip: activeClip,
+              deep: focusedOnly,
             );
           },
         ),
+      ),
+    );
+    if (focusedOnly) return list;
+    // Keep the virtualized list mounted, including its scroll position and
+    // single expanded row. The hidden layer is excluded from hit testing and semantics.
+    return PopScope(
+      canPop: deep == null,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && deep != null) _closeDeep();
+      },
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          Offstage(
+            offstage: deep != null,
+            child: ExcludeFocus(
+              excluding: deep != null,
+              child: TickerMode(enabled: deep == null, child: list),
+            ),
+          ),
+          if (deep != null)
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: EditorialSpacing.md,
+                  ),
+                  child: Wrap(
+                    alignment: WrapAlignment.spaceBetween,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      TextButton.icon(
+                        onPressed: _closeDeep,
+                        icon: const Icon(Icons.arrow_back),
+                        label: const Text('返回教材列表'),
+                      ),
+                      Text(
+                        '完整解析',
+                        style: Theme.of(context).textTheme.labelMedium,
+                      ),
+                    ],
+                  ),
+                ),
+                const Divider(height: 1),
+                Expanded(
+                  child: Center(
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 720),
+                      child: ListView(
+                        key: ValueKey(
+                          'deep-study-${data.documentId}-${deep.id}',
+                        ),
+                        padding: const EdgeInsets.only(
+                          bottom: EditorialSpacing.xxl,
+                        ),
+                        children: [
+                          if (!data.isCurrent || _historicalId != null)
+                            Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 16,
+                              ),
+                              child: _notice(
+                                _historicalId != null
+                                    ? '歷史版本預覽'
+                                    : _availabilityLabel(data.availability!),
+                              ),
+                            ),
+                          _noteTile(
+                            data,
+                            deep,
+                            activePersonal,
+                            personalReady,
+                            focusedId: focusedId,
+                            activeClip: activeClip,
+                            deep: true,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _categoryBar(
+    BuildContext context,
+    int Function(LearningNotesCategory) count,
+    List<Widget> actions, {
+    required bool hasCategories,
+  }) {
+    final colors = EditorialColors.of(context);
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: Wrap(
+        spacing: 2,
+        runSpacing: 2,
+        alignment: WrapAlignment.start,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          if (hasCategories)
+            for (final category in widget.categories)
+              Semantics(
+                selected: _category == category,
+                child: TextButton(
+                  onPressed: () => setState(() {
+                    _category = category;
+                    _focusedItem = null;
+                  }),
+                  style: TextButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 4,
+                    ),
+                    backgroundColor: _category == category
+                        ? colors.activeSubtitle
+                        : Colors.transparent,
+                    foregroundColor: _category == category
+                        ? colors.primary
+                        : colors.textSecondary,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                  ),
+                  child: Text(
+                    '${switch (category) {
+                      LearningNotesCategory.vocabulary => '單字',
+                      LearningNotesCategory.expression => '片語',
+                      LearningNotesCategory.grammar => '文法',
+                      LearningNotesCategory.sentenceAnalysis => '長難句',
+                    }} (${count(category)})',
+                  ),
+                ),
+              ),
+          if (widget.embedded)
+            IconButton(
+              tooltip: _showEmbeddedFilters ? '收合篩選' : '篩選',
+              onPressed: () => setState(() {
+                _focusedItem = null;
+                _showEmbeddedFilters = !_showEmbeddedFilters;
+              }),
+              icon: Icon(
+                _showEmbeddedFilters ? Icons.expand_less : Icons.filter_list,
+              ),
+            ),
+          if (actions.isNotEmpty)
+            PopupMenuButton<int>(
+              tooltip: '教材工具',
+              icon: const Icon(Icons.more_horiz),
+              onSelected: (i) => (actions[i] as IconButton).onPressed?.call(),
+              itemBuilder: (_) => [
+                for (final (i, action) in actions.indexed)
+                  PopupMenuItem(
+                    value: i,
+                    child: Text((action as IconButton).tooltip ?? '教材工具'),
+                  ),
+              ],
+            ),
+        ],
       ),
     );
   }
@@ -726,10 +877,31 @@ final class _LearningNotesPageState extends ConsumerState<LearningNotesPage> {
     bool personalReady, {
     required String? focusedId,
     required String? activeClip,
+    bool deep = false,
   }) {
+    final expanded =
+        _expandedDocument == data.documentId && _expandedItem == note.id;
     return _LearningNoteTile(
-      key: ValueKey(note.id),
+      key: deep && _deepItem == note.id
+          ? ValueKey('deep-${note.id}')
+          : ValueKey(note.id),
       contextual: widget.contextual,
+      deep: deep,
+      expanded: expanded,
+      onToggle: () => setState(() {
+        _expandedDocument = data.documentId;
+        _expandedItem = expanded ? null : note.id;
+        if (focusedId == note.id) _focusedItem = null;
+      }),
+      onDeep: () {
+        if (!_allowed(ref, watch: false)) return;
+        final latest = ref.read(learningNotesProvider(_request)).asData?.value;
+        if (latest?.documentId != data.documentId) return;
+        setState(() {
+          _deepDocument = data.documentId;
+          _deepItem = note.id;
+        });
+      },
       note: note,
       studyStatus: activePersonal?.statusOf(note.id),
       studySaved: activePersonal?.saved(note.id) ?? false,
@@ -970,6 +1142,9 @@ final class _LearningNotesPageState extends ConsumerState<LearningNotesPage> {
     if (selected == null || !mounted || !_allowed(ref, watch: false)) return;
     _cancelClip();
     setState(() {
+      _deepItem = null;
+      _deepDocument = null;
+      _expandedItem = null;
       _historicalId = selected;
       _onlyInitialCue = false;
     });
@@ -1201,6 +1376,10 @@ final class _LearningNoteTile extends StatefulWidget {
     required this.dictionaryEnabled,
     this.initiallyExpanded = false,
     this.contextual = false,
+    this.deep = false,
+    this.expanded = false,
+    this.onToggle,
+    this.onDeep,
     this.focusedOccurrence,
     this.activeClipKey,
     this.clipEnabled = true,
@@ -1220,7 +1399,8 @@ final class _LearningNoteTile extends StatefulWidget {
   final VoidCallback? onSaveStudy;
   final bool dictionaryEnabled;
   final bool initiallyExpanded;
-  final bool contextual;
+  final bool contextual, deep, expanded;
+  final VoidCallback? onToggle, onDeep;
   final int? focusedOccurrence;
   final bool clipEnabled;
   final String? activeClipKey;
@@ -1263,6 +1443,7 @@ final class _LearningNoteTileState extends State<_LearningNoteTile> {
   Widget build(BuildContext context) {
     final colors = EditorialColors.of(context);
     final theme = Theme.of(context);
+    if (!widget.contextual && !widget.deep) return _browse(context);
     final isAnalysis = note.grammar != null || note.sentenceAnalysis != null;
     final focus = widget.focusedOccurrence;
     final orderedContexts = [
@@ -1275,62 +1456,66 @@ final class _LearningNoteTileState extends State<_LearningNoteTile> {
       if (note.contexts.isNotEmpty) ...[
         _heading(context, '字幕原句（${note.contexts.length}）'),
         for (final (index, original) in orderedContexts.take(_visibleContexts))
-          Padding(
-            padding: const EdgeInsets.only(bottom: EditorialSpacing.md),
+          Container(
+            margin: const EdgeInsets.only(bottom: EditorialSpacing.md),
+            padding: EdgeInsets.all(widget.contextual ? 0 : 12),
+            decoration: widget.contextual
+                ? null
+                : BoxDecoration(
+                    color: colors.activeSubtitle,
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 if (index == focus)
                   Text('點選的字幕原句', style: theme.textTheme.labelMedium),
-                Text(
-                  original.english,
-                  style: EditorialTypography.english(context),
+                _originalText(context, original, size: 18),
+                Wrap(
+                  spacing: 4,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    if (widget.onLocate != null &&
+                        original.originalContext != null)
+                      TextButton.icon(
+                        onPressed:
+                            widget.clipEnabled && widget.activeClipKey == null
+                            ? () => widget.onLocate!(index)
+                            : null,
+                        icon: const Icon(Icons.my_location),
+                        label: const Text('定位原文字幕'),
+                      ),
+                    if (widget.onClip != null &&
+                        original.originalContext != null)
+                      TextButton.icon(
+                        onPressed:
+                            widget.clipEnabled &&
+                                (widget.activeClipKey == null ||
+                                    widget.activeClipKey ==
+                                        clipKey(note.id, index))
+                            ? () => widget.onClip!(index)
+                            : null,
+                        icon: Icon(
+                          widget.activeClipKey == clipKey(note.id, index)
+                              ? Icons.stop_circle_outlined
+                              : Icons.play_circle_outline,
+                        ),
+                        label: Text(
+                          widget.activeClipKey == clipKey(note.id, index)
+                              ? '停止原音'
+                              : '播放字幕原音（整句）',
+                        ),
+                      ),
+                    if (note.grammar != null || note.sentenceAnalysis != null)
+                      DictionarySpeechButton(
+                        text: original.english,
+                        locale: 'en-US',
+                        label: '朗讀字幕原句',
+                        caption: 'TTS 朗讀原句',
+                      ),
+                  ],
                 ),
-                if (widget.onLocate != null && original.originalContext != null)
-                  Align(
-                    alignment: Alignment.centerLeft,
-                    child: TextButton.icon(
-                      onPressed:
-                          widget.clipEnabled && widget.activeClipKey == null
-                          ? () => widget.onLocate!(index)
-                          : null,
-                      icon: const Icon(Icons.my_location),
-                      label: const Text('定位原文字幕'),
-                    ),
-                  ),
-                if (widget.onClip != null && original.originalContext != null)
-                  Align(
-                    alignment: Alignment.centerLeft,
-                    child: TextButton.icon(
-                      onPressed:
-                          widget.clipEnabled &&
-                              (widget.activeClipKey == null ||
-                                  widget.activeClipKey ==
-                                      clipKey(note.id, index))
-                          ? () => widget.onClip!(index)
-                          : null,
-                      icon: Icon(
-                        widget.activeClipKey == clipKey(note.id, index)
-                            ? Icons.stop_circle_outlined
-                            : Icons.play_circle_outline,
-                      ),
-                      label: Text(
-                        widget.activeClipKey == clipKey(note.id, index)
-                            ? '停止原音'
-                            : '播放字幕原音（整句）',
-                      ),
-                    ),
-                  ),
-                if (note.grammar != null || note.sentenceAnalysis != null)
-                  Align(
-                    alignment: Alignment.centerLeft,
-                    child: DictionarySpeechButton(
-                      text: original.english,
-                      locale: 'en-US',
-                      label: '朗讀字幕原句',
-                      caption: 'TTS 朗讀原句',
-                    ),
-                  ),
                 if (original.matchedText != original.english || !isAnalysis)
                   Text(
                     '出現詞句：${original.matchedText}',
@@ -1368,6 +1553,238 @@ final class _LearningNoteTileState extends State<_LearningNoteTile> {
           child: const Text('顯示更多原句'),
         ),
     ];
+    final primaryActions = <Widget>[
+      if (note.category == LearningNotesCategory.vocabulary ||
+          note.category == LearningNotesCategory.expression)
+        DictionarySpeechButton(
+          text: note.lemma ?? note.displayText,
+          locale: 'en-US',
+          label: '朗讀 ${note.displayText}',
+          caption: '朗讀',
+        ),
+      if (onDictionary != null)
+        TextButton.icon(
+          onPressed: dictionaryEnabled
+              ? () => onDictionary!(
+                  focus != null && focus >= 0 && focus < note.contexts.length
+                      ? focus
+                      : 0,
+                )
+              : null,
+          icon: const Icon(Icons.menu_book_outlined),
+          label: const Text('查字典／收藏'),
+        ),
+    ];
+    final studyActions = <Widget>[
+      const Text('學習狀態'),
+      DropdownButton<StudyStatus>(
+        key: ValueKey('study-status-${note.id}'),
+        value: widget.studyStatus,
+        items: [
+          for (final status in StudyStatus.values)
+            DropdownMenuItem(value: status, child: Text(status.label)),
+        ],
+        onChanged: widget.studyEnabled && widget.onStudy != null
+            ? (status) {
+                if (status != null) widget.onStudy!(status);
+              }
+            : null,
+      ),
+      if (widget.onSaveStudy != null)
+        TextButton.icon(
+          onPressed: widget.studyEnabled ? widget.onSaveStudy : null,
+          icon: Icon(
+            widget.studySaved ? Icons.bookmark : Icons.bookmark_border,
+          ),
+          label: Text(widget.studySaved ? '取消收藏學習重點' : '收藏學習重點'),
+        ),
+    ];
+    final detailedBody = <Widget>[
+      Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (!widget.contextual)
+            Container(
+              key: ValueKey('deep-actions-${note.id}'),
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+              decoration: BoxDecoration(
+                color: colors.surface,
+                border: Border.all(color: colors.divider),
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  if (primaryActions.isNotEmpty)
+                    Wrap(
+                      spacing: 4,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: primaryActions,
+                    ),
+                  if (widget.studyStatus != null)
+                    Wrap(
+                      spacing: 8,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: studyActions,
+                    ),
+                ],
+              ),
+            )
+          else ...[
+            Wrap(
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: primaryActions,
+            ),
+            if (widget.studyStatus != null)
+              Wrap(
+                spacing: EditorialSpacing.sm,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: studyActions,
+              ),
+          ],
+          if (isAnalysis && !widget.contextual) ...sourceContexts,
+          _section(context, 'AI 語境解說', Text(note.explanation)),
+          if (note.grammar case final grammar?) ...[
+            _section(context, '文法規則（AI）', Text(grammar.rule)),
+            _section(
+              context,
+              '句型結構（AI）',
+              widget.contextual
+                  ? _analysisBlock(context, grammar.structure)
+                  : _formulaBlock(context, grammar.structure),
+            ),
+            if (!widget.contextual)
+              _section(
+                context,
+                'AI 改寫（非原始字幕）',
+                Text(
+                  grammar.rewrite,
+                  style: EditorialTypography.english(context),
+                ),
+              ),
+            if (!widget.contextual && grammar.commonMistakes.isNotEmpty) ...[
+              _heading(context, '常見錯誤與說明（AI）'),
+              for (final mistake in grammar.commonMistakes)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: EditorialSpacing.sm),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Text(
+                        mistake.english,
+                        style: EditorialTypography.english(context),
+                      ),
+                      Text(
+                        mistake.zhTw,
+                        style: EditorialTypography.translation(context),
+                      ),
+                    ],
+                  ),
+                ),
+            ],
+          ],
+          if (note.sentenceAnalysis case final analysis?) ...[
+            _section(
+              context,
+              '句子主幹（AI 分析）',
+              _analysisBlock(context, analysis.mainClause),
+            ),
+            _heading(context, '逐步拆解（AI 分析）'),
+            for (final (index, step)
+                in (widget.contextual ? analysis.steps.take(2) : analysis.steps)
+                    .indexed)
+              Padding(
+                padding: const EdgeInsets.only(bottom: EditorialSpacing.md),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Text('步驟 ${index + 1}', style: theme.textTheme.labelMedium),
+                    _analysisBlock(context, step.text),
+                    const SizedBox(height: EditorialSpacing.xs),
+                    Text(step.explanation),
+                  ],
+                ),
+              ),
+          ],
+          if (note.lemma != null && note.lemma != note.displayText)
+            _section(context, '原形', Text(note.lemma!)),
+          if (note.sense != null)
+            _section(context, '語境義（英文）', Text(note.sense!)),
+          if (note.usage != null) _section(context, '用法', Text(note.usage!)),
+          if (note.collocations.isNotEmpty)
+            _section(context, '常見搭配', _terms(context, note.collocations)),
+          if (note.wordFamily.isNotEmpty)
+            _section(context, '衍生詞', _terms(context, note.wordFamily)),
+          if (note.alternatives.isNotEmpty)
+            _section(context, '相近用語', _terms(context, note.alternatives)),
+          if (!isAnalysis && !widget.contextual) ...sourceContexts,
+          if (note.examples.isNotEmpty) ...[
+            _heading(context, 'AI 自造例句（非原始字幕）'),
+            for (final example
+                in widget.contextual ? note.examples.take(1) : note.examples)
+              Padding(
+                padding: const EdgeInsets.only(bottom: EditorialSpacing.sm),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (!widget.contextual)
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Expanded(
+                            child: Text(
+                              example.english,
+                              style: EditorialTypography.english(context),
+                            ),
+                          ),
+                          DictionarySpeechButton(
+                            text: example.english,
+                            locale: 'en-US',
+                            label: '朗讀 AI 英文例句',
+                          ),
+                        ],
+                      )
+                    else
+                      Text(
+                        example.english,
+                        style: EditorialTypography.english(context),
+                      ),
+                    Text(
+                      example.zhTw,
+                      style: EditorialTypography.translation(context),
+                    ),
+                    if (widget.contextual)
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: DictionarySpeechButton(
+                          text: example.english,
+                          locale: 'en-US',
+                          label: '朗讀 AI 英文例句',
+                          caption: '朗讀例句',
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+          ],
+          if (widget.contextual) ...sourceContexts,
+        ],
+      ),
+    ];
+    if (!widget.contextual) {
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            _header(context, deep: true),
+            const SizedBox(height: 12),
+            Divider(color: colors.divider),
+            ...detailedBody,
+          ],
+        ),
+      );
+    }
     return EditorialListRow(
       child: ExpansionTile(
         key: PageStorageKey('note-${note.id}-${widget.initiallyExpanded}'),
@@ -1404,192 +1821,535 @@ final class _LearningNoteTileState extends State<_LearningNoteTile> {
             Text(note.meaning, style: EditorialTypography.translation(context)),
           ],
         ),
-        children: [
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Wrap(
-                crossAxisAlignment: WrapCrossAlignment.center,
+        children: detailedBody,
+      ),
+    );
+  }
+
+  bool get _lexical =>
+      note.category == LearningNotesCategory.vocabulary ||
+      note.category == LearningNotesCategory.expression;
+
+  Widget _header(BuildContext context, {bool deep = false}) {
+    final colors = EditorialColors.of(context);
+    final theme = Theme.of(context);
+    final title = Text(
+      note.displayText,
+      style: _lexical
+          ? EditorialTypography.english(
+              context,
+              size: deep ? 32 : 22,
+              height: 1.18,
+            )
+          : theme.textTheme.titleMedium?.copyWith(
+              fontWeight: FontWeight.w600,
+              height: 1.35,
+            ),
+    );
+    final metadata = <String>[
+      _type,
+      if (note.cefr != null) deep ? 'CEFR ${note.cefr}（估計）' : '${note.cefr}（估）',
+      if (!deep &&
+          widget.studyStatus != null &&
+          widget.studyStatus != StudyStatus.unseen)
+        widget.studyStatus!.label,
+      if (!deep && widget.studySaved) '已收藏',
+    ];
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  if (note.category == LearningNotesCategory.vocabulary ||
-                      note.category == LearningNotesCategory.expression)
-                    DictionarySpeechButton(
-                      text: note.lemma ?? note.displayText,
-                      locale: 'en-US',
-                      label: '朗讀 ${note.displayText}',
-                      caption: '朗讀',
+                  title,
+                  if (!deep &&
+                      !widget.expanded &&
+                      note.category == LearningNotesCategory.sentenceAnalysis &&
+                      note.contexts.isNotEmpty)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 4),
+                      child: Text(
+                        note.contexts.first.english,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: EditorialTypography.english(
+                          context,
+                          size: 15,
+                          height: 1.3,
+                        ),
+                      ),
                     ),
-                  if (onDictionary != null)
-                    TextButton.icon(
-                      onPressed: dictionaryEnabled
-                          ? () => onDictionary!(
-                              focus != null &&
-                                      focus >= 0 &&
-                                      focus < note.contexts.length
-                                  ? focus
-                                  : 0,
-                            )
-                          : null,
-                      icon: const Icon(Icons.menu_book_outlined),
-                      label: const Text('查字典／收藏'),
+                  const SizedBox(height: 2),
+                  Text(
+                    [
+                      if (!deep && note.ipa != null) note.ipa!,
+                      ...metadata,
+                    ].join(' · '),
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: colors.textSecondary,
+                      height: 1.4,
                     ),
+                  ),
+                  if (deep && note.ipa != null)
+                    Text(
+                      note.ipa!,
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: colors.textSecondary,
+                      ),
+                    ),
+                  if (note.category == LearningNotesCategory.vocabulary &&
+                      note.ipa == null &&
+                      deep)
+                    Text(
+                      '教材尚未提供音標',
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: colors.textSecondary,
+                      ),
+                    ),
+                  const SizedBox(height: 3),
+                  Text(
+                    note.meaning,
+                    style: EditorialTypography.translation(
+                      context,
+                      size: deep ? 17 : 14,
+                    ),
+                  ),
                 ],
               ),
-              if (widget.studyStatus != null)
-                Wrap(
-                  spacing: EditorialSpacing.sm,
-                  crossAxisAlignment: WrapCrossAlignment.center,
+            ),
+            if (!deep && _lexical)
+              DictionarySpeechButton(
+                text: note.lemma ?? note.displayText,
+                locale: 'en-US',
+                label: '朗讀 ${note.displayText}',
+              ),
+            if (!deep)
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+                child: Icon(
+                  widget.expanded ? Icons.expand_less : Icons.expand_more,
+                  size: 18,
+                  color: colors.textSecondary,
+                ),
+              ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Widget _browse(BuildContext context) {
+    final colors = EditorialColors.of(context);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 3, 12, 3),
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: colors.surface,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(
+            color: widget.expanded
+                ? colors.primary.withValues(alpha: .65)
+                : colors.divider,
+          ),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Semantics(
+              expanded: widget.expanded,
+              child: Material(
+                color: Colors.transparent,
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(12),
+                  onTap: widget.onToggle,
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(12, 8, 3, 8),
+                    child: _header(context),
+                  ),
+                ),
+              ),
+            ),
+            if (widget.expanded)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    const Text('學習狀態'),
-                    DropdownButton<StudyStatus>(
-                      key: ValueKey('study-status-${note.id}'),
-                      value: widget.studyStatus,
-                      items: [
-                        for (final status in StudyStatus.values)
-                          DropdownMenuItem(
-                            value: status,
-                            child: Text(status.label),
-                          ),
-                      ],
-                      onChanged: widget.studyEnabled && widget.onStudy != null
-                          ? (status) {
-                              if (status != null) widget.onStudy!(status);
-                            }
-                          : null,
-                    ),
-                    if (widget.onSaveStudy != null)
-                      TextButton.icon(
-                        onPressed: widget.studyEnabled
-                            ? widget.onSaveStudy
-                            : null,
-                        icon: Icon(
-                          widget.studySaved
-                              ? Icons.bookmark
-                              : Icons.bookmark_border,
-                        ),
-                        label: Text(widget.studySaved ? '取消收藏學習重點' : '收藏學習重點'),
+                    Divider(color: colors.divider, height: 1),
+                    const SizedBox(height: 4),
+                    if (note.grammar case final grammar?) ...[
+                      _section(
+                        context,
+                        '句型結構（AI）',
+                        _formulaBlock(context, grammar.structure),
                       ),
+                      const SizedBox(height: 8),
+                    ],
+                    if (note.sentenceAnalysis case final analysis?) ...[
+                      _section(
+                        context,
+                        '句子主幹（AI 分析）',
+                        _analysisBlock(context, analysis.mainClause),
+                      ),
+                      const SizedBox(height: 8),
+                    ],
+                    if (note.contexts.isNotEmpty)
+                      _contextPreview(
+                        context,
+                        widget.focusedOccurrence != null &&
+                                widget.focusedOccurrence! >= 0 &&
+                                widget.focusedOccurrence! < note.contexts.length
+                            ? widget.focusedOccurrence!
+                            : 0,
+                      )
+                    else
+                      const Text('尚未提供字幕原句'),
+                    if (note.sentenceAnalysis case final analysis?) ...[
+                      _heading(context, '逐步拆解（摘要）'),
+                      for (final (i, step) in analysis.steps.take(2).indexed)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 8),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                '${i + 1}. ${step.text}',
+                                style: EditorialTypography.english(
+                                  context,
+                                  size: 16,
+                                  height: 1.3,
+                                ),
+                              ),
+                              Text(
+                                step.explanation,
+                                style: Theme.of(context).textTheme.bodySmall,
+                              ),
+                            ],
+                          ),
+                        ),
+                    ] else ...[
+                      const SizedBox(height: 4),
+                      if (note.examples.isNotEmpty)
+                        _examplePreview(context, note.examples.first)
+                      else
+                        Text(
+                          '尚未提供延伸例句',
+                          style: Theme.of(context).textTheme.bodySmall
+                              ?.copyWith(color: colors.textSecondary),
+                        ),
+                    ],
+                    const SizedBox(height: 4),
+                    OutlinedButton.icon(
+                      key: ValueKey('deep-study-button-${note.id}'),
+                      onPressed:
+                          widget.clipEnabled &&
+                              widget.activeClipKey == null &&
+                              dictionaryEnabled
+                          ? widget.onDeep
+                          : null,
+                      style: OutlinedButton.styleFrom(
+                        minimumSize: const Size(44, 44),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 6,
+                        ),
+                        foregroundColor: colors.primary,
+                        backgroundColor: colors.primary.withValues(alpha: .06),
+                        side: BorderSide(
+                          color: colors.primary.withValues(alpha: .65),
+                        ),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                      ),
+                      icon: const Icon(Icons.arrow_forward, size: 18),
+                      label: const Text('深入學習'),
+                    ),
                   ],
                 ),
-              if (isAnalysis && !widget.contextual) ...sourceContexts,
-              _section(context, 'AI 語境解說', Text(note.explanation)),
-              if (note.grammar case final grammar?) ...[
-                _section(context, '文法規則（AI）', Text(grammar.rule)),
-                _section(
-                  context,
-                  '句型結構（AI）',
-                  _analysisBlock(context, grammar.structure),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _originalText(
+    BuildContext context,
+    LearningNoteContext original, {
+    double size = 17,
+  }) {
+    final style = EditorialTypography.english(
+      context,
+      size: size,
+      height: 1.35,
+    );
+    final start = original.matchStart, end = original.matchEnd;
+    if (start == null ||
+        end == null ||
+        start < 0 ||
+        start >= end ||
+        end > original.english.length ||
+        original.english.substring(start, end) != original.matchedText ||
+        original.matchedText == original.english) {
+      return Text(original.english, style: style);
+    }
+    return Text.rich(
+      TextSpan(
+        children: [
+          TextSpan(text: original.english.substring(0, start)),
+          TextSpan(
+            text: original.english.substring(start, end),
+            style: TextStyle(
+              color: EditorialColors.of(context).primary,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          TextSpan(text: original.english.substring(end)),
+        ],
+      ),
+      style: style,
+    );
+  }
+
+  Widget _contextPreview(BuildContext context, int index) {
+    final original = note.contexts[index];
+    final colors = EditorialColors.of(context);
+    final theme = Theme.of(context);
+    final playing = widget.activeClipKey == clipKey(note.id, index);
+    return Container(
+      key: ValueKey('preview-original-${note.id}'),
+      padding: const EdgeInsets.fromLTRB(12, 0, 8, 6),
+      decoration: BoxDecoration(
+        color: colors.activeSubtitle,
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  '01  字幕原句',
+                  style: theme.textTheme.labelMedium?.copyWith(
+                    color: colors.primary,
+                    fontWeight: FontWeight.w600,
+                  ),
                 ),
-                if (!widget.contextual)
-                  _section(
-                    context,
-                    'AI 改寫（非原始字幕）',
-                    Text(
-                      grammar.rewrite,
-                      style: EditorialTypography.english(context),
-                    ),
-                  ),
-                if (!widget.contextual &&
-                    grammar.commonMistakes.isNotEmpty) ...[
-                  _heading(context, '常見錯誤與說明（AI）'),
-                  for (final mistake in grammar.commonMistakes)
-                    Padding(
-                      padding: const EdgeInsets.only(
-                        bottom: EditorialSpacing.sm,
-                      ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          Text(
-                            mistake.english,
-                            style: EditorialTypography.english(context),
-                          ),
-                          Text(
-                            mistake.zhTw,
-                            style: EditorialTypography.translation(context),
-                          ),
-                        ],
-                      ),
-                    ),
-                ],
-              ],
-              if (note.sentenceAnalysis case final analysis?) ...[
-                _section(
+              ),
+              if (widget.onClip != null && original.originalContext != null)
+                _sourceAction(
                   context,
-                  '句子主幹（AI 分析）',
-                  _analysisBlock(context, analysis.mainClause),
+                  tooltip: playing ? '停止原音' : '播放字幕原音（整句）',
+                  label: playing ? '停止' : '原音',
+                  onPressed:
+                      widget.clipEnabled &&
+                          (widget.activeClipKey == null || playing)
+                      ? () => widget.onClip!(index)
+                      : null,
+                  icon: playing
+                      ? Icons.stop_circle_outlined
+                      : Icons.play_circle_outline,
+                )
+              else
+                DictionarySpeechButton(
+                  text: original.english,
+                  locale: 'en-US',
+                  label: '朗讀字幕原句',
                 ),
-                _heading(context, '逐步拆解（AI 分析）'),
-                for (final (index, step)
-                    in (widget.contextual
-                            ? analysis.steps.take(2)
-                            : analysis.steps)
-                        .indexed)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: EditorialSpacing.md),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        Text(
-                          '步驟 ${index + 1}',
-                          style: theme.textTheme.labelMedium,
-                        ),
-                        _analysisBlock(context, step.text),
-                        const SizedBox(height: EditorialSpacing.xs),
-                        Text(step.explanation),
-                      ],
-                    ),
-                  ),
-              ],
-              if (note.lemma != null && note.lemma != note.displayText)
-                _section(context, '原形', Text(note.lemma!)),
-              if (note.sense != null)
-                _section(context, '語境義（英文）', Text(note.sense!)),
-              if (note.usage != null)
-                _section(context, '用法', Text(note.usage!)),
-              if (note.collocations.isNotEmpty)
-                _section(context, '常見搭配', Text(note.collocations.join(' · '))),
-              if (note.wordFamily.isNotEmpty)
-                _section(context, '衍生詞', Text(note.wordFamily.join(' · '))),
-              if (note.alternatives.isNotEmpty)
-                _section(context, '相近用語', Text(note.alternatives.join(' · '))),
-              if (!isAnalysis && !widget.contextual) ...sourceContexts,
-              if (note.examples.isNotEmpty) ...[
-                _heading(context, 'AI 自造例句（非原始字幕）'),
-                for (final example
-                    in widget.contextual
-                        ? note.examples.take(1)
-                        : note.examples)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: EditorialSpacing.sm),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        Text(
-                          example.english,
-                          style: EditorialTypography.english(context),
-                        ),
-                        Text(
-                          example.zhTw,
-                          style: EditorialTypography.translation(context),
-                        ),
-                        Align(
-                          alignment: Alignment.centerLeft,
-                          child: DictionarySpeechButton(
-                            text: example.english,
-                            locale: 'en-US',
-                            label: '朗讀 AI 英文例句',
-                            caption: '朗讀例句',
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-              ],
-              if (widget.contextual) ...sourceContexts,
+              if (widget.onLocate != null && original.originalContext != null)
+                _sourceAction(
+                  context,
+                  tooltip: '定位原文字幕',
+                  label: '定位',
+                  onPressed: widget.clipEnabled && widget.activeClipKey == null
+                      ? () => widget.onLocate!(index)
+                      : null,
+                  icon: Icons.my_location,
+                ),
             ],
           ),
+          const SizedBox(height: 2),
+          _originalText(context, original),
+          if (original.translations.isNotEmpty) ...[
+            const SizedBox(height: 5),
+            Text(
+              original.translations.join('\n'),
+              style: EditorialTypography.translation(
+                context,
+                size: 14,
+                color: colors.textSecondary,
+              ),
+            ),
+            Text(
+              '對應中文字幕（可能含相鄰句）',
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: colors.textSecondary,
+              ),
+            ),
+          ] else
+            Text('未提供已驗證的對應中文字幕', style: theme.textTheme.bodySmall),
         ],
+      ),
+    );
+  }
+
+  Widget _sourceAction(
+    BuildContext context, {
+    required String tooltip,
+    required String label,
+    required IconData icon,
+    required VoidCallback? onPressed,
+  }) {
+    final showLabel =
+        MediaQuery.sizeOf(context).width >= 360 &&
+        MediaQuery.textScalerOf(context).scale(12) <= 15;
+    final colors = EditorialColors.of(context);
+    if (!showLabel) {
+      return IconButton(
+        tooltip: tooltip,
+        onPressed: onPressed,
+        icon: Icon(icon, size: 20),
+        style: IconButton.styleFrom(
+          minimumSize: const Size(44, 44),
+          padding: EdgeInsets.zero,
+          foregroundColor: colors.primary,
+        ),
+      );
+    }
+    return Tooltip(
+      message: tooltip,
+      child: TextButton.icon(
+        onPressed: onPressed,
+        icon: Icon(icon, size: 18),
+        label: Text(label),
+        style: TextButton.styleFrom(
+          foregroundColor: colors.primary,
+          minimumSize: const Size(44, 44),
+          padding: const EdgeInsets.symmetric(horizontal: 6),
+          textStyle: Theme.of(context).textTheme.labelSmall,
+        ),
+      ),
+    );
+  }
+
+  Widget _examplePreview(BuildContext context, LearningNoteExample example) {
+    final theme = Theme.of(context);
+    final colors = EditorialColors.of(context);
+    return Column(
+      key: ValueKey('preview-example-${note.id}'),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                '02  延伸例句（AI）',
+                style: theme.textTheme.labelMedium?.copyWith(
+                  color: colors.primary,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+            DictionarySpeechButton(
+              text: example.english,
+              locale: 'en-US',
+              label: '朗讀 AI 英文例句',
+            ),
+          ],
+        ),
+        _exampleText(context, example.english),
+        const SizedBox(height: 4),
+        Text(
+          example.zhTw,
+          style: EditorialTypography.translation(
+            context,
+            size: 14,
+            color: colors.textSecondary,
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _exampleText(BuildContext context, String text) {
+    final style = EditorialTypography.english(context, size: 17, height: 1.35);
+    if (!_lexical) return Text(text, style: style);
+    final target = note.lemma ?? note.displayText;
+    if (target.isEmpty) return Text(text, style: style);
+    // V1 has no verified example offsets: highlight only a unique, exact
+    // word/phrase match, not inferred inflections or fabricated coordinates.
+    final matches = RegExp(
+      r'\b' + RegExp.escape(target) + r'\b',
+      caseSensitive: false,
+    ).allMatches(text).toList();
+    if (matches.length != 1) return Text(text, style: style);
+    final match = matches.single;
+    return Text.rich(
+      TextSpan(
+        children: [
+          TextSpan(text: text.substring(0, match.start)),
+          TextSpan(
+            text: match.group(0),
+            style: TextStyle(
+              color: EditorialColors.of(context).primary,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          TextSpan(text: text.substring(match.end)),
+        ],
+      ),
+      style: style,
+    );
+  }
+
+  Widget _terms(BuildContext context, List<String> terms) {
+    final colors = EditorialColors.of(context);
+    return Wrap(
+      spacing: 6,
+      runSpacing: 6,
+      children: [
+        for (final term in terms)
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+            decoration: BoxDecoration(
+              color: colors.surface,
+              border: Border.all(color: colors.divider),
+              borderRadius: BorderRadius.circular(6),
+            ),
+            child: Text(term, style: Theme.of(context).textTheme.bodyMedium),
+          ),
+      ],
+    );
+  }
+
+  Widget _formulaBlock(BuildContext context, String text) {
+    final colors = EditorialColors.of(context);
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: colors.surface,
+        border: Border(
+          left: BorderSide(color: colors.primary, width: 3),
+          top: BorderSide(color: colors.divider),
+          bottom: BorderSide(color: colors.divider),
+          right: BorderSide(color: colors.divider),
+        ),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        child: Text(
+          text,
+          style: Theme.of(context).textTheme.titleMedium?.copyWith(
+            color: colors.primary,
+            fontWeight: FontWeight.w600,
+            height: 1.45,
+          ),
+        ),
       ),
     );
   }
@@ -1606,13 +2366,19 @@ final class _LearningNoteTileState extends State<_LearningNoteTile> {
   );
 
   Widget _heading(BuildContext context, String title) => Padding(
-    padding: const EdgeInsets.only(
-      top: EditorialSpacing.md,
-      bottom: EditorialSpacing.xs,
+    padding: EdgeInsets.only(
+      top: widget.contextual ? EditorialSpacing.md : EditorialSpacing.lg,
+      bottom: EditorialSpacing.sm,
     ),
     child: Semantics(
       header: true,
-      child: Text(title, style: Theme.of(context).textTheme.labelLarge),
+      child: Text(
+        title,
+        style: Theme.of(context).textTheme.labelLarge?.copyWith(
+          color: EditorialColors.of(context).primary,
+          fontWeight: FontWeight.w600,
+        ),
+      ),
     ),
   );
   Widget _section(BuildContext context, String title, Widget content) => Column(

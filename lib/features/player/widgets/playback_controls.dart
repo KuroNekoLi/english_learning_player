@@ -13,14 +13,10 @@ final class PlaybackControls extends StatefulWidget {
     super.key,
     required this.state,
     required this.viewModel,
-    this.compact = true,
-    this.onCompactChanged,
   });
 
   final PlayerViewState state;
   final PlayerViewModel viewModel;
-  final bool compact;
-  final ValueChanged<bool>? onCompactChanged;
 
   @override
   State<PlaybackControls> createState() => _PlaybackControlsState();
@@ -41,6 +37,71 @@ final class _PlaybackControlsState extends State<PlaybackControls> {
     CuePlaybackMode.repeatCue => Icons.repeat_one_rounded,
   };
 
+  Future<void> _showOptions(
+    BuildContext context,
+    PlayerViewState state,
+    PlayerViewModel viewModel,
+  ) async {
+    final learning = state.learning;
+    final intensive = learning?.mode == LearningMode.intensive;
+    final mode = learning?.playbackMode ?? CuePlaybackMode.continuous;
+    await showModalBottomSheet<void>(
+      context: context,
+      useSafeArea: true,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (sheetContext) => SafeArea(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(
+            EditorialSpacing.lg,
+            0,
+            EditorialSpacing.lg,
+            EditorialSpacing.lg,
+          ),
+          child: Column(
+            key: const ValueKey('playbackOptionsSheet'),
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text('播放設定', style: Theme.of(sheetContext).textTheme.titleLarge),
+              const SizedBox(height: EditorialSpacing.sm),
+              Text('播放模式', style: Theme.of(sheetContext).textTheme.labelLarge),
+              for (final option in CuePlaybackMode.values)
+                ListTile(
+                  leading: Icon(_modeIcon(option)),
+                  title: Text(_modeLabel(option)),
+                  trailing: option == mode ? const Icon(Icons.check) : null,
+                  selected: option == mode,
+                  enabled:
+                      learning != null &&
+                      (option != CuePlaybackMode.repeatCue ||
+                          learning.currentCue != null),
+                  onTap: () {
+                    Navigator.of(sheetContext).pop();
+                    unawaited(viewModel.setCuePlaybackMode(option));
+                  },
+                ),
+              const Divider(),
+              ListTile(
+                leading: Icon(intensive ? Icons.school : Icons.school_outlined),
+                title: Text(intensive ? '退出精聽' : '精聽'),
+                enabled: learning != null,
+                onTap: () {
+                  Navigator.of(sheetContext).pop();
+                  viewModel.toggleIntensiveMode();
+                },
+              ),
+              TextButton(
+                onPressed: () => Navigator.of(sheetContext).pop(),
+                child: const Text('關閉播放設定'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final state = widget.state;
@@ -58,11 +119,13 @@ final class _PlaybackControlsState extends State<PlaybackControls> {
     final intensive = learning?.mode == LearningMode.intensive;
     final theme = Theme.of(context);
     final editorial = EditorialColors.of(context);
-    final compact = widget.compact && !intensive;
-    final playSize =
-        compact || MediaQuery.sizeOf(context).width >= EditorialSize.compact
-        ? EditorialSize.desktopPlay
-        : EditorialSize.mobilePlay;
+    const playSize = ReadingWorkspaceSpacing.touch;
+    final controlStyle = IconButton.styleFrom(
+      minimumSize: const Size(playSize, playSize),
+      maximumSize: const Size(playSize, playSize),
+      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      padding: EdgeInsets.zero,
+    );
     final timeStyle = theme.textTheme.bodySmall?.copyWith(
       fontSize: 12,
       fontWeight: FontWeight.w400,
@@ -78,7 +141,10 @@ final class _PlaybackControlsState extends State<PlaybackControls> {
           PopupMenuItem(value: speed, child: Text('$speed×')),
       ],
       child: ConstrainedBox(
-        constraints: const BoxConstraints(minHeight: 44, minWidth: 44),
+        constraints: const BoxConstraints(
+          minHeight: ReadingWorkspaceSpacing.touch,
+          minWidth: ReadingWorkspaceSpacing.touch,
+        ),
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 4),
           child: Row(
@@ -94,64 +160,8 @@ final class _PlaybackControlsState extends State<PlaybackControls> {
         ),
       ),
     );
-    final modeControl = PopupMenuButton<CuePlaybackMode>(
-      tooltip: '播放模式',
-      enabled: learning != null,
-      initialValue: mode,
-      onSelected: (mode) => unawaited(viewModel.setCuePlaybackMode(mode)),
-      itemBuilder: (context) => [
-        for (final option in CuePlaybackMode.values)
-          PopupMenuItem(
-            value: option,
-            enabled:
-                option != CuePlaybackMode.repeatCue ||
-                learning?.currentCue != null,
-            child: ListTile(
-              contentPadding: EdgeInsets.zero,
-              leading: Icon(_modeIcon(option)),
-              title: Text(_modeLabel(option)),
-              trailing: option == mode ? const Icon(Icons.check) : null,
-            ),
-          ),
-      ],
-      child: Semantics(
-        label: '目前播放模式：${_modeLabel(mode)}',
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(_modeIcon(mode), size: 24),
-              Text(_modeLabel(mode), style: timeStyle),
-            ],
-          ),
-        ),
-      ),
-    );
-    final intensiveControl = IconButton(
-      tooltip: intensive ? '退出精聽' : '精聽',
-      isSelected: intensive,
-      onPressed: learning == null ? null : viewModel.toggleIntensiveMode,
-      icon: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          const Icon(Icons.school_outlined, size: 24),
-          Text('精聽', style: timeStyle),
-        ],
-      ),
-      selectedIcon: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(Icons.school, color: theme.colorScheme.primary, size: 24),
-          Text(
-            '精聽',
-            style: timeStyle?.copyWith(color: theme.colorScheme.primary),
-          ),
-        ],
-      ),
-    );
     final primaryControls = SizedBox(
-      width: 248,
+      width: 232,
       child: Row(
         children: [
           Expanded(
@@ -160,6 +170,7 @@ final class _PlaybackControlsState extends State<PlaybackControls> {
               children: [
                 IconButton(
                   tooltip: '上一句 (A / ←)',
+                  style: controlStyle,
                   onPressed: state.englishTrack == null
                       ? null
                       : () => unawaited(viewModel.previousCue()),
@@ -167,6 +178,7 @@ final class _PlaybackControlsState extends State<PlaybackControls> {
                 ),
                 IconButton(
                   tooltip: '重播本句 (S)',
+                  style: controlStyle,
                   onPressed: learning?.currentCue == null
                       ? null
                       : () => unawaited(viewModel.replay()),
@@ -179,7 +191,10 @@ final class _PlaybackControlsState extends State<PlaybackControls> {
             key: const ValueKey('primaryPlayPauseButton'),
             tooltip: playback?.playing == true ? '暫停 (Space)' : '播放 (Space)',
             style: IconButton.styleFrom(
-              fixedSize: Size(playSize, playSize),
+              fixedSize: const Size(playSize, playSize),
+              minimumSize: const Size(playSize, playSize),
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              padding: EdgeInsets.zero,
               backgroundColor: editorial.primary,
               foregroundColor: editorial.onPrimary,
               disabledBackgroundColor: editorial.controlOutline.withValues(
@@ -208,19 +223,25 @@ final class _PlaybackControlsState extends State<PlaybackControls> {
                 children: [
                   IconButton(
                     tooltip: '下一句 (D / →)',
+                    style: controlStyle,
                     onPressed: state.englishTrack == null
                         ? null
                         : () => unawaited(viewModel.nextCue()),
                     icon: const Icon(Icons.skip_next_rounded),
                   ),
-                  if (widget.onCompactChanged != null && !intensive)
-                    IconButton(
-                      tooltip: compact ? '展開播放器' : '收合播放器',
-                      onPressed: () => widget.onCompactChanged!(!compact),
-                      icon: Icon(
-                        compact ? Icons.expand_less : Icons.expand_more,
-                      ),
+                  IconButton(
+                    key: const ValueKey('playbackOptionsButton'),
+                    tooltip: '進階播放控制',
+                    style: controlStyle,
+                    onPressed: state.isReady
+                        ? () => _showOptions(context, state, viewModel)
+                        : null,
+                    icon: Icon(
+                      mode == CuePlaybackMode.continuous
+                          ? Icons.tune_rounded
+                          : _modeIcon(mode),
                     ),
+                  ),
                 ],
               ),
             ),
@@ -232,82 +253,59 @@ final class _PlaybackControlsState extends State<PlaybackControls> {
     return Material(
       color: Theme.of(context).colorScheme.surfaceContainerLow,
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(8, 0, 8, 4),
+        padding: const EdgeInsets.fromLTRB(
+          EditorialSpacing.md,
+          0,
+          EditorialSpacing.md,
+          ReadingWorkspaceSpacing.micro,
+        ),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Row(
-              children: [
-                Text(playbackTimeLabel(position), style: timeStyle),
-                Expanded(
-                  child: Slider(
-                    key: const ValueKey('playbackPositionSlider'),
-                    min: 0,
-                    max: (duration ?? 1).toDouble(),
-                    value: canSeek
-                        ? position.toDouble().clamp(0, duration.toDouble())
-                        : 0,
-                    secondaryTrackValue: bufferedTrackValue,
-                    secondaryActiveColor: theme.colorScheme.onSurfaceVariant
-                        .withValues(alpha: 0.45),
-                    semanticFormatterCallback: (value) =>
-                        playbackTimeLabel(value.round()),
-                    onChanged: canSeek
-                        ? (value) => setState(() => _dragPosition = value)
-                        : null,
-                    onChangeEnd: canSeek
-                        ? (value) {
-                            setState(() => _dragPosition = null);
-                            unawaited(viewModel.seekTo(value.round()));
-                          }
-                        : null,
-                  ),
-                ),
-                Text(
-                  duration == null ? '--:--' : playbackTimeLabel(duration),
-                  style: timeStyle,
-                ),
-                if (compact) speedControl,
-              ],
-            ),
-            LayoutBuilder(
-              builder: (context, constraints) {
-                if (compact) return primaryControls;
-                final wide =
-                    constraints.maxWidth >= EditorialSize.compact &&
-                    MediaQuery.textScalerOf(context).scale(12) <= 18;
-                if (wide) {
-                  return Row(
-                    children: [
-                      Expanded(
-                        child: Align(
-                          alignment: Alignment.centerLeft,
-                          child: speedControl,
-                        ),
+            ConstrainedBox(
+              constraints: const BoxConstraints(
+                minHeight: ReadingWorkspaceSpacing.transportRow,
+              ),
+              child: Row(
+                children: [
+                  Text(playbackTimeLabel(position), style: timeStyle),
+                  Expanded(
+                    child: SizedBox(
+                      height: ReadingWorkspaceSpacing.transportRow,
+                      child: Slider(
+                        key: const ValueKey('playbackPositionSlider'),
+                        min: 0,
+                        max: (duration ?? 1).toDouble(),
+                        value: canSeek
+                            ? position.toDouble().clamp(0, duration.toDouble())
+                            : 0,
+                        secondaryTrackValue: bufferedTrackValue,
+                        secondaryActiveColor: theme.colorScheme.onSurfaceVariant
+                            .withValues(alpha: 0.45),
+                        semanticFormatterCallback: (value) =>
+                            playbackTimeLabel(value.round()),
+                        onChanged: canSeek
+                            ? (value) => setState(() => _dragPosition = value)
+                            : null,
+                        onChangeEnd: canSeek
+                            ? (value) {
+                                setState(() => _dragPosition = null);
+                                unawaited(viewModel.seekTo(value.round()));
+                              }
+                            : null,
                       ),
-                      primaryControls,
-                      Expanded(
-                        child: Row(
-                          mainAxisAlignment: MainAxisAlignment.end,
-                          children: [modeControl, intensiveControl],
-                        ),
-                      ),
-                    ],
-                  );
-                }
-                return Column(
-                  children: [
-                    primaryControls,
-                    Wrap(
-                      alignment: WrapAlignment.center,
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      spacing: 8,
-                      children: [speedControl, modeControl, intensiveControl],
                     ),
-                  ],
-                );
-              },
+                  ),
+                  Text(
+                    duration == null ? '--:--' : playbackTimeLabel(duration),
+                    style: timeStyle,
+                  ),
+                  const SizedBox(width: EditorialSpacing.xs),
+                  speedControl,
+                ],
+              ),
             ),
+            primaryControls,
             if (intensive)
               Wrap(
                 alignment: WrapAlignment.center,
@@ -321,6 +319,12 @@ final class _PlaybackControlsState extends State<PlaybackControls> {
                       IntensivePhase.bilingualShown => '雙語',
                     }}',
                     style: timeStyle,
+                  ),
+                  IconButton(
+                    tooltip: '退出精聽',
+                    style: controlStyle,
+                    onPressed: viewModel.toggleIntensiveMode,
+                    icon: const Icon(Icons.school_outlined),
                   ),
                   ActionChip(
                     label: Text(switch (learning.phase) {

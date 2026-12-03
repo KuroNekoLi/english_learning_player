@@ -45,6 +45,7 @@
 | WP-32.6.1 | Player UI/UX V2 P0 整合學習工作區 | 06.1,22,32.4,32.5,32.6 | 同一播放器三 Tab、四類教材就近入口、原句定位、全寬字幕與漸進揭露 | T-LC-05/06、T-TRANSCRIPT-01、P0 Widget/Golden、Web JS Build；[交棒](agent/wp-32.6.1-player-workspace-p0-handoff.md) |
 | WP-32.6.2 | Player UI/UX V2.1 Mobile Density | 32.6.1,22 | 精簡預設、字幕卡重整、語言控制、漸進揭露 | 541 PASS、Web 瀏覽器 fixture、手機實機待驗；[交棒](agent/v2.1-visual-qa/README.md) |
 | WP-32.6.3 | Contextual Learning Bottom Sheet（V2.2） | 32.6.1,32.6.2,06.1 | 四類本句清單／精準標註、獨立 Sheet、暫停恢復權限、Level 3 銜接 | T-LC-05/06、T-TRANSCRIPT-01、12 專項、552 PASS／5 SKIP、Chromium fixture；[交棒](agent/wp-32.6.3-visual-qa/README.md) |
+| WP-32.6.4 | Player UI V2.3 Minimal Reading Workspace | 32.6.2,32.6.3,22 | 雙層 Header、統一 spacing、固定字幕控制欄、播放設定 Sheet、沉浸閱讀 | Chromium 三輪、393×660 字幕區 72.3%；整合版全套 556 PASS／5 SKIP／0 FAIL；[交棒](agent/wp-32.6.4-workspace-qa/README.md) |
 | WP-32.7 | 外部批次生成 | 32.1,32.3 | CodePilot/CLI、manifest、驗證 | T-LC-07；私有素材不得 commit |
 | WP-32.8 | 個人化 | 32.6,32.7 | CEFR 排序、個人狀態、收藏遷移、schema v23（整合後） | T-LC-09 PASS、本機與 macOS 隔離驗收；learner state 跨裝置同步未實作 |
 | WP-32.8.1 | ChatGPT Learning Content Generation Kit | 32.7,32.8 | 可攜 JS/Python、Schema、Skill、Prompt、核准輸出 | T-LC-10 PASS；新對話實際素材試行待驗 |

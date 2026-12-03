@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/gestures.dart';
 
+import '../../../core/design_system/editorial_tokens.dart';
+
 import '../../dictionary/widgets/dictionary_word_text.dart';
 import '../../dictionary/domain/original_word_context.dart';
 import '../../learning/domain/learning_session.dart';
@@ -183,7 +185,12 @@ final class _SubtitleTranscriptState extends State<SubtitleTranscript> {
                   slivers: [
                     if (_anchorIndex > 0)
                       SliverPadding(
-                        padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+                        padding: const EdgeInsets.fromLTRB(
+                          ReadingWorkspaceSpacing.page,
+                          EditorialSpacing.xs,
+                          ReadingWorkspaceSpacing.page,
+                          0,
+                        ),
                         sliver: SliverList(
                           delegate: SliverChildBuilderDelegate(
                             (context, index) =>
@@ -197,10 +204,10 @@ final class _SubtitleTranscriptState extends State<SubtitleTranscript> {
                     SliverPadding(
                       key: _forwardKey,
                       padding: EdgeInsets.fromLTRB(
-                        16,
-                        _anchorIndex == 0 ? 8 : 0,
-                        16,
-                        20,
+                        ReadingWorkspaceSpacing.page,
+                        _anchorIndex == 0 ? EditorialSpacing.xs : 0,
+                        ReadingWorkspaceSpacing.page,
+                        EditorialSpacing.lg,
                       ),
                       sliver: SliverList(
                         delegate: SliverChildBuilderDelegate(

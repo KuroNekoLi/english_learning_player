@@ -42,10 +42,13 @@ final class LearningNoteContext {
     required this.english,
     required this.matchedText,
     required this.translations,
+    this.matchStart,
+    this.matchEnd,
     this.originalContext,
     this.cueIds = const {},
   });
   final String english, matchedText;
+  final int? matchStart, matchEnd;
   final List<String> translations;
   final OriginalWordContext? originalContext;
   final Set<String> cueIds;
@@ -205,6 +208,8 @@ LearningNotesState projectLearningNotes({
         LearningNoteContext(
           english: text,
           matchedText: matching,
+          matchStart: occurrence['start'] as int,
+          matchEnd: occurrence['end'] as int,
           translations: List.unmodifiable(translations),
           cueIds: Set.unmodifiable(cueIds),
           originalContext: originalContext,

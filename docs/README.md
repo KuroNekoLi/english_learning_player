@@ -81,3 +81,7 @@
 - [WP-32.6.2 V2.1 真實瀏覽器截圖驗收](agent/v2.1-visual-qa/README.md)。
 
 - [WP-32.6.3 V2.2 Contextual Learning Bottom Sheet 交棒](agent/wp-32.6.3-visual-qa/README.md)：播放與跟隨隔離、四類即時教材、實際瀏覽器操作及截圖。
+
+- [WP-32.6.4 V2.3 Minimal Reading Workspace](agent/wp-32.6.4-workspace-qa/README.md)：三輪截圖、設計審查、量測與回歸結果。
+
+- [三層式教材 UI 三輪截圖及整合發布驗收](agent/wp-32.6.4-visual-qa/README.md)

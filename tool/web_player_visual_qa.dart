@@ -17,6 +17,7 @@ import 'package:english_learning_player/features/progress/domain/progress_models
 import 'package:english_learning_player/features/library/material_repository.dart';
 import 'package:english_learning_player/features/library/library_dependencies.dart';
 import 'package:english_learning_player/features/subtitles/domain/subtitle_models.dart';
+import 'package:english_learning_player/features/subtitles/domain/subtitle_timeline.dart';
 import 'package:english_learning_player/features/player/player_dependencies.dart';
 import 'package:english_learning_player/features/player/player_page.dart';
 import 'package:english_learning_player/features/player/widgets/playback_controls.dart';
@@ -170,6 +171,119 @@ Future<void> main() async {
     });
     item['itemId'] = learningItemId(item);
   }
+  // Opt-in richer fixture for the three-level learning UI. Keep the
+  // existing contextual-learning fixture unchanged by default.
+  final layers = Uri.base.queryParameters['layers'] == '1';
+  if (layers) {
+    items[0]['generatedExamples'] = [
+      {'english': 'Who will look after the children?', 'zhTw': '誰會照顧孩子？'},
+    ];
+    items[1]['explanationZhTw'] = '指剛學會走路或正在學習走路的幼兒。本文用來說明 Lauren 的照顧責任。';
+    (items[1]['details'] as LearningJson).addAll({
+      'ipa': '/ˈtɒd.lər/',
+      'collocations': ['look after a toddler', 'young toddler'],
+      'wordFamily': ['toddle'],
+    });
+    items[1]['generatedExamples'] = [
+      {'english': 'The toddler is learning to walk.', 'zhTw': '這名幼兒正在學習走路。'},
+      {
+        'english': 'She reads to her toddler every night.',
+        'zhTw': '她每天晚上讀書給幼兒聽。',
+      },
+    ];
+    items[2]['generatedExamples'] = [
+      {'english': 'I did not have enough time.', 'zhTw': '我沒有足夠的時間。'},
+    ];
+    (items[2]['details'] as LearningJson)['commonMistakes'] = [
+      {
+        'english': 'I did not had enough time.',
+        'zhTw': 'did not 後接原形動詞 have，不用 had。',
+      },
+    ];
+    (items[3]['details'] as LearningJson).addAll({
+      'mainClause': 'Lauren did not have transport, so she asked for help.',
+      'steps': [
+        {
+          'text': "Lauren didn't have any transport",
+          'explanationZhTw': '主要背景：Lauren 沒有交通工具。',
+        },
+        {
+          'text': 'and has a toddler to look after',
+          'explanationZhTw': 'and 並列另一項照顧責任；to look after 修飾 toddler。',
+        },
+        {'text': 'so she asked for help.', 'explanationZhTw': 'so 引出結果：她尋求協助。'},
+      ],
+    });
+    for (final (word, ipa, meaning, definition, example, translation) in [
+      (
+        'transport',
+        '/ˈtræn.spɔːt/',
+        '交通工具；運輸',
+        'a way of travelling',
+        'Public transport is limited.',
+        '大眾運輸較為有限。',
+      ),
+      (
+        'hospital',
+        '/ˈhɒs.pɪ.təl/',
+        '醫院',
+        'a place that provides medical care',
+        'She works at a hospital.',
+        '她在醫院工作。',
+      ),
+      (
+        'solution',
+        '/səˈluː.ʃən/',
+        '解決方案',
+        'a way to solve a problem',
+        'We found a solution.',
+        '我們找到了解決方案。',
+      ),
+      (
+        'options',
+        '/ˈɒp.ʃənz/',
+        '選項',
+        'things that can be chosen',
+        'Consider all your options.',
+        '考慮所有選項。',
+      ),
+    ]) {
+      final sourceSentence = source.sentences.firstWhere(
+        (s) => s.text.contains(word),
+      );
+      final start = sourceSentence.text.indexOf(word);
+      final item = <String, Object?>{
+        'kind': 'vocabulary',
+        'subtype': 'word',
+        'key': 'fixture-$word',
+        'displayText': word,
+        'cefrEstimate': 'B2',
+        'meaningZhTw': meaning,
+        'explanationZhTw': meaning,
+        'occurrences': [
+          {
+            'sentenceId': sourceSentence.id,
+            'start': start,
+            'end': start + word.length,
+            'matchedText': word,
+          },
+        ],
+        'generatedExamples': [
+          {'english': example, 'zhTw': translation},
+        ],
+        'details': {
+          'lemma': word,
+          'partOfSpeech': 'noun',
+          'sense': definition,
+          'ipa': ipa,
+          'collocations': <String>[],
+          'wordFamily': <String>[],
+        },
+      };
+      item['itemId'] = learningItemId(item);
+      items.add(item);
+    }
+  }
   payload['source'] = source.toJson();
   payload['sentences'] = source.sentences.map((s) => s.toJson()).toList();
   final validated = const LearningContentValidator().validate(
@@ -190,6 +304,7 @@ Future<void> main() async {
     englishTrackId: tracks[0].id,
     englishTrackRevision: 1,
     englishOffsetMs: 0,
+    timeline: layers ? SubtitleTimeline(tracks[0], tracks[1]) : null,
   );
   final index = LearningPlaybackIndex.build(snapshot, tracks[0], tracks[1])!;
   final notes = projectLearningNotes(
@@ -274,7 +389,36 @@ class _MeasureState extends State<_Measure> {
       if (!mounted) return;
       final sizes = <String, Object>{};
       void visit(Element e, {bool activeCue = false}) {
+        final layers = Uri.base.queryParameters['layers'] == '1';
+        if (layers && e.widget is Offstage && (e.widget as Offstage).offstage) {
+          return;
+        }
         String? key;
+        if (layers) {
+          final value = e.widget.key;
+          if (value is ValueKey<String>) {
+            if (value.value == 'workspace-tab-1') key = 'wordsTab';
+            if (value.value == 'workspace-tab-2') key = 'grammarTab';
+            if (value.value.startsWith('preview-original-')) key = 'original';
+            if (value.value.startsWith('preview-example-')) key = 'example';
+            if (value.value.startsWith('deep-study-button-')) {
+              key = 'deepButton';
+            }
+          }
+          final w = e.widget;
+          if (w is Text) {
+            key = switch (w.data) {
+              'toddler' => 'word',
+              'transport' => 'secondWord',
+              'did not + verb' => 'grammarNote',
+              '句型解析' => 'sentenceNote',
+              '片語 (1)' => 'expressionCategory',
+              '長難句 (1)' => 'sentenceCategory',
+              '返回教材列表' => 'backToList',
+              _ => key,
+            };
+          }
+        }
         if (e.widget.key == const ValueKey('contextualLearningSheet')) {
           key = 'sheet';
         }
@@ -325,7 +469,9 @@ class _MeasureState extends State<_Measure> {
       }
 
       (context as Element).visitChildren(visit);
-      if (sizes.containsKey('activeCue') && sizes.containsKey('player')) {
+      if (sizes.containsKey('player') &&
+          (sizes.containsKey('activeCue') ||
+              Uri.base.queryParameters['layers'] == '1')) {
         sizes['playing'] = widget.audio.snapshot.playing;
         sizes['positionMs'] = widget.audio.snapshot.positionMs;
         debugPrint('ELP_QA ${jsonEncode(sizes)}');

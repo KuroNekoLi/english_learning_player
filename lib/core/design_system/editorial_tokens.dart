@@ -10,6 +10,19 @@ abstract final class EditorialSpacing {
       xxxl = 48.0;
 }
 
+/// Local reading-workspace density; preserve global editorial defaults.
+abstract final class ReadingWorkspaceSpacing {
+  static const micro = 2.0;
+  static const page = EditorialSpacing.md;
+  static const card = EditorialSpacing.sm;
+  static const textInset = EditorialSpacing.xs;
+  static const translationGap = EditorialSpacing.sm;
+  static const touch = 44.0;
+  static const badgeWidth = 56.0;
+  static const headerHeight = 48.0;
+  static const transportRow = 44.0;
+}
+
 abstract final class EditorialRadius {
   static const small = 4.0, medium = 6.0, large = 8.0;
 }

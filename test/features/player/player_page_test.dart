@@ -66,6 +66,12 @@ class _TestScope extends Notifier<AccountScope> {
   void change(AccountScope scope) => state = scope;
 }
 
+Future<void> enterIntensive(WidgetTester tester) async {
+  await tester.tap(find.byTooltip('進階播放控制'));
+  await tester.pumpAndSettle();
+  await tester.tap(find.text('精聽'));
+}
+
 void main() {
   late LearningMaterial material;
   late Uri mediaUri;
@@ -310,7 +316,7 @@ void main() {
       await tester.tap(find.text('單字片語'));
       await tester.pumpAndSettle();
       expect(find.text('單字 (1)'), findsOneWidget);
-      expect(find.byTooltip('精聽'), findsOneWidget);
+      expect(find.byTooltip('進階播放控制'), findsOneWidget);
       expect(audio.snapshot.playing, isTrue);
       await tester.tap(find.text('文法解析'));
       await tester.pumpAndSettle();
@@ -340,7 +346,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('come under fire'));
       await tester.pumpAndSettle();
-      final locate = find.text('定位原文字幕').first;
+      final locate = find.byTooltip('定位原文字幕').first;
       await tester.ensureVisible(locate);
       await tester.pumpAndSettle();
       await tester.tap(locate);
@@ -359,7 +365,7 @@ void main() {
     await loadLearningFixture(tester);
     await tester.tap(find.text('文法解析'));
     await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('精聽'));
+    await enterIntensive(tester);
     await tester.pumpAndSettle();
     expect(
       tester
@@ -396,7 +402,7 @@ void main() {
           await tester.tap(find.text(tab));
           await tester.pumpAndSettle();
           expect(tester.takeException(), isNull);
-          expect(find.byTooltip('精聽').hitTestable(), findsOneWidget);
+          expect(find.byTooltip('進階播放控制').hitTestable(), findsOneWidget);
         }
       },
     );
@@ -430,7 +436,7 @@ void main() {
         findsNothing,
       );
       expect(find.text('查看完整分類'), findsOneWidget);
-      expect(find.byTooltip('精聽'), findsOneWidget);
+      expect(find.byTooltip('進階播放控制'), findsOneWidget);
     },
   );
 
@@ -849,7 +855,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('單字片語'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('篩選'));
+      await tester.tap(find.byTooltip('篩選'));
       await tester.pumpAndSettle();
       await tester.ensureVisible(find.text('跟隨目前播放字幕'));
       await tester.pumpAndSettle();
@@ -863,7 +869,7 @@ void main() {
       await tester.tap(find.text('逐句字幕'));
       await tester.pumpAndSettle();
       expect(indexLoads, 1);
-      await tester.tap(find.byTooltip('精聽'));
+      await enterIntensive(tester);
       await tester.pumpAndSettle();
       expect(find.byTooltip('本句學習重點'), findsNothing);
       await tester.tap(find.byTooltip('退出精聽'));
@@ -1177,7 +1183,7 @@ void main() {
     await tester.pumpAndSettle();
     audio.advanceTo(1800);
     await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('播放模式'));
+    await tester.tap(find.byTooltip('進階播放控制'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('逐句暫停'));
     await tester.pumpAndSettle();
@@ -1271,7 +1277,7 @@ void main() {
       await tester.tap(find.text('逐句字幕'));
       await tester.pumpAndSettle();
       expect(find.text('A sentence to learn.'), findsOneWidget);
-      await tester.tap(find.byTooltip('精聽'));
+      await enterIntensive(tester);
       await tester.pumpAndSettle();
       expect(
         tester
@@ -1316,11 +1322,15 @@ void main() {
     await tester.tapAt(const Offset(10, 10));
     await tester.pumpAndSettle();
 
-    await tester.tap(find.text('雙語'));
+    await tester.tap(find.byKey(const ValueKey('subtitleLanguageMenu')));
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.widgetWithText(CheckedPopupMenuItem<SubtitleVisibility>, '雙語'),
+    );
     await tester.pumpAndSettle();
     expect(find.text('一句練習句。'), findsOneWidget);
 
-    await tester.tap(find.byTooltip('精聽'));
+    await enterIntensive(tester);
     await tester.pumpAndSettle();
     expect(find.text('A sentence to learn.'), findsNothing);
     expect(find.text('一句練習句。'), findsNothing);
@@ -1334,7 +1344,7 @@ void main() {
     expect(audio.seekCalls, 0);
     await tester.tap(find.byTooltip('退出精聽'));
     await tester.pumpAndSettle();
-    expect(find.byTooltip('精聽'), findsOneWidget);
+    expect(find.byTooltip('進階播放控制'), findsOneWidget);
     expect(find.text('A sentence to learn.'), findsOneWidget);
     expect(find.text('一句練習句。'), findsOneWidget);
   });
@@ -1346,7 +1356,11 @@ void main() {
       await tester.pumpAndSettle();
       audio.advanceTo(1800);
       await tester.pumpAndSettle();
-      await tester.tap(find.text('英文'));
+      await tester.tap(find.byKey(const ValueKey('subtitleLanguageMenu')));
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.widgetWithText(CheckedPopupMenuItem<SubtitleVisibility>, '英文'),
+      );
       await tester.pumpAndSettle();
       expect(find.text('一句練習句。'), findsNothing);
       await tester.tap(find.byTooltip('顯示本句翻譯'));
@@ -1358,7 +1372,7 @@ void main() {
       expect(find.text('一句練習句。'), findsNothing);
       await tester.tap(find.byTooltip('顯示本句翻譯'));
       await tester.pumpAndSettle();
-      await tester.tap(find.byTooltip('精聽'));
+      await enterIntensive(tester);
       await tester.pumpAndSettle();
       expect(find.text('一句練習句。'), findsNothing);
       expect(find.byTooltip('顯示本句翻譯'), findsNothing);
@@ -1450,7 +1464,7 @@ void main() {
   });
 
   testWidgets(
-    'V2.1 default compact layout at real browser height keeps controls and cue visible',
+    'V2.3 minimal layout at real browser height keeps controls and cue visible',
     (tester) async {
       tester.view.devicePixelRatio = 1;
       tester.view.physicalSize = const Size(390, 650);
@@ -1462,11 +1476,12 @@ void main() {
       await tester.pumpAndSettle();
       final controls = find.byType(PlaybackControls);
       final transcript = find.byKey(const ValueKey('subtitleTranscriptList'));
-      expect(find.byTooltip('展開播放器').hitTestable(), findsOneWidget);
+      expect(find.byTooltip('進階播放控制').hitTestable(), findsOneWidget);
       expect(find.byTooltip('播放速度').hitTestable(), findsOneWidget);
       expect(find.byTooltip('精聽'), findsNothing);
-      expect(tester.getSize(controls).height, lessThanOrEqualTo(110));
-      expect(tester.getSize(transcript).height, greaterThanOrEqualTo(400));
+      expect(tester.getSize(controls).height, lessThanOrEqualTo(92));
+      expect(tester.getTopLeft(transcript).dy, lessThanOrEqualTo(96));
+      expect(tester.getSize(transcript).height, greaterThanOrEqualTo(460));
       final card = find.byWidgetPredicate(
         (w) => w is SubtitleCueCard && w.active,
       );
@@ -1476,9 +1491,7 @@ void main() {
       );
       final menu = find.byTooltip('本句學習重點').hitTestable().first;
       expect(tester.getSize(menu).height, greaterThanOrEqualTo(44));
-      await tester.tap(find.byTooltip('展開播放器'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.byTooltip('精聽'));
+      await enterIntensive(tester);
       await tester.pumpAndSettle();
       expect(find.byTooltip('退出精聽'), findsOneWidget);
       expect(find.byTooltip('本句學習重點'), findsNothing);
@@ -1487,53 +1500,63 @@ void main() {
   );
 
   testWidgets(
-    'compact player increases reading space and keeps playback, restores preference',
+    'V2.3 playback options overlay preserves viewport and audio state',
     (tester) async {
       tester.view.devicePixelRatio = 1;
-      tester.view.physicalSize = const Size(390, 844);
+      tester.view.physicalSize = const Size(390, 650);
       addTearDown(tester.view.resetDevicePixelRatio);
       addTearDown(tester.view.resetPhysicalSize);
       await loadLearningFixture(tester);
       audio.advanceTo(1800);
       await tester.pumpAndSettle();
       final transcript = find.byKey(const ValueKey('subtitleTranscriptList'));
-      final before = tester.getSize(transcript).height;
+      final before = tester.getRect(transcript);
       final seeks = audio.seekCalls;
       final plays = audio.playCalls;
-      await tester.tap(find.byTooltip('收合播放器'));
+      await tester.tap(find.byTooltip('進階播放控制'));
       await tester.pumpAndSettle();
-      expect(find.byTooltip('展開播放器'), findsOneWidget);
-      expect(tester.getSize(transcript).height, greaterThan(before + 40));
-      expect(find.byTooltip('播放速度'), findsOneWidget);
-      expect(find.byTooltip('重播本句 (S)'), findsOneWidget);
       expect(
-        tester
-            .getCenter(find.byKey(const ValueKey('primaryPlayPauseButton')))
-            .dx,
-        closeTo(195, 1),
+        find.byKey(const ValueKey('playbackOptionsSheet')),
+        findsOneWidget,
       );
+      expect(find.text('精聽'), findsOneWidget);
+      expect(tester.getRect(transcript), before);
+      await tester.tap(find.text('關閉播放設定'));
+      await tester.pumpAndSettle();
+      expect(tester.getRect(transcript), before);
       expect(audio.snapshot.positionMs, 1800);
       expect(audio.seekCalls, seeks);
       expect(audio.playCalls, plays);
-      final container = ProviderScope.containerOf(
-        tester.element(find.byType(PlayerPage)),
-      );
-      container.invalidate(subtitleStyleProvider);
+      expect(find.byTooltip('播放速度').hitTestable(), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'V2.3 immersive reading hides navigation without changing playback',
+    (tester) async {
+      await loadLearningFixture(tester);
+      audio.advanceTo(1800);
       await tester.pumpAndSettle();
+      final transcript = find.byKey(const ValueKey('subtitleTranscriptList'));
+      final before = tester.getRect(transcript);
+      final element = tester.element(transcript);
+      final seeks = audio.seekCalls;
+      await tester.tap(find.byTooltip('更多選項'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('沉浸閱讀'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('workspace-tab-1')), findsNothing);
       expect(
-        (await container.read(subtitleStyleProvider.future)).compactPlayer,
-        isTrue,
+        tester.getSize(transcript).height,
+        greaterThanOrEqualTo(before.height + 44),
       );
-      expect(find.byTooltip('展開播放器'), findsOneWidget);
-      await tester.tap(find.text('單字片語'));
+      expect(tester.element(transcript), same(element));
+      expect(audio.seekCalls, seeks);
+      await tester.tap(find.byTooltip('退出沉浸閱讀'));
       await tester.pumpAndSettle();
-      expect(find.byTooltip('展開播放器'), findsOneWidget);
-      await tester.tap(find.text('逐句字幕'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.byTooltip('展開播放器'));
-      await tester.pumpAndSettle();
-      expect(find.byTooltip('精聽'), findsOneWidget);
-      expect(find.byTooltip('播放速度'), findsOneWidget);
+      expect(tester.getRect(transcript), before);
+      expect(find.byKey(const ValueKey('workspace-tab-1')), findsOneWidget);
       expect(audio.snapshot.positionMs, 1800);
       expect(tester.takeException(), isNull);
     },
@@ -1551,7 +1574,7 @@ void main() {
       });
       await tester.pumpWidget(buildApp(textScaler: TextScaler.linear(1.8)));
       await tester.pumpAndSettle();
-      expect(find.byTooltip('展開播放器').hitTestable(), findsOneWidget);
+      expect(find.byTooltip('進階播放控制').hitTestable(), findsOneWidget);
       expect(find.byTooltip('重播本句 (S)').hitTestable(), findsOneWidget);
       expect(
         tester
@@ -1559,9 +1582,9 @@ void main() {
             .dx,
         closeTo(160, 1),
       );
-      await tester.tap(find.byTooltip('展開播放器'));
+      await tester.tap(find.byTooltip('進階播放控制'));
       await tester.pumpAndSettle();
-      expect(find.byTooltip('精聽').hitTestable(), findsOneWidget);
+      expect(find.text('精聽').hitTestable(), findsOneWidget);
       expect(tester.takeException(), isNull);
     },
   );
@@ -1837,20 +1860,12 @@ void main() {
       find.byType(PlayerPage),
       matchesGoldenFile('goldens/workspace_long_cue_mobile_light.png'),
     );
-    final fullHeight = tester.getSize(transcript).height;
-    await tester.tap(find.byTooltip('收合播放器'));
+    final before = tester.getRect(transcript);
+    await tester.tap(find.byTooltip('進階播放控制'));
     await tester.pumpAndSettle();
-    final compactHeight = tester.getSize(transcript).height;
-    expect(compactHeight, greaterThan(fullHeight + 40));
-    debugPrint(
-      'Visual QA: transcript viewport full=$fullHeight compact=$compactHeight gain=${compactHeight - fullHeight}',
-    );
-    final compactRow = tester.getRect(active);
-    final compactViewport = tester.getRect(transcript);
-    expect(compactRow.top, greaterThanOrEqualTo(compactViewport.top - 1));
-    expect(compactRow.bottom, lessThanOrEqualTo(compactViewport.bottom + 1));
+    expect(tester.getRect(transcript), before);
     await expectLater(
-      find.byType(PlayerPage),
+      find.byType(MaterialApp),
       matchesGoldenFile('goldens/workspace_long_cue_compact_mobile_light.png'),
     );
   });

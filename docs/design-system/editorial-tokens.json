@@ -120,5 +120,16 @@
   "figma": {
     "file": "https://www.figma.com/design/E1cnuhAjVxOU3hfFewyfOW",
     "status": "Phase 1–3 editable drafts; Phase 4 token/component sync blocked by Starter MCP limit; repository Visual Baseline v1.0 accepted by user"
+  },
+  "readingWorkspace": {
+    "micro": 2,
+    "page": 12,
+    "card": 8,
+    "textInset": 4,
+    "translationGap": 8,
+    "touchTarget": 44,
+    "badgeWidth": 56,
+    "headerHeight": 48,
+    "transportRow": 44
   }
 }

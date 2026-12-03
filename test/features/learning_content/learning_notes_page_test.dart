@@ -315,6 +315,96 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  Future<void> openDeep(WidgetTester tester, String title) async {
+    await expand(tester, title);
+    final button = find.widgetWithText(OutlinedButton, '深入學習');
+    await bringIntoView(tester, button);
+    await tester.tap(button.hitTestable());
+    await tester.pumpAndSettle();
+    expect(find.text('返回教材列表'), findsOneWidget);
+  }
+
+  testWidgets(
+    'WP-32.6.4 browse, two sentences and deep study restore list state',
+    (tester) async {
+      await tester.pumpWidget(app());
+      await tester.pumpAndSettle();
+      expect(find.text('scrutiny'), findsOneWidget);
+      expect(find.textContaining('/ˈskruː.tɪ.ni/'), findsOneWidget);
+      expect(find.byTooltip('朗讀 scrutiny'), findsOneWidget);
+      expect(find.byKey(const ValueKey('preview-original-word')), findsNothing);
+      await expand(tester, 'scrutiny');
+      expect(
+        find.byKey(const ValueKey('preview-original-word')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('preview-example-word')),
+        findsOneWidget,
+      );
+      expect(find.text('AI 語境解說'), findsNothing);
+      expect(find.text('常見搭配'), findsNothing);
+      final deepButton = find.byKey(const ValueKey('deep-study-button-word'));
+      await bringIntoView(tester, deepButton);
+      final before = tester.getCenter(deepButton);
+      await tester.tap(deepButton.hitTestable());
+      await tester.pumpAndSettle();
+      expect(find.text('返回教材列表'), findsOneWidget);
+      expect(find.byKey(const ValueKey('preview-example-word')), findsNothing);
+      await bringIntoView(tester, find.text('常見搭配'));
+      expect(find.text('under scrutiny'), findsOneWidget);
+      await tester.tap(find.text('返回教材列表'));
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('preview-example-word')),
+        findsOneWidget,
+      );
+      expect(tester.getCenter(deepButton), before);
+      expect(find.text('返回教材列表'), findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'three-layer sentence preview shows original once when expanded',
+    (tester) async {
+      await tester.pumpWidget(app());
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('長難句 (1)'));
+      await tester.pumpAndSettle();
+      final source = find.text(analysis.contexts.first.english);
+      expect(source, findsOneWidget);
+      await expand(tester, 'Long sentence breakdown');
+      expect(source, findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('preview-original-sentence')),
+        findsOneWidget,
+      );
+      expect(find.text('句子主幹（AI 分析）'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('preview-example-sentence')),
+        findsNothing,
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets('WP-32.6.4 missing example never creates synthetic content', (
+    tester,
+  ) async {
+    await tester.pumpWidget(app());
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('片語 (1)'));
+    await tester.pumpAndSettle();
+    await expand(tester, 'come under fire');
+    expect(find.text('尚未提供延伸例句'), findsOneWidget);
+    expect(find.byKey(const ValueKey('preview-example-phrase')), findsNothing);
+    expect(
+      find.byKey(const ValueKey('preview-original-phrase')),
+      findsOneWidget,
+    );
+  });
+
   testWidgets(
     'T-LC-06 switches categories and opening-cue filter without reloading',
     (tester) async {
@@ -374,7 +464,7 @@ void main() {
     (tester) async {
       await tester.pumpWidget(app());
       await tester.pumpAndSettle();
-      await expand(tester, 'scrutiny');
+      await openDeep(tester, 'scrutiny');
       final original = find.text(originalContext.english);
       await bringIntoView(tester, original);
       expect(original, findsOneWidget);
@@ -408,7 +498,7 @@ void main() {
     (tester) async {
       await tester.pumpWidget(app(reader: true));
       await tester.pumpAndSettle();
-      await expand(tester, 'scrutiny');
+      await openDeep(tester, 'scrutiny');
       await bringIntoView(tester, find.text('查字典／收藏'));
       await tester.tap(find.text('查字典／收藏'));
       await tester.pumpAndSettle();
@@ -483,7 +573,7 @@ void main() {
     (tester) async {
       await tester.pumpWidget(app());
       await tester.pumpAndSettle();
-      await expand(tester, 'scrutiny');
+      await openDeep(tester, 'scrutiny');
       await bringIntoView(tester, find.text('查字典／收藏'));
       await tester.tap(find.text('查字典／收藏'));
       await tester.pumpAndSettle();
@@ -523,7 +613,7 @@ void main() {
       await bringIntoView(tester, find.text('文法 (1)'));
       await tester.tap(find.text('文法 (1)'));
       await tester.pumpAndSettle();
-      await expand(tester, 'Relative clauses');
+      await openDeep(tester, 'Relative clauses');
       await bringIntoView(tester, find.text('文法規則（AI）'));
       expect(find.text('who + verb 修飾人'), findsOneWidget);
       expect(find.text('主詞 + 關係子句 + 主要動詞'), findsOneWidget);
@@ -547,7 +637,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('長難句 (1)'));
       await tester.pumpAndSettle();
-      await expand(tester, 'Long sentence breakdown');
+      await openDeep(tester, 'Long sentence breakdown');
       await bringIntoView(tester, find.text('句子主幹（AI 分析）'));
       expect(find.text('The minister came under fire.'), findsOneWidget);
       await bringIntoView(tester, find.text('步驟 3'));
@@ -607,7 +697,7 @@ void main() {
       expect(find.text('開啟筆記時的字幕'), findsNothing);
       await tester.tap(find.text('長難句 (1)'));
       await tester.pumpAndSettle();
-      await expand(tester, 'Long sentence breakdown');
+      await openDeep(tester, 'Long sentence breakdown');
       await bringIntoView(tester, find.text('句子主幹（AI 分析）'));
       expect(find.text('The minister came under fire.'), findsOneWidget);
     },
@@ -664,7 +754,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('片語 (1)'));
       await tester.pumpAndSettle();
-      await expand(tester, 'come under fire');
+      await openDeep(tester, 'come under fire');
       final dropdown = find.byKey(const ValueKey('study-status-phrase'));
       await bringIntoView(tester, dropdown);
       await tester.tap(dropdown);
@@ -739,7 +829,7 @@ void main() {
       await tester.tap(find.text('版本 cccccccc'));
       await tester.pumpAndSettle();
       expect(find.byKey(const ValueKey('learning-study-filter')), findsNothing);
-      await expand(tester, 'come under fire');
+      await openDeep(tester, 'come under fire');
       expect(find.byKey(const ValueKey('study-status-phrase')), findsNothing);
     },
   );
@@ -775,23 +865,27 @@ void main() {
           addTearDown(tester.view.resetPhysicalSize);
           await tester.pumpWidget(app(mode: mode, scale: scale));
           await tester.pumpAndSettle();
-          await expand(tester, 'scrutiny');
+          await openDeep(tester, 'scrutiny');
           await bringIntoView(tester, find.text('AI 自造例句（非原始字幕）'));
           expect(tester.takeException(), isNull);
+          await tester.tap(find.text('返回教材列表'));
+          await tester.pumpAndSettle();
           await tester.drag(find.byType(ListView).first, const Offset(0, 3000));
           await tester.pumpAndSettle();
           await bringIntoView(tester, find.text('文法 (1)'));
           await tester.tap(find.text('文法 (1)').hitTestable());
           await tester.pumpAndSettle();
-          await expand(tester, 'Relative clauses');
+          await openDeep(tester, 'Relative clauses');
           await bringIntoView(tester, find.text('常見錯誤與說明（AI）'));
           expect(tester.takeException(), isNull);
+          await tester.tap(find.text('返回教材列表'));
+          await tester.pumpAndSettle();
           await tester.drag(find.byType(ListView).first, const Offset(0, 4000));
           await tester.pumpAndSettle();
           await bringIntoView(tester, find.text('長難句 (1)'));
           await tester.tap(find.text('長難句 (1)').hitTestable());
           await tester.pumpAndSettle();
-          await expand(tester, 'Long sentence breakdown');
+          await openDeep(tester, 'Long sentence breakdown');
           await bringIntoView(tester, find.text('步驟 3'));
           expect(tester.takeException(), isNull);
         });
@@ -860,7 +954,11 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text(sample.category));
       await tester.pumpAndSettle();
-      await expand(tester, sample.title);
+      if (sample.detail == null) {
+        await expand(tester, sample.title);
+      } else {
+        await openDeep(tester, sample.title);
+      }
       if (sample.detail != null) {
         await bringIntoView(tester, find.text(sample.detail!));
       }

@@ -24,7 +24,6 @@ import 'widgets/subtitle_style_sheet.dart';
 import 'widgets/playback_controls.dart';
 import 'widgets/subtitle_empty_state.dart';
 import 'widgets/subtitle_settings_sheet.dart';
-import 'widgets/subtitle_toolbar.dart';
 import 'widgets/subtitle_transcript.dart';
 
 export 'widgets/subtitle_settings_sheet.dart';
@@ -49,6 +48,7 @@ final class _PlayerPageState extends ConsumerState<PlayerPage>
     with WidgetsBindingObserver {
   int _tab = 0;
   bool _contextualOpen = false;
+  bool _immersive = false;
   int _noteRevision = 0;
   int _transcriptRevision = 0;
   String? _initialCueId;
@@ -64,6 +64,7 @@ final class _PlayerPageState extends ConsumerState<PlayerPage>
     if (_tab == tab && highlight == null) return;
     setState(() {
       _tab = tab;
+      if (tab != 0) _immersive = false;
       _initialCueId = cueId;
       _highlight = highlight;
       _documentId = documentId;
@@ -145,12 +146,69 @@ final class _PlayerPageState extends ConsumerState<PlayerPage>
         autofocus: true,
         child: Scaffold(
           appBar: AppBar(
-            toolbarHeight: 48,
+            toolbarHeight: ReadingWorkspaceSpacing.headerHeight,
+            titleSpacing: EditorialSpacing.xs,
             actions: [
+              if (_immersive)
+                IconButton(
+                  tooltip: '退出沉浸閱讀',
+                  onPressed: () => setState(() => _immersive = false),
+                  icon: const Icon(Icons.fullscreen_exit_rounded),
+                ),
+              if (state.isReady && (_tab == 0 || !canStudy))
+                PopupMenuButton<SubtitleVisibility>(
+                  key: const ValueKey('subtitleLanguageMenu'),
+                  tooltip: '字幕語言',
+                  enabled: state.learning?.mode != LearningMode.intensive,
+                  initialValue: state.normalVisibility,
+                  onSelected: viewModel.setNormalVisibility,
+                  itemBuilder: (_) => [
+                    for (final option in const [
+                      (SubtitleVisibility.englishOnly, '英文'),
+                      (SubtitleVisibility.chineseOnly, '中文'),
+                      (SubtitleVisibility.bilingual, '雙語'),
+                      (SubtitleVisibility.hidden, '隱藏'),
+                    ])
+                      CheckedPopupMenuItem(
+                        value: option.$1,
+                        checked: state.normalVisibility == option.$1,
+                        child: Text(option.$2),
+                      ),
+                  ],
+                  child: Tooltip(
+                    message: '字幕語言',
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(
+                        minHeight: ReadingWorkspaceSpacing.touch,
+                        minWidth: ReadingWorkspaceSpacing.touch,
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(switch (state.normalVisibility) {
+                            SubtitleVisibility.englishOnly => '英文',
+                            SubtitleVisibility.chineseOnly => '中文',
+                            SubtitleVisibility.bilingual => '雙語',
+                            SubtitleVisibility.hidden => '隱藏',
+                          }, style: Theme.of(context).textTheme.labelMedium),
+                          const Icon(Icons.expand_more, size: 16),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
               if (scope.ownerId == widget.material.ownerId && state.isReady)
                 PopupMenuButton<String>(
                   tooltip: '更多選項',
                   onSelected: (value) {
+                    if (value == 'immersive') {
+                      setState(() => _immersive = !_immersive);
+                      return;
+                    }
+                    if (value == 'subtitles') {
+                      unawaited(_showSubtitleSettings(context, viewModel));
+                      return;
+                    }
                     if (value == 'style') {
                       unawaited(_showSubtitleStyle(context));
                       return;
@@ -173,6 +231,16 @@ final class _PlayerPageState extends ConsumerState<PlayerPage>
                     );
                   },
                   itemBuilder: (_) => [
+                    if (_tab == 0)
+                      PopupMenuItem(
+                        value: 'immersive',
+                        child: Text(_immersive ? '退出沉浸閱讀' : '沉浸閱讀'),
+                      ),
+                    if (_immersive)
+                      const PopupMenuItem(
+                        value: 'subtitles',
+                        child: Text('字幕設定'),
+                      ),
                     const PopupMenuItem(value: 'style', child: Text('閱讀樣式')),
                     if (canStudy)
                       const PopupMenuItem(
@@ -189,7 +257,7 @@ final class _PlayerPageState extends ConsumerState<PlayerPage>
                 _displayTitle(widget.material.title),
                 style: EditorialTypography.english(
                   context,
-                  size: 18,
+                  size: 16,
                   height: 1.2,
                 ),
                 maxLines: 1,
@@ -264,58 +332,113 @@ final class _PlayerPageState extends ConsumerState<PlayerPage>
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Center(
-                child: Wrap(
-                  alignment: WrapAlignment.center,
-                  spacing: EditorialSpacing.xs,
-                  children: [
-                    for (final (index, label) in [
-                      '逐句字幕',
-                      '單字片語',
-                      '文法解析',
-                    ].indexed)
-                      Semantics(
-                        selected: activeTab == index,
-                        child: TextButton(
-                          key: ValueKey('workspace-tab-$index'),
-                          style: TextButton.styleFrom(
-                            minimumSize: const Size(44, 44),
-                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 10,
-                              vertical: 4,
-                            ),
-                            foregroundColor: activeTab == index
-                                ? EditorialColors.of(context).primary
-                                : Theme.of(context)
-                                      .colorScheme
-                                      .onSurfaceVariant,
-                          ),
-                          onPressed: index == 0 || canStudy
-                              ? () => _selectTab(
-                                  index,
-                                  cueId: state.learning?.currentCue?.id,
-                                )
-                              : null,
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Text(label),
-                              const SizedBox(height: EditorialSpacing.xs),
-                              Container(
-                                width: 24,
-                                height: 2,
-                                color: activeTab == index
-                                    ? EditorialColors.of(context).primary
-                                    : Colors.transparent,
+              if (!_immersive || activeTab != 0)
+                Center(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 480),
+                    child: LayoutBuilder(
+                      builder: (context, constraints) {
+                        final slotWidth =
+                            (constraints.maxWidth -
+                                (activeTab == 0
+                                    ? ReadingWorkspaceSpacing.touch
+                                    : 0)) /
+                            3;
+                        final fits =
+                            slotWidth >=
+                            MediaQuery.textScalerOf(context).scale(52) +
+                                EditorialSpacing.lg;
+                        return Wrap(
+                          alignment: WrapAlignment.center,
+                          spacing: 0,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            for (final (index, label) in [
+                              '逐句字幕',
+                              '單字片語',
+                              '文法解析',
+                            ].indexed)
+                              SizedBox(
+                                width: fits ? slotWidth : null,
+                                child: Semantics(
+                                  selected: activeTab == index,
+                                  child: TextButton(
+                                    key: ValueKey('workspace-tab-$index'),
+                                    style: TextButton.styleFrom(
+                                      minimumSize: const Size(
+                                        ReadingWorkspaceSpacing.touch,
+                                        ReadingWorkspaceSpacing.touch,
+                                      ),
+                                      tapTargetSize:
+                                          MaterialTapTargetSize.shrinkWrap,
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: EditorialSpacing.sm,
+                                        vertical: ReadingWorkspaceSpacing.micro,
+                                      ),
+                                      textStyle: Theme.of(context)
+                                          .textTheme
+                                          .labelMedium,
+                                      foregroundColor: activeTab == index
+                                          ? EditorialColors.of(context).primary
+                                          : Theme.of(context)
+                                                .colorScheme
+                                                .onSurfaceVariant,
+                                    ),
+                                    onPressed: index == 0 || canStudy
+                                        ? () => _selectTab(
+                                            index,
+                                            cueId:
+                                                state.learning?.currentCue?.id,
+                                          )
+                                        : null,
+                                    child: Column(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Text(
+                                          label,
+                                          style: Theme.of(context)
+                                              .textTheme
+                                              .labelMedium,
+                                        ),
+                                        const SizedBox(
+                                          height: ReadingWorkspaceSpacing.micro,
+                                        ),
+                                        Container(
+                                          width: 24,
+                                          height: 2,
+                                          color: activeTab == index
+                                              ? EditorialColors.of(context)
+                                                    .primary
+                                              : Colors.transparent,
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ),
                               ),
-                            ],
-                          ),
-                        ),
-                      ),
-                  ],
+                            if (activeTab == 0)
+                              IconButton(
+                                tooltip: '字幕設定',
+                                style: IconButton.styleFrom(
+                                  minimumSize: const Size(
+                                    ReadingWorkspaceSpacing.touch,
+                                    ReadingWorkspaceSpacing.touch,
+                                  ),
+                                  tapTargetSize:
+                                      MaterialTapTargetSize.shrinkWrap,
+                                  padding: EdgeInsets.zero,
+                                ),
+                                iconSize: 18,
+                                onPressed: () =>
+                                    _showSubtitleSettings(context, viewModel),
+                                icon: const Icon(Icons.closed_caption_outlined),
+                              ),
+                          ],
+                        );
+                      },
+                    ),
+                  ),
                 ),
-              ),
               Expanded(
                 child: IndexedStack(
                   index: activeTab == 0 ? 0 : 1,
@@ -324,16 +447,6 @@ final class _PlayerPageState extends ConsumerState<PlayerPage>
                     Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        SubtitleToolbar(
-                          showHeading: false,
-                          visibility: state.normalVisibility,
-                          onVisibilityChanged:
-                              state.learning?.mode == LearningMode.intensive
-                              ? null
-                              : viewModel.setNormalVisibility,
-                          onSettings: () =>
-                              _showSubtitleSettings(context, viewModel),
-                        ),
                         Expanded(
                           child: state.timeline == null
                               ? SubtitleEmptyState(
@@ -484,13 +597,7 @@ final class _PlayerPageState extends ConsumerState<PlayerPage>
                 ),
               ),
               const Divider(height: 1),
-              PlaybackControls(
-                state: state,
-                viewModel: viewModel,
-                compact: style.compactPlayer,
-                onCompactChanged: (value) =>
-                    unawaited(_setCompactPlayer(value)),
-              ),
+              PlaybackControls(state: state, viewModel: viewModel),
             ],
           ),
         ),
@@ -627,20 +734,6 @@ final class _PlayerPageState extends ConsumerState<PlayerPage>
       .replaceFirst(RegExp(r'\s*\[[A-Za-z0-9_-]{11}\]$'), '')
       .replaceAll('_', ' ')
       .trim();
-
-  Future<void> _setCompactPlayer(bool compact) async {
-    final current =
-        ref.read(subtitleStyleProvider).asData?.value ?? const SubtitleStyle();
-    try {
-      await saveSubtitleStyle(current.copyWith(compactPlayer: compact));
-      if (mounted) ref.invalidate(subtitleStyleProvider);
-    } catch (_) {
-      if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(const SnackBar(content: Text('無法儲存播放器設定，請重試。')));
-      }
-    }
-  }
 
   Future<void> _showSubtitleStyle(BuildContext context) async {
     final initial =
