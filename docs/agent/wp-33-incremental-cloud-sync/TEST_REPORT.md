@@ -16,3 +16,9 @@
 ## 最終驗收
 
 待最佳化實作後補入 Dart format、Flutter analyze、unit/widget/integration、Firebase Auth/Firestore/Storage Emulator、Rules、migration 及四平台相容性證據。未實測的平台不宣稱 PASS。
+# WP-33.2 targeted verification
+
+- `flutter test --no-pub --reporter expanded test/features/sync/sqlite_sync_delta_store_test.dart`: **6 passed**.
+- `flutter test --no-pub --reporter expanded test/features/learning_content/learning_repository_test.dart test/features/learning_content/learning_sync_test.dart test/features/learning_content/personal_learning_test.dart`: after updating schema-version assertions from 24 to 25, **35 passed** (initial run before the last assertion update had 1 expected-version failure).
+- `flutter analyze --no-pub`: **0 issues** after cursor/migration implementation.
+- Full suite will be repeated under WP-33.8 after protocol implementation.

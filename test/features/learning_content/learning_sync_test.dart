@@ -355,7 +355,7 @@ void main() {
         (await disk.customSelect('PRAGMA user_version').getSingle()).read<int>(
           'user_version',
         ),
-        24,
+        25,
       );
       final upgraded = SqliteLearningContentRepository(
         scope: scope,

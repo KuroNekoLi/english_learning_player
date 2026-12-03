@@ -11,7 +11,7 @@ class LocalDatabase extends GeneratedDatabase {
   LocalDatabase(super.executor);
 
   @override
-  int get schemaVersion => 24;
+  int get schemaVersion => 25;
 
   @override
   Iterable<TableInfo<Table, Object?>> get allSchemaEntities => const [];
@@ -91,6 +91,7 @@ class LocalDatabase extends GeneratedDatabase {
       await _createLearningContentSchema();
       await _createLearningPendingSchema();
       await _createLearningCloudCurrentSchema();
+      await _createIncrementalSyncSchema();
       await _createPersonalLearningSchema();
     },
     onUpgrade: (migrator, from, to) async {
@@ -151,6 +152,7 @@ class LocalDatabase extends GeneratedDatabase {
         });
       }
       if (from < 24) await _createLearningCloudCurrentSchema();
+      if (from < 25) await _createIncrementalSyncSchema();
     },
     beforeOpen: (details) async {
       await customStatement('PRAGMA foreign_keys = ON');
@@ -345,6 +347,57 @@ class LocalDatabase extends GeneratedDatabase {
         PRIMARY KEY (owner_id, material_id),
         FOREIGN KEY (owner_id, material_id)
           REFERENCES materials (owner_id, id) ON DELETE CASCADE
+      )
+    ''');
+  }
+
+  Future<void> _createIncrementalSyncSchema() async {
+    await customStatement('''
+      CREATE TABLE IF NOT EXISTS sync_delta_cursor (
+        project_id TEXT NOT NULL,
+        local_uid TEXT NOT NULL,
+        cloud_owner_uid TEXT NOT NULL,
+        entity_scope TEXT NOT NULL,
+        protocol_version INTEGER NOT NULL CHECK (protocol_version > 0),
+        created_at TEXT NOT NULL,
+        created_at_seconds INTEGER NOT NULL,
+        created_at_nanos INTEGER NOT NULL CHECK (created_at_nanos BETWEEN 0 AND 999999999),
+        document_name TEXT NOT NULL,
+        updated_at_ms INTEGER NOT NULL,
+        PRIMARY KEY (
+          project_id, local_uid, cloud_owner_uid, entity_scope, protocol_version
+        )
+      )
+    ''');
+    await customStatement('''
+      CREATE TABLE IF NOT EXISTS sync_delta_inbox (
+        project_id TEXT NOT NULL,
+        local_uid TEXT NOT NULL,
+        cloud_owner_uid TEXT NOT NULL,
+        entity_scope TEXT NOT NULL,
+        protocol_version INTEGER NOT NULL CHECK (protocol_version > 0),
+        event_id TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        created_at_seconds INTEGER NOT NULL,
+        created_at_nanos INTEGER NOT NULL CHECK (created_at_nanos BETWEEN 0 AND 999999999),
+        document_name TEXT NOT NULL,
+        entity_id TEXT NOT NULL,
+        operation TEXT NOT NULL CHECK (operation IN ('create', 'update', 'delete')),
+        event_json TEXT NOT NULL,
+        state TEXT NOT NULL CHECK (state IN ('queued', 'applied')),
+        applied_at_ms INTEGER,
+        PRIMARY KEY (
+          project_id, local_uid, cloud_owner_uid, entity_scope,
+          protocol_version, event_id
+        )
+      )
+    ''');
+    await customStatement('''
+      CREATE INDEX IF NOT EXISTS sync_delta_inbox_pending
+      ON sync_delta_inbox (
+        project_id, local_uid, cloud_owner_uid, entity_scope,
+        protocol_version, state, created_at_seconds, created_at_nanos,
+        document_name
       )
     ''');
   }

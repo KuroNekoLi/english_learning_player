@@ -6,11 +6,11 @@
 
 - WP-33.1 已 ACCEPTED（限本機/Emulator）：Firestore document trigger journal + REST delta pull + 低頻 full reconciliation；拒絕全域 revision 與 Snapshot Listener。詳見 `ARCHITECTURE_DECISION.md`、ADR-039。
 - 來源文件寫入與 journal append 不原子；依 at-least-once/亂序處理，事件以 CloudEvent ID 冪等建立。游標只有在事件套用與 SQLite 本機狀態同一 transaction 成功時才能前進。
+- WP-33.2 已完成：LocalDatabase v25 新增 scoped delta cursor/inbox；event staging 可冪等重播，local apply、ack 及 cursor update 共用 transaction；6 個 Store/migration tests 通過，`flutter analyze --no-pub` 0 issues。
 
 ## 下一步
 
-1. WP-33.2：建立 protocol scoped durable cursor/inbox，驗證 SQLite cursor commit、partial failure 與 replay/migration。
-2. WP-33.3：Functions journal writer 和 REST client pull；Emulator 驗證 CodePilot 等價直接 Firestore writes、刪除與 Reader scope。
+1. WP-33.3：Functions journal writer 和 REST client pull；Emulator 驗證 CodePilot 等價直接 Firestore writes、刪除與 Reader scope。
 3. WP-33.4–33.8：目錄 delta、hydration、排程、一致性、diagnostics 與 Fake/Emulator regression。
 4. WP-33.9：完成 feature flag、fallback、retention、index/backfill/rollback 計畫；不部署或接觸正式資料。
 

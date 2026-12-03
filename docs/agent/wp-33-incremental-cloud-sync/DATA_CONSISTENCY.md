@@ -17,3 +17,14 @@
 ## Migration 必驗
 
 現有本機 schema v24 是起始版本。Migration 必須測舊資料、不同 owner scope、`learning_cloud_current`、待送 Learning Outbox、字幕/媒體/進度/收藏，並執行 `PRAGMA foreign_key_check`。取消/崩潰注入需證明 cursor 和 entity transaction 不會分離。
+# WP-33.2 consistency contract
+
+- Scope key is `(project, local UID, cloud owner UID, entity type, protocol version)`; account switching and Owner/Reader usage cannot inherit another scope's cursor.
+- A received page is staged in the local inbox before network pagination can be retried. `stageEvents` is idempotent on `eventId`.
+- The applied cursor moves only in the same SQLite transaction as successful local entity writes and inbox acknowledgement.
+- Failed local writes roll back the cursor and acknowledgement. The event remains pending and can be replayed.
+- Events are replayed in timestamp nanoseconds plus document-name order; an older event cannot regress the cursor.
+- Hydration/network work must complete before entering `applyAndAdvance`; do not keep a SQLite write transaction open over network I/O.
+- LocalDatabase v24→v25 preserves existing outbox and user data; no remote schema migration/backfill was run.
+
+Remote eventual consistency, Functions trigger delivery latency, retention expiry and CodePilot write observation are not yet tested. See WP-33.3/33.8 gates.

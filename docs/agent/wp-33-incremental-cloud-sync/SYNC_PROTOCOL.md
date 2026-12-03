@@ -19,3 +19,22 @@
 ## Learning Content
 
 保留 WP-32.3.1 的固定 Firestore `learningDocuments/current` 與 Storage `learning/{materialId}/current`。SHA-256 相同可命中本機 bytes，但仍驗證 manifest 和當前字幕 anchors。同步故障不得把未驗證內容設為 current。
+# WP-33 Delta Protocol v1 — Local Persistence
+
+本階段完成 protocol scope、事件 inbox 及 SQLite applied cursor 的本機契約。遠端 feed transport 及 Cloud Function writer 尚未接線。
+
+## Scope
+
+每個 checkpoint key 包含 Firebase `projectId`、本機 `localUid`、雲端讀取者實際 `cloudOwnerUid`、`entityScope`、`protocolVersion`。因此同一 Reader 登入和 Owner 登入、Firebase 專案切換、collection 或 protocol 升版都不會錯用游標。
+
+## Inbox 與確認
+
+`stageEvents` 以 scoped `eventId` 主鍵冪等落地整頁事件，不推進 applied cursor。`pendingEvents` 依 journal server timestamp 秒/奈秒及文件名稱排序。使用者資料網路 hydration 應先完成，再呼叫 `applyAndAdvance`；其 callback 僅可執行本機 writes。callback、inbox `queued→applied` 及 cursor upsert 在同一 Drift transaction 內。若 callback 或 SQLite write 失敗，交易回滾，事件可重播且 cursor 不變。
+
+Firestore Timestamp 原始 RFC3339 字串保留供 REST `startAt` cursor 使用；SQL 另外保存秒和奈秒，避免 `DateTime` 微秒精度造成順序錯判。相同 timestamp 以完整 journal document name 作唯一 tie-breaker。舊事件不能把 cursor 往回移動。
+
+## Schema
+
+- LocalDatabase schema v25 新增 `sync_delta_cursor` 與 `sync_delta_inbox`。Inbox 作為 crash-safe fetched page cache；cursor 表示已成功套用的位置，不表示僅已下載的位置。
+- v24→v25 不動既有使用者資料、outbox、教材或 Learning current；測試建立原有 queued outbox row、降至 v24、migration 後確認其仍存在。
+- 尚未定義 journal retention expiry policy；expiry detection/full reconciliation 留待 WP-33.3/33.9。
