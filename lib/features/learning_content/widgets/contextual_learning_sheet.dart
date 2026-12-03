@@ -69,7 +69,7 @@ final class _ContextualLearningSheetState
             children: [
               Center(
                 child: Container(
-                  margin: const EdgeInsets.only(top: EditorialSpacing.sm),
+                  margin: const EdgeInsets.only(top: EditorialSpacing.xs),
                   width: 32,
                   height: 4,
                   decoration: BoxDecoration(
@@ -80,14 +80,14 @@ final class _ContextualLearningSheetState
               ),
               Padding(
                 padding: const EdgeInsets.symmetric(
-                  horizontal: EditorialSpacing.lg,
+                  horizontal: ReadingWorkspaceSpacing.page,
                 ),
                 child: Row(
                   children: [
                     Expanded(
                       child: Text(
                         '即時學習',
-                        style: Theme.of(context).textTheme.titleLarge,
+                        style: Theme.of(context).textTheme.titleMedium,
                       ),
                     ),
                     ListenableBuilder(

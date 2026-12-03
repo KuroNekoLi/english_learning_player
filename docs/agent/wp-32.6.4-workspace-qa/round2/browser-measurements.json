@@ -1,0 +1,849 @@
+{
+  "browser": "138.0.7204.49",
+  "results": [
+    {
+      "name": "mobile-light",
+      "w": 393,
+      "h": 660,
+      "theme": "light",
+      "initial": {
+        "transcriptTab": {
+          "x": 69.49990844726562,
+          "y": 48,
+          "width": 70.00006103515625,
+          "height": 44
+        },
+        "wordsTab": {
+          "x": 139.49996948242188,
+          "y": 48,
+          "width": 70.00006103515625,
+          "height": 44
+        },
+        "grammarTab": {
+          "x": 209.50003051757812,
+          "y": 48,
+          "width": 70.00006103515625,
+          "height": 44
+        },
+        "transcript": {
+          "x": 0,
+          "y": 92,
+          "width": 393,
+          "height": 477
+        },
+        "activeCue": {
+          "x": 12,
+          "y": 212.75,
+          "width": 369,
+          "height": 132
+        },
+        "badge": {
+          "x": 273,
+          "y": 214.75,
+          "width": 56,
+          "height": 44
+        },
+        "player": {
+          "x": 0,
+          "y": 570,
+          "width": 393,
+          "height": 90
+        },
+        "primaryPlay": {
+          "x": 174.5,
+          "y": 614,
+          "width": 44,
+          "height": 44
+        },
+        "options": {
+          "x": 262.5,
+          "y": 614,
+          "width": 44,
+          "height": 44
+        },
+        "language": {
+          "x": 301,
+          "y": 2,
+          "width": 44,
+          "height": 44
+        },
+        "playing": false,
+        "positionMs": 62000
+      },
+      "opts": {
+        "transcriptTab": {
+          "x": 69.49990844726562,
+          "y": 48,
+          "width": 70.00006103515625,
+          "height": 44
+        },
+        "wordsTab": {
+          "x": 139.49996948242188,
+          "y": 48,
+          "width": 70.00006103515625,
+          "height": 44
+        },
+        "grammarTab": {
+          "x": 209.50003051757812,
+          "y": 48,
+          "width": 70.00006103515625,
+          "height": 44
+        },
+        "transcript": {
+          "x": 0,
+          "y": 92,
+          "width": 393,
+          "height": 477
+        },
+        "activeCue": {
+          "x": 12,
+          "y": 212.75,
+          "width": 369,
+          "height": 132
+        },
+        "badge": {
+          "x": 273,
+          "y": 214.75,
+          "width": 56,
+          "height": 44
+        },
+        "player": {
+          "x": 0,
+          "y": 570,
+          "width": 393,
+          "height": 90
+        },
+        "primaryPlay": {
+          "x": 174.5,
+          "y": 614,
+          "width": 44,
+          "height": 44
+        },
+        "options": {
+          "x": 262.5,
+          "y": 614,
+          "width": 44,
+          "height": 44
+        },
+        "language": {
+          "x": 301,
+          "y": 2,
+          "width": 44,
+          "height": 44
+        },
+        "optionsSheet": {
+          "x": 16,
+          "y": 317,
+          "width": 361,
+          "height": 327
+        },
+        "closeOptions": {
+          "x": 16,
+          "y": 596,
+          "width": 361,
+          "height": 48
+        },
+        "playing": false,
+        "positionMs": 62000
+      },
+      "closed": {
+        "transcriptTab": {
+          "x": 69.49990844726562,
+          "y": 48,
+          "width": 70.00006103515625,
+          "height": 44
+        },
+        "wordsTab": {
+          "x": 139.49996948242188,
+          "y": 48,
+          "width": 70.00006103515625,
+          "height": 44
+        },
+        "grammarTab": {
+          "x": 209.50003051757812,
+          "y": 48,
+          "width": 70.00006103515625,
+          "height": 44
+        },
+        "transcript": {
+          "x": 0,
+          "y": 92,
+          "width": 393,
+          "height": 477
+        },
+        "activeCue": {
+          "x": 12,
+          "y": 212.75,
+          "width": 369,
+          "height": 132
+        },
+        "badge": {
+          "x": 273,
+          "y": 214.75,
+          "width": 56,
+          "height": 44
+        },
+        "player": {
+          "x": 0,
+          "y": 570,
+          "width": 393,
+          "height": 90
+        },
+        "primaryPlay": {
+          "x": 174.5,
+          "y": 614,
+          "width": 44,
+          "height": 44
+        },
+        "options": {
+          "x": 262.5,
+          "y": 614,
+          "width": 44,
+          "height": 44
+        },
+        "language": {
+          "x": 301,
+          "y": 2,
+          "width": 44,
+          "height": 44
+        },
+        "playing": false,
+        "positionMs": 62000
+      },
+      "errors": []
+    },
+    {
+      "name": "mobile-dark",
+      "w": 390,
+      "h": 650,
+      "theme": "dark",
+      "initial": {
+        "transcriptTab": {
+          "x": 67.99990844726562,
+          "y": 48,
+          "width": 70.00006103515625,
+          "height": 44
+        },
+        "wordsTab": {
+          "x": 137.99996948242188,
+          "y": 48,
+          "width": 70.00006103515625,
+          "height": 44
+        },
+        "grammarTab": {
+          "x": 208.00003051757812,
+          "y": 48,
+          "width": 70.00006103515625,
+          "height": 44
+        },
+        "transcript": {
+          "x": 0,
+          "y": 92,
+          "width": 390,
+          "height": 467
+        },
+        "activeCue": {
+          "x": 12,
+          "y": 209.25,
+          "width": 366,
+          "height": 132
+        },
+        "badge": {
+          "x": 270,
+          "y": 211.25,
+          "width": 56,
+          "height": 44
+        },
+        "player": {
+          "x": 0,
+          "y": 560,
+          "width": 390,
+          "height": 90
+        },
+        "primaryPlay": {
+          "x": 173,
+          "y": 604,
+          "width": 44,
+          "height": 44
+        },
+        "options": {
+          "x": 261,
+          "y": 604,
+          "width": 44,
+          "height": 44
+        },
+        "language": {
+          "x": 298,
+          "y": 2,
+          "width": 44,
+          "height": 44
+        },
+        "playing": false,
+        "positionMs": 62000
+      },
+      "opts": {
+        "transcriptTab": {
+          "x": 67.99990844726562,
+          "y": 48,
+          "width": 70.00006103515625,
+          "height": 44
+        },
+        "wordsTab": {
+          "x": 137.99996948242188,
+          "y": 48,
+          "width": 70.00006103515625,
+          "height": 44
+        },
+        "grammarTab": {
+          "x": 208.00003051757812,
+          "y": 48,
+          "width": 70.00006103515625,
+          "height": 44
+        },
+        "transcript": {
+          "x": 0,
+          "y": 92,
+          "width": 390,
+          "height": 467
+        },
+        "activeCue": {
+          "x": 12,
+          "y": 209.25,
+          "width": 366,
+          "height": 132
+        },
+        "badge": {
+          "x": 270,
+          "y": 211.25,
+          "width": 56,
+          "height": 44
+        },
+        "player": {
+          "x": 0,
+          "y": 560,
+          "width": 390,
+          "height": 90
+        },
+        "primaryPlay": {
+          "x": 173,
+          "y": 604,
+          "width": 44,
+          "height": 44
+        },
+        "options": {
+          "x": 261,
+          "y": 604,
+          "width": 44,
+          "height": 44
+        },
+        "language": {
+          "x": 298,
+          "y": 2,
+          "width": 44,
+          "height": 44
+        },
+        "optionsSheet": {
+          "x": 16,
+          "y": 307,
+          "width": 358,
+          "height": 327
+        },
+        "closeOptions": {
+          "x": 16,
+          "y": 586,
+          "width": 358,
+          "height": 48
+        },
+        "playing": false,
+        "positionMs": 62000
+      },
+      "closed": {
+        "transcriptTab": {
+          "x": 67.99990844726562,
+          "y": 48,
+          "width": 70.00006103515625,
+          "height": 44
+        },
+        "wordsTab": {
+          "x": 137.99996948242188,
+          "y": 48,
+          "width": 70.00006103515625,
+          "height": 44
+        },
+        "grammarTab": {
+          "x": 208.00003051757812,
+          "y": 48,
+          "width": 70.00006103515625,
+          "height": 44
+        },
+        "transcript": {
+          "x": 0,
+          "y": 92,
+          "width": 390,
+          "height": 467
+        },
+        "activeCue": {
+          "x": 12,
+          "y": 209.25,
+          "width": 366,
+          "height": 132
+        },
+        "badge": {
+          "x": 270,
+          "y": 211.25,
+          "width": 56,
+          "height": 44
+        },
+        "player": {
+          "x": 0,
+          "y": 560,
+          "width": 390,
+          "height": 90
+        },
+        "primaryPlay": {
+          "x": 173,
+          "y": 604,
+          "width": 44,
+          "height": 44
+        },
+        "options": {
+          "x": 261,
+          "y": 604,
+          "width": 44,
+          "height": 44
+        },
+        "language": {
+          "x": 298,
+          "y": 2,
+          "width": 44,
+          "height": 44
+        },
+        "playing": false,
+        "positionMs": 62000
+      },
+      "errors": []
+    },
+    {
+      "name": "narrow-light",
+      "w": 320,
+      "h": 600,
+      "theme": "light",
+      "initial": {
+        "transcriptTab": {
+          "x": 32.999908447265625,
+          "y": 48,
+          "width": 70.00006103515625,
+          "height": 44
+        },
+        "wordsTab": {
+          "x": 102.99996948242188,
+          "y": 48,
+          "width": 70.00006103515625,
+          "height": 44
+        },
+        "grammarTab": {
+          "x": 173.00003051757812,
+          "y": 48,
+          "width": 70.00006103515625,
+          "height": 44
+        },
+        "transcript": {
+          "x": 0,
+          "y": 92,
+          "width": 320,
+          "height": 417
+        },
+        "activeCue": {
+          "x": 12,
+          "y": 175.64999999999998,
+          "width": 296,
+          "height": 178
+        },
+        "badge": {
+          "x": 200,
+          "y": 177.64999999999998,
+          "width": 56,
+          "height": 44
+        },
+        "player": {
+          "x": 0,
+          "y": 510,
+          "width": 320,
+          "height": 90
+        },
+        "primaryPlay": {
+          "x": 138,
+          "y": 554,
+          "width": 44,
+          "height": 44
+        },
+        "options": {
+          "x": 226,
+          "y": 554,
+          "width": 44,
+          "height": 44
+        },
+        "language": {
+          "x": 228,
+          "y": 2,
+          "width": 44,
+          "height": 44
+        },
+        "playing": false,
+        "positionMs": 62000
+      },
+      "opts": {
+        "transcriptTab": {
+          "x": 32.999908447265625,
+          "y": 48,
+          "width": 70.00006103515625,
+          "height": 44
+        },
+        "wordsTab": {
+          "x": 102.99996948242188,
+          "y": 48,
+          "width": 70.00006103515625,
+          "height": 44
+        },
+        "grammarTab": {
+          "x": 173.00003051757812,
+          "y": 48,
+          "width": 70.00006103515625,
+          "height": 44
+        },
+        "transcript": {
+          "x": 0,
+          "y": 92,
+          "width": 320,
+          "height": 417
+        },
+        "activeCue": {
+          "x": 12,
+          "y": 175.64999999999998,
+          "width": 296,
+          "height": 178
+        },
+        "badge": {
+          "x": 200,
+          "y": 177.64999999999998,
+          "width": 56,
+          "height": 44
+        },
+        "player": {
+          "x": 0,
+          "y": 510,
+          "width": 320,
+          "height": 90
+        },
+        "primaryPlay": {
+          "x": 138,
+          "y": 554,
+          "width": 44,
+          "height": 44
+        },
+        "options": {
+          "x": 226,
+          "y": 554,
+          "width": 44,
+          "height": 44
+        },
+        "language": {
+          "x": 228,
+          "y": 2,
+          "width": 44,
+          "height": 44
+        },
+        "optionsSheet": {
+          "x": 16,
+          "y": 257,
+          "width": 288,
+          "height": 327
+        },
+        "closeOptions": {
+          "x": 16,
+          "y": 536,
+          "width": 288,
+          "height": 48
+        },
+        "playing": false,
+        "positionMs": 62000
+      },
+      "closed": {
+        "transcriptTab": {
+          "x": 32.999908447265625,
+          "y": 48,
+          "width": 70.00006103515625,
+          "height": 44
+        },
+        "wordsTab": {
+          "x": 102.99996948242188,
+          "y": 48,
+          "width": 70.00006103515625,
+          "height": 44
+        },
+        "grammarTab": {
+          "x": 173.00003051757812,
+          "y": 48,
+          "width": 70.00006103515625,
+          "height": 44
+        },
+        "transcript": {
+          "x": 0,
+          "y": 92,
+          "width": 320,
+          "height": 417
+        },
+        "activeCue": {
+          "x": 12,
+          "y": 175.64999999999998,
+          "width": 296,
+          "height": 178
+        },
+        "badge": {
+          "x": 200,
+          "y": 177.64999999999998,
+          "width": 56,
+          "height": 44
+        },
+        "player": {
+          "x": 0,
+          "y": 510,
+          "width": 320,
+          "height": 90
+        },
+        "primaryPlay": {
+          "x": 138,
+          "y": 554,
+          "width": 44,
+          "height": 44
+        },
+        "options": {
+          "x": 226,
+          "y": 554,
+          "width": 44,
+          "height": 44
+        },
+        "language": {
+          "x": 228,
+          "y": 2,
+          "width": 44,
+          "height": 44
+        },
+        "playing": false,
+        "positionMs": 62000
+      },
+      "errors": []
+    },
+    {
+      "name": "desktop-light",
+      "w": 900,
+      "h": 640,
+      "theme": "light",
+      "initial": {
+        "transcriptTab": {
+          "x": 322.9999084472656,
+          "y": 48,
+          "width": 70.00006103515625,
+          "height": 44
+        },
+        "wordsTab": {
+          "x": 392.9999694824219,
+          "y": 48,
+          "width": 70.00006103515625,
+          "height": 44
+        },
+        "grammarTab": {
+          "x": 463.0000305175781,
+          "y": 48,
+          "width": 70.00006103515625,
+          "height": 44
+        },
+        "transcript": {
+          "x": 0,
+          "y": 92,
+          "width": 900,
+          "height": 457
+        },
+        "activeCue": {
+          "x": 12,
+          "y": 202,
+          "width": 876,
+          "height": 106
+        },
+        "badge": {
+          "x": 780,
+          "y": 204,
+          "width": 56,
+          "height": 44
+        },
+        "player": {
+          "x": 0,
+          "y": 550,
+          "width": 900,
+          "height": 90
+        },
+        "primaryPlay": {
+          "x": 428,
+          "y": 594,
+          "width": 44,
+          "height": 44
+        },
+        "options": {
+          "x": 516,
+          "y": 594,
+          "width": 44,
+          "height": 44
+        },
+        "language": {
+          "x": 808,
+          "y": 2,
+          "width": 44,
+          "height": 44
+        },
+        "playing": false,
+        "positionMs": 62000
+      },
+      "opts": {
+        "transcriptTab": {
+          "x": 322.9999084472656,
+          "y": 48,
+          "width": 70.00006103515625,
+          "height": 44
+        },
+        "wordsTab": {
+          "x": 392.9999694824219,
+          "y": 48,
+          "width": 70.00006103515625,
+          "height": 44
+        },
+        "grammarTab": {
+          "x": 463.0000305175781,
+          "y": 48,
+          "width": 70.00006103515625,
+          "height": 44
+        },
+        "transcript": {
+          "x": 0,
+          "y": 92,
+          "width": 900,
+          "height": 457
+        },
+        "activeCue": {
+          "x": 12,
+          "y": 202,
+          "width": 876,
+          "height": 106
+        },
+        "badge": {
+          "x": 780,
+          "y": 204,
+          "width": 56,
+          "height": 44
+        },
+        "player": {
+          "x": 0,
+          "y": 550,
+          "width": 900,
+          "height": 90
+        },
+        "primaryPlay": {
+          "x": 428,
+          "y": 594,
+          "width": 44,
+          "height": 44
+        },
+        "options": {
+          "x": 516,
+          "y": 594,
+          "width": 44,
+          "height": 44
+        },
+        "language": {
+          "x": 808,
+          "y": 2,
+          "width": 44,
+          "height": 44
+        },
+        "optionsSheet": {
+          "x": 146,
+          "y": 297,
+          "width": 608,
+          "height": 327
+        },
+        "closeOptions": {
+          "x": 146,
+          "y": 576,
+          "width": 608,
+          "height": 48
+        },
+        "playing": false,
+        "positionMs": 62000
+      },
+      "closed": {
+        "transcriptTab": {
+          "x": 322.9999084472656,
+          "y": 48,
+          "width": 70.00006103515625,
+          "height": 44
+        },
+        "wordsTab": {
+          "x": 392.9999694824219,
+          "y": 48,
+          "width": 70.00006103515625,
+          "height": 44
+        },
+        "grammarTab": {
+          "x": 463.0000305175781,
+          "y": 48,
+          "width": 70.00006103515625,
+          "height": 44
+        },
+        "transcript": {
+          "x": 0,
+          "y": 92,
+          "width": 900,
+          "height": 457
+        },
+        "activeCue": {
+          "x": 12,
+          "y": 202,
+          "width": 876,
+          "height": 106
+        },
+        "badge": {
+          "x": 780,
+          "y": 204,
+          "width": 56,
+          "height": 44
+        },
+        "player": {
+          "x": 0,
+          "y": 550,
+          "width": 900,
+          "height": 90
+        },
+        "primaryPlay": {
+          "x": 428,
+          "y": 594,
+          "width": 44,
+          "height": 44
+        },
+        "options": {
+          "x": 516,
+          "y": 594,
+          "width": 44,
+          "height": 44
+        },
+        "language": {
+          "x": 808,
+          "y": 2,
+          "width": 44,
+          "height": 44
+        },
+        "playing": false,
+        "positionMs": 62000
+      },
+      "errors": []
+    }
+  ]
+}

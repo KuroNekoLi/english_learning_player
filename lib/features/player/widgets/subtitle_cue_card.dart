@@ -81,7 +81,10 @@ final class SubtitleCueCard extends StatelessWidget {
     final background = active ? editorial.activeSubtitle : editorial.background;
     final count = cueItems.map((h) => h.itemId).toSet().length;
     final controlStyle = IconButton.styleFrom(
-      minimumSize: const Size(44, 44),
+      minimumSize: const Size(
+        ReadingWorkspaceSpacing.touch,
+        ReadingWorkspaceSpacing.touch,
+      ),
       tapTargetSize: MaterialTapTargetSize.shrinkWrap,
       padding: EdgeInsets.zero,
     );
@@ -104,10 +107,10 @@ final class SubtitleCueCard extends StatelessWidget {
           borderRadius: BorderRadius.circular(6),
           child: Padding(
             padding: EdgeInsets.fromLTRB(
-              8,
+              ReadingWorkspaceSpacing.card,
               style.spacing / 4,
-              8,
-              style.spacing / 2,
+              ReadingWorkspaceSpacing.card,
+              style.spacing / 2 + ReadingWorkspaceSpacing.micro,
             ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -130,7 +133,8 @@ final class SubtitleCueCard extends StatelessWidget {
                       child: Padding(
                         padding: const EdgeInsets.only(right: 2),
                         child: Text(
-                          active
+                          timeRange,
+                          semanticsLabel: active
                               ? '$timeRange · ${playing ? '播放中' : '已暫停'}'
                               : timeRange,
                           maxLines: 2,
@@ -147,72 +151,88 @@ final class SubtitleCueCard extends StatelessWidget {
                         ),
                       ),
                     ),
-                    if (onToggleTranslation != null)
-                      IconButton(
-                        tooltip: showChinese ? '隱藏本句翻譯' : '顯示本句翻譯',
-                        onPressed: onToggleTranslation,
-                        color: colors.onSurfaceVariant,
-                        style: controlStyle,
-                        iconSize: 18,
-                        icon: Icon(
-                          showChinese
-                              ? Icons.visibility_off_outlined
-                              : Icons.translate_rounded,
-                        ),
-                      ),
-                    if (showEnglish &&
-                        cueItems.isNotEmpty &&
-                        onLearningCueTap != null)
-                      Tooltip(
-                        message: '本句學習重點',
-                        child: InkWell(
-                          onTap: () => onLearningCueTap!(cueItems),
-                          child: ConstrainedBox(
-                            constraints: const BoxConstraints(
-                              minHeight: 44,
-                              minWidth: 52,
-                            ),
-                            child: Center(
-                              child: DecoratedBox(
-                                decoration: BoxDecoration(
-                                  color: colors.primary.withValues(alpha: .08),
-                                  borderRadius: BorderRadius.circular(6),
-                                ),
-                                child: Padding(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 6,
-                                    vertical: 4,
+                    SizedBox(
+                      width: ReadingWorkspaceSpacing.touch,
+                      height: ReadingWorkspaceSpacing.touch,
+                      child: onToggleTranslation != null
+                          ? IconButton(
+                              tooltip: showChinese ? '隱藏本句翻譯' : '顯示本句翻譯',
+                              onPressed: onToggleTranslation,
+                              color: colors.onSurfaceVariant,
+                              style: controlStyle,
+                              iconSize: 18,
+                              icon: Icon(
+                                showChinese
+                                    ? Icons.visibility_off_outlined
+                                    : Icons.translate_rounded,
+                              ),
+                            )
+                          : null,
+                    ),
+                    SizedBox(
+                      width: ReadingWorkspaceSpacing.badgeWidth,
+                      height: ReadingWorkspaceSpacing.touch,
+                      child:
+                          showEnglish &&
+                              cueItems.isNotEmpty &&
+                              onLearningCueTap != null
+                          ? Tooltip(
+                              message: '本句學習重點',
+                              child: InkWell(
+                                onTap: () => onLearningCueTap!(cueItems),
+                                child: ConstrainedBox(
+                                  constraints: const BoxConstraints(
+                                    minHeight: ReadingWorkspaceSpacing.touch,
                                   ),
-                                  child: Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      Icon(
-                                        Icons.auto_stories_outlined,
-                                        size: 16,
-                                        color: colors.primary,
+                                  child: Center(
+                                    child: DecoratedBox(
+                                      decoration: BoxDecoration(
+                                        color: colors.primary.withValues(
+                                          alpha: .08,
+                                        ),
+                                        borderRadius: BorderRadius.circular(6),
                                       ),
-                                      const SizedBox(width: 4),
-                                      Text(
-                                        '$count',
-                                        style: Theme.of(context)
-                                            .textTheme
-                                            .labelSmall
-                                            ?.copyWith(
-                                              color: colors.primary,
-                                              fontWeight: FontWeight.w500,
-                                            ),
+                                      child: Padding(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 6,
+                                          vertical: 4,
+                                        ),
+                                        child: FittedBox(
+                                          fit: BoxFit.scaleDown,
+                                          child: Row(
+                                            mainAxisSize: MainAxisSize.min,
+                                            children: [
+                                              Icon(
+                                                Icons.auto_stories_outlined,
+                                                size: 16,
+                                                color: colors.primary,
+                                              ),
+                                              const SizedBox(width: 4),
+                                              Text(
+                                                count > 99 ? '99+' : '$count',
+                                                style: Theme.of(context)
+                                                    .textTheme
+                                                    .labelSmall
+                                                    ?.copyWith(
+                                                      color: colors.primary,
+                                                      fontWeight:
+                                                          FontWeight.w500,
+                                                    ),
+                                              ),
+                                            ],
+                                          ),
+                                        ),
                                       ),
-                                    ],
+                                    ),
                                   ),
                                 ),
                               ),
-                            ),
-                          ),
-                        ),
-                      ),
+                            )
+                          : null,
+                    ),
                     SizedBox(
-                      width: 44,
-                      height: 44,
+                      width: ReadingWorkspaceSpacing.touch,
+                      height: ReadingWorkspaceSpacing.touch,
                       child: active
                           ? IconButton(
                               tooltip: bookmarked ? '移除收藏' : '收藏本句',
@@ -231,7 +251,9 @@ final class SubtitleCueCard extends StatelessWidget {
                   ],
                 ),
                 Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 4),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: ReadingWorkspaceSpacing.textInset,
+                  ),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
@@ -272,7 +294,9 @@ final class SubtitleCueCard extends StatelessWidget {
                           else
                             for (final translation in line.translations)
                               Padding(
-                                padding: const EdgeInsets.only(top: 4),
+                                padding: const EdgeInsets.only(
+                                  top: ReadingWorkspaceSpacing.translationGap,
+                                ),
                                 child: Text(
                                   translation.text
                                       .replaceAll(RegExp(r'\s+'), ' ')

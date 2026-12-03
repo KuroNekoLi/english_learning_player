@@ -80,3 +80,5 @@ WCAG 2.2 AA 作為色彩設計基準（不是已通過完整 WCAG 或 App Store 
 2026-12-03 WP-32.6.2：手機 V2.1 緊湊密度；44px 局部觸控目標、全寬正文、語言 segmented control、內嵌 icon + count、預設 compact player。保留原字型與色彩。見 [真實 Web fixture 截圖](agent/v2.1-visual-qa/index.html)。
 
 2026-12-03 WP-32.6.3：Level 2 使用可調高度的 modal sheet 與既有教材卡，避免改變字幕列高；Level 3 仍採可見 Tab。明暗主題及窄螢幕截圖見 [Web QA](agent/wp-32.6.3-visual-qa/index.html)。
+
+2026-12-03 WP-32.6.4：ReadingWorkspaceSpacing 為局部 density token，不改全域 Editorial baseline。正常字體雙層 Header 92px、transport 90px、字幕區 72.3%（393×660）。44px 局部觸控目標、固定字幕 metadata slots、語言 Dropdown、進階播放 Sheet、沉浸閱讀、Tab 自適應；完整 Android 48dp／WCAG／實機仍待驗。三輪截圖：[QA](agent/wp-32.6.4-workspace-qa/index.html)。

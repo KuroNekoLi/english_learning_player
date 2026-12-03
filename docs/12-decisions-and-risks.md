@@ -293,6 +293,12 @@
 - 原音/TTS 先停止再 resume；使用既有進度與 clip 防污染契約。Level 3 不預設隨播放捲動。無資料契約或 Firebase 變更。
 - Chromium 隔離 fixture 真實操作及 geometry PASS，不等於實體 iPhone Safari、Firebase 真實媒體、系統 TTS 或硬體媒體鍵驗收。參考 [QA](agent/wp-32.6.3-visual-qa/README.md)。
 
+### WP-32.6.4 決策 — 閱讀優先的局部間距與固定 transport
+- 語言偏好移到 AppBar，三主 Tab 不隱藏（除明確沉浸模式）；進階播放設定移至 overlay，保留精聽的必要 reveal/exit 控制。
+- 不以縮小字級、固定字幕列高或小於 44px 的主要觸控區換取高度；接受 90px transport 未達 84px 理想值，閱讀區實測 72.3%。局部 token 不重設全域 Editorial 48px。
+- 真實 Chromium fixture 不等於 iPhone 真機、原生 TTS 或完整無障礙驗收。獨立教材重構未提交，四項獨立 Golden 不符，不能宣告整套回歸 PASS；不得混合部署或提交未確認變更。
+- Mac 曾因磁碟不足中斷第三輪編譯，清理本專案超過三天的可再生 .dart_tool/flutter_build 子目錄後成功重試；未動原始碼、教材或 DB。詳見 [QA](agent/wp-32.6.4-workspace-qa/README.md)。
+
 ## 風險清單
 | 風險 | 嚴重度 | 失敗形態 | 降低方式 / 檢驗 |
 |---|---|---|---|

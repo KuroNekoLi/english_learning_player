@@ -109,3 +109,12 @@ bilingualShown
 - Level 3 預設不跟隨；保留整篇教材、聚焦解析及完整分類入口。精聽／遮蔽／中文-only 仍不可從字幕開啟 contextual 教材。
 - 帳號、英文/中文 track、索引及 documentId 必須仍有效；contextual UI 不使用 stale refresh data。Schema、Drift、Firebase、原始字幕及音訊引擎不變。
 - 視覺沿用 Editorial tokens；未改 V2.1 字幕／播放器正常配置或舊 Golden 基準。實際驗收及風險見 [交棒](agent/wp-32.6.3-visual-qa/README.md)。
+
+## 14. WP-32.6.4 Minimal Reading Workspace（V2.3）
+- AppBar 48px，正常字體下三主 Tab 與字幕設定共用 44px 第二列；字幕語言 Dropdown 移至標題列。大字體允許換行，精聽時全域語言切換禁用。
+- ReadingWorkspaceSpacing：page 12、card 8、正文額外 inset 4、翻譯間距 8、微間距 2、操作目標 44、教材欄 56。既有字級、行高、個人閱讀偏好保持。
+- 卡片時間列僅顯示時間，active/play/pause 仍由圖示、背景及 Semantics 表達；翻譯、教材、收藏欄位預留固定寬度，無對應功能時不顯示可操作元件。
+- 常駐播放器為固定精簡版，保留速度、進度、上一句、重播、播放/暫停、下一句；模式與精聽入口移至獨立 Modal Bottom Sheet，不增加 transcript 列高。精聽 reveal 及退出仍常駐必要控制。保留舊 compactPlayer 偏好序列化相容性，不再以該欄切換常駐播放器。
+- 沉浸閱讀由更多選項開啟，隱藏三 Tab 列但保留標題、語言、播放器及退出按鈕；明確操作才切換，原 transcript element 保留。
+- 393×660 正常字體：92+477+1+90 px，字幕區 72.3%；90px 保留兩列各 44px 觸控與 2px 底部留白，未達原 84px 理想目標。三輪實際 Chromium 截圖、設計審查與修正後停止視覺迭代。
+- Level 2 外框 spacing 統一；Level 3 共用 Header/transport，但開始工作前已存在獨立教材內部重構，未改其內容程式及 Golden。完整回歸的四項獨立教材 Golden 不符待該工作整合。見 [驗收](agent/wp-32.6.4-workspace-qa/README.md)。
