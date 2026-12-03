@@ -18,6 +18,7 @@ import '../data/firebase_learning_sync.dart';
 import '../data/firebase_standalone_subtitle_sync.dart';
 import 'cloud_material_download_service.dart';
 import 'cloud_sync_coordinator.dart';
+import 'in_flight_sync_pass.dart';
 
 final class FirebaseSyncRuntime {
   FirebaseSyncRuntime({
@@ -56,15 +57,6 @@ final class FirebaseSyncRuntime {
   final _downloadingSubtitleIds = <String>{};
   final _progressPasses = <String, Future<void>>{};
 
-  Future<void> _join(
-    Map<String, Future<void>> passes,
-    String id,
-    Future<void> Function() action,
-  ) {
-    return passes[id] ??= Future<void>.sync(action)
-        .whenComplete(() => passes.remove(id));
-  }
-
   Future<void> _downloadSubtitles(
     String id, {
     void Function()? onDownload,
@@ -74,7 +66,7 @@ final class FirebaseSyncRuntime {
       if (_downloadingSubtitleIds.contains(id)) onDownload();
     }
     try {
-      await _join(_subtitlePasses, id, () async {
+      await joinSyncPass(_subtitlePasses, id, () async {
         try {
           await subtitles.download(
             id,
@@ -101,11 +93,10 @@ final class FirebaseSyncRuntime {
   }
 
   Future<bool> _downloadLearning(String id) =>
-      _learningPasses[id] ??= _pullLearning(id)
-          .whenComplete(() => _learningPasses.remove(id));
+      joinSyncPass(_learningPasses, id, () => _pullLearning(id));
 
   Future<void> _downloadProgress(String id) =>
-      _join(_progressPasses, id, () => _pullProgress(id));
+      joinSyncPass(_progressPasses, id, () => _pullProgress(id));
 
   Future<bool> _canPrepare(String id) async {
     if (await repository.readCloudMaterial(id) == null ||
