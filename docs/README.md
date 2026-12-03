@@ -96,3 +96,5 @@
 - [WP-32.6.9 Predictive Playback & Startup Acceleration](agent/wp-32.6.9-predictive-playback/README.md)：清單預取、權限／預算／取消保護、Benchmark、Fast Start 檢查及實機 Gate。
 
 - [WP-32.6.10 Advanced Streaming & Buffer Optimization](agent/wp-32.6.10-advanced-streaming/README.md)：精確續播索引、Chunk／續播 Benchmark、預取觀測與待驗項目。
+
+- [WP-33 Incremental Cloud Sync](agent/wp-33-incremental-cloud-sync/README.md)：全量/增量同步架構稽核、基準、決策及安全遷移；進行中。

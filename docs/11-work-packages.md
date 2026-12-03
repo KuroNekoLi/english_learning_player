@@ -55,6 +55,7 @@
 | WP-32.7 | 外部批次生成 | 32.1,32.3 | CodePilot/CLI、manifest、驗證 | T-LC-07；私有素材不得 commit |
 | WP-32.8 | 個人化 | 32.6,32.7 | CEFR 排序、個人狀態、收藏遷移、schema v23（整合後） | T-LC-09 PASS、本機與 macOS 隔離驗收；learner state 跨裝置同步未實作 |
 | WP-32.8.1 | ChatGPT Learning Content Generation Kit | 32.7,32.8 | 可攜 JS/Python、Schema、Skill、Prompt、核准輸出 | T-LC-10 PASS；新對話實際素材試行待驗 |
+| WP-33 | Incremental Cloud Sync & Data Consistency Optimization | WP-08、WP-13、WP-28、WP-30、WP-32.3.1 | Full catalog baseline → 多方案比較/ADR → scoped cursor、delta/tombstone、priority hydration、adaptive scheduling、diagnostics → Emulator/Fake/SQLite benchmarks | 100–10,000 合成資料前後指標、跨裝置一致性/Rules/migration 回歸及四平台檢查；正式 Rules/Backfill/部署另行授權。見 [WP-33 交棒](agent/wp-33-incremental-cloud-sync/README.md)。目前只完成部分 WP-33.0 基線。 |
 | WP-32.9 | AI Backend（暫緩、待批准） | 32.7 | job queue、quota、consent、API secrets | T-LC-08；不自動部署 |
 | WP-32.10 | 品質 Benchmark | 32.6,32.7 | 跨平台回歸、內容人工審查 | T-LC-01～07；未驗項明列 |
 | WP-32.11 | 複習（P2） | 32.8,32.10 | 間隔複習、卡片 | 狀態遷移與離線 |

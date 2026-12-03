@@ -1,0 +1,18 @@
+# WP-33 — Test Report
+
+日期：2026-12-04（Asia/Taipei）
+
+## Baseline
+
+- `flutter test --no-pub --reporter expanded`: 612 passed、5 skipped、0 failed；已在 WP-33 harness 加入後重跑完成。
+- `flutter test --no-pub --reporter expanded tool/wp33_catalog_baseline_benchmark_test.dart`: PASS；3×每一規模的獨立 SQLite NativeDatabase integration。數值在 [BENCHMARK_BASELINE.md](BENCHMARK_BASELINE.md)。
+- `flutter test --no-pub --reporter expanded tool/wp33_sync_baseline_benchmark_test.dart`: PASS；production Runtime/REST path 由 in-process Fake responses 驅動，計數和範圍限制見 [BENCHMARK_BASELINE.md](BENCHMARK_BASELINE.md)。
+- `npm run test:firebase`: PASS；19 Node Rules/Functions/Storage tests 與 5 Flutter Emulator transport tests通過。Emulator only，未接正式 Firebase；執行時有 Drift 多 database warning（既有測試 harness）及 Firebase Emulator rules-engine Java deprecated Unsafe warning，均非失敗。
+- 首次 benchmark compile 因測試缺少 Drift `Variable` import 失敗，修正後重跑通過；這不是產品回歸。
+- `dart format --output=none --set-exit-if-changed .`: PASS，369 files、0 changed。
+- `flutter analyze --no-pub`: PASS，0 issues。
+- Web JS build、原生 build/device 未於本次 baseline 執行。
+
+## 最終驗收
+
+待最佳化實作後補入 Dart format、Flutter analyze、unit/widget/integration、Firebase Auth/Firestore/Storage Emulator、Rules、migration 及四平台相容性證據。未實測的平台不宣稱 PASS。

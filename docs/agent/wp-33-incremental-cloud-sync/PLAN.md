@@ -1,0 +1,18 @@
+# WP-33 執行計畫
+
+| 階段 | 狀態 | 退出條件 |
+|---|---|---|
+| WP-33.0 稽核與基線 | 完成（有量測限制） | 資料流、全套/Rules Emulator 基線、100–10,000 SQLite/Fake 基準已記錄；Emulator 規模化讀取成本、首播及 peak RSS 未量測，作為明確限制帶入後續 WP。 |
+| WP-33.1 架構研究 | 待基線完成 | A–F 比較有證據；選擇 ADR 說明子集合變更與外部發布相容。 |
+| WP-33.2 狀態與游標 | 待決策 | UID/Project/Owner/Entity/Protocol scope 正確；SQLite apply 成功後才推進 cursor；migration 測試保留資料。 |
+| WP-33.3 目錄增量 | 待決策 | 首次全量、後續 delta、更新/刪除/回補；無改動不重寫目錄；CodePilot 發布可觀察。 |
+| WP-33.4 Hydration | 待決策 | 變更辨識與內容雜湊快取；字幕全文搜尋、離線/原音定位不退化。 |
+| WP-33.5 排程 | 待決策 | Outbox/啟動/resume/網路恢復觸發、退避與單一 flight；低頻 reconciliation。 |
+| WP-33.6 一致性 | 待決策 | failure matrix、帳號切換和舊客戶端測試通過；進度衝突沿既有 ADR。 |
+| WP-33.7 診斷 | 待決策 | 擴充既有匿名診斷，Release 不顯示敏感 debug 訊息。 |
+| WP-33.8 回歸與效能 | 待決策 | 100–10,000 合成量級 Fake 與 Emulator 分開報告；回歸和跨平台靜態/建置檢查完成。 |
+| WP-33.9 遷移與審查 | 待決策 | Feature flag/fallback/backfill/index/rollback 設計；正式雲端動作保留人工授權。 |
+
+## 工作規則
+
+先完成 WP-33.0 baseline，再批准技術方向與資料契約，最後依賴順序逐步實作。每個獨立完成的 WP 更新證據並以 Conventional Commit（繁體中文摘要）提交；不 push、不部署。規格衝突記入 `docs/12-decisions-and-risks.md`，不自行擴大產品範圍。
