@@ -39,6 +39,27 @@ class SummaryTest(unittest.TestCase):
         self.assertEqual(result["observedReadyStartupHits"], 1)
         self.assertEqual(result["successfulStartupTraces"], 1)
 
+    def test_prefetch_observation_lifecycle_and_late_response(self):
+        rows = [
+            {"trace": "p", "event": "prewarm_begin"},
+            {"trace": "p", "event": "prewarm_end", "outcome": "cancelled", "chargedBytes": 262144},
+            {"trace": "p", "event": "prewarm_origin_received", "bytes": 262144},
+            {"trace": "o1", "event": "prefetch_observation", "outcome": "stored", "bytes": 262144},
+            {"trace": "o1", "event": "prefetch_observation", "outcome": "consumed", "bytes": 262144},
+            {"trace": "o2", "event": "prefetch_observation", "outcome": "stored", "bytes": 100},
+            {"trace": "o2", "event": "prefetch_observation", "outcome": "window_closed_unobserved", "bytes": 100},
+            {"trace": "o3", "event": "prefetch_observation", "outcome": "stored", "bytes": 200},
+            {"trace": "o4", "event": "prefetch_observation", "outcome": "scope_revoked", "bytes": 50},
+        ]
+        result = summarize(map(json.dumps, rows))["prewarm"]
+        self.assertEqual(result["validatedOriginResponseBytes"], 262144)
+        observed = result["observations"]
+        self.assertEqual(observed["consumedBytes"], 262144)
+        self.assertEqual(observed["window_closed_unobservedBytes"], 100)
+        self.assertEqual(observed["still_unobservedBytes"], 200)
+        self.assertEqual(observed["missingStoredEvent"], 1)
+        self.assertNotIn("wastedBytes", observed)
+
     def test_no_origin_is_not_claimed_as_warm(self):
         rows = [
             {"trace": "a", "event": "startup_begin", "platform": "iOS"},

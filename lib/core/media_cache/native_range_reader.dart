@@ -48,6 +48,7 @@ final class NativeRangeReader {
     RangeCancellation? cancellation,
     bool speculative = false,
     void Function(int index)? onCacheHit,
+    void Function(int bytes)? onOriginReceived,
   }) {
     if (_closed) throw StateError('Range reader closed');
     if (start < 0 ||
@@ -82,6 +83,7 @@ final class NativeRangeReader {
             beforeFetch,
             speculative,
             onCacheHit,
+            onOriginReceived,
           );
           token.check();
           await manager.validateLease(lease);
@@ -122,6 +124,7 @@ final class NativeRangeReader {
     OriginBudgetGate? beforeFetch,
     bool speculative,
     void Function(int index)? onCacheHit,
+    void Function(int bytes)? onOriginReceived,
   ) async {
     Uint8List? cached;
     try {
@@ -151,6 +154,8 @@ final class NativeRangeReader {
     final current = flight;
     current.consumers[token] = lease;
     if (beforeFetch != null) current.gates[token] = beforeFetch;
+    // Attach the observation to the flight, not a mutable global counter.
+    current.onOriginReceived ??= onOriginReceived;
     // Attach error handling before allowing a queued flight to start.
     final result = Future.any<Uint8List>([
       current.result.future,
@@ -237,6 +242,7 @@ final class NativeRangeReader {
       originRequests++;
       final bytes = await fetcher.fetch(lease.descriptor, start, end, f.cancel);
       originBytes += bytes.length;
+      f.onOriginReceived?.call(bytes.length);
       f.cancel.check();
       lease = _consumer(f);
       await manager.validateLease(lease);
@@ -294,4 +300,5 @@ final class _Flight {
   final result = Completer<Uint8List>();
   final consumers = <RangeCancellation, CacheLease>{};
   final gates = <RangeCancellation, OriginBudgetGate>{};
+  void Function(int bytes)? onOriginReceived;
 }

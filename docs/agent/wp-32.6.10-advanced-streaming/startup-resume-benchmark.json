@@ -1,0 +1,62 @@
+{
+  "samples": 12,
+  "resumeMs": 89000,
+  "sampleOffset": 2339359,
+  "chunkStart": 2097152,
+  "chunkBytes": 262144,
+  "prefixAlreadyCached": true,
+  "perRequestMs": 25,
+  "newConnectionMs": 35,
+  "metrics": {
+    "prefix_prewarm_ms": {
+      "n": 12,
+      "median": 9.6425,
+      "p95": 18.142
+    },
+    "prefix_open_to_resume_chunk_ms": {
+      "n": 12,
+      "median": 95.6765,
+      "p95": 133.488
+    },
+    "prefix_foreground_requests": {
+      "n": 12,
+      "median": 1.0,
+      "p95": 1.0
+    },
+    "prefix_total_requests": {
+      "n": 12,
+      "median": 1.0,
+      "p95": 1.0
+    },
+    "prefix_total_origin_bytes": {
+      "n": 12,
+      "median": 262144.0,
+      "p95": 262144.0
+    },
+    "resume_prewarm_ms": {
+      "n": 12,
+      "median": 107.81299999999999,
+      "p95": 139.451
+    },
+    "resume_open_to_resume_chunk_ms": {
+      "n": 12,
+      "median": 26.509500000000003,
+      "p95": 45.981
+    },
+    "resume_foreground_requests": {
+      "n": 12,
+      "median": 0.0,
+      "p95": 0.0
+    },
+    "resume_total_requests": {
+      "n": 12,
+      "median": 1.0,
+      "p95": 1.0
+    },
+    "resume_total_origin_bytes": {
+      "n": 12,
+      "median": 262144.0,
+      "p95": 262144.0
+    }
+  }
+}

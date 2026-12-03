@@ -1,0 +1,70 @@
+{
+  "samples": 12,
+  "firstRequestedBytes": 65536,
+  "windowBytes": 1048576,
+  "simulatedBytesPerSecond": 1048576,
+  "perRequestDelayMs": 25,
+  "newSocketDelayMs": 35,
+  "metrics": {
+    "128_first64k_ms": {
+      "n": 12,
+      "median": 199.2705,
+      "p95": 237.417
+    },
+    "128_first64k_origin_bytes": {
+      "n": 12,
+      "median": 131072.0,
+      "p95": 131072.0
+    },
+    "128_window_ms": {
+      "n": 12,
+      "median": 1353.4645,
+      "p95": 1405.974
+    },
+    "128_window_requests": {
+      "n": 12,
+      "median": 8.0,
+      "p95": 8.0
+    },
+    "256_first64k_ms": {
+      "n": 12,
+      "median": 327.493,
+      "p95": 334.39
+    },
+    "256_first64k_origin_bytes": {
+      "n": 12,
+      "median": 262144.0,
+      "p95": 262144.0
+    },
+    "256_window_ms": {
+      "n": 12,
+      "median": 1223.8215,
+      "p95": 1259.729
+    },
+    "256_window_requests": {
+      "n": 12,
+      "median": 4.0,
+      "p95": 4.0
+    },
+    "512_first64k_ms": {
+      "n": 12,
+      "median": 583.1510000000001,
+      "p95": 592.214
+    },
+    "512_first64k_origin_bytes": {
+      "n": 12,
+      "median": 524288.0,
+      "p95": 524288.0
+    },
+    "512_window_ms": {
+      "n": 12,
+      "median": 1157.473,
+      "p95": 1175.87
+    },
+    "512_window_requests": {
+      "n": 12,
+      "median": 2.0,
+      "p95": 2.0
+    }
+  }
+}

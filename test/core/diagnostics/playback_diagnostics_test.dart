@@ -80,6 +80,40 @@ void main() {
     },
   );
 
+  test('late prewarm response retains original anonymous trace', () async {
+    final first = PlaybackDiagnostics.beginPrewarm()!;
+    first.event('prewarm_begin');
+    first.event('prewarm_end', {'outcome': 'cancelled'});
+    first.close();
+    final next = PlaybackDiagnostics.beginPrewarm()!;
+    next.event('prewarm_begin');
+    PlaybackDiagnostics.prewarmOriginReceived(first.id, 262144);
+    PlaybackDiagnostics.prefetchObservation(
+      'observation-fixture',
+      'stored',
+      262144,
+    );
+    PlaybackDiagnostics.prefetchObservation(
+      'observation-fixture',
+      'consumed',
+      262144,
+    );
+    next.close();
+    final data = rows(await journal.export());
+    final received = data.singleWhere(
+      (r) => r['event'] == 'prewarm_origin_received',
+    );
+    expect(received['trace'], first.id);
+    expect(received['bytes'], 262144);
+    expect(
+      data
+          .where((r) => r['event'] == 'prefetch_observation')
+          .map((r) => r['outcome']),
+      ['stored', 'consumed'],
+    );
+    expect(received.containsKey('materialId'), isFalse);
+  });
+
   test('journal survives restart, trims seven-day retention and row limit', () async {
     store.content =
         '${jsonEncode({'utc': '2026-11-20T00:00:00Z', 'event': 'expired'})}\ninvalid';

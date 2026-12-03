@@ -8,6 +8,7 @@ import '../../core/db/account_database_providers.dart';
 import '../../core/diagnostics/playback_diagnostics.dart';
 import '../../core/media_cache/media_cache_playback_gateway.dart';
 import '../sync/firebase_sync_dependencies.dart';
+import '../progress/progress_dependencies.dart';
 import 'services/playback_prewarm_coordinator.dart';
 
 /// Conservative interface-type heuristic, not a guarantee of unmetered data.
@@ -34,6 +35,7 @@ final playbackPrewarmProvider = Provider<PlaybackPrewarmCoordinator?>((ref) {
   final coordinator = PlaybackPrewarmCoordinator(
     isAllowed: () => current() && !gateway.hasActiveSource(scope.ownerId),
     prepare: (material, cancellation, reserve) async {
+      final attemptId = kDebugMode ? diagnostic?.id : null;
       final epoch = gateway.generation(scope.ownerId);
       bool active() =>
           current() &&
@@ -64,6 +66,16 @@ final playbackPrewarmProvider = Provider<PlaybackPrewarmCoordinator?>((ref) {
       }
       // The foreground still obtains a fresh server-authorized descriptor;
       // only verified cache chunks and idle HTTP connections are reused.
+      int? resume;
+      if (material.audioSha256 == descriptor.sha256) {
+        try {
+          final repository = await ref.read(progressRepositoryProvider.future);
+          if (active()) resume = await repository.resumePosition(material.id);
+        } catch (_) {
+          /* Optional local resume hint. */
+        }
+      }
+      if (!active() || !allowed) return 0;
       return cache.prefetchFirstChunk(
         descriptor,
         isCurrent: (d) async =>
@@ -73,6 +85,11 @@ final playbackPrewarmProvider = Provider<PlaybackPrewarmCoordinator?>((ref) {
             active() &&
             allowed,
         cancellation: cancellation,
+        resumePositionMs: resume,
+        onOriginReceived: kDebugMode && attemptId != null
+            ? (bytes) =>
+                  PlaybackDiagnostics.prewarmOriginReceived(attemptId, bytes)
+            : null,
         reserve: (bytes) => allowed && active() && reserve(bytes),
       );
     },

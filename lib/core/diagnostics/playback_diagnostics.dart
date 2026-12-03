@@ -182,6 +182,33 @@ final class PlaybackDiagnostics {
     );
   }
 
+  /// A response may finish after cancellation closes the attempt's trace.
+  /// Keep its original anonymous attempt identity instead of attributing it
+  /// to whichever candidate runs next.
+  static void prewarmOriginReceived(String attemptId, int bytes) {
+    if (!kDebugMode) return;
+    _debugJournal.add({
+      'trace': attemptId,
+      'event': 'prewarm_origin_received',
+      'bytes': bytes,
+    });
+  }
+
+  /// Anonymous, bounded prefetch observation; no cache key or media identity.
+  static void prefetchObservation(
+    String observation,
+    String outcome,
+    int bytes,
+  ) {
+    if (!kDebugMode) return;
+    _debugJournal.add({
+      'trace': 'prefetch-$observation',
+      'event': 'prefetch_observation',
+      'outcome': outcome,
+      'bytes': bytes,
+    });
+  }
+
   /// Capture at entry; do not look up a later generation after awaiting.
   static PlaybackTrace? startupFor(String materialId) =>
       kDebugMode ? _startupActive[materialId] : null;

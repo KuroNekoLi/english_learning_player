@@ -16,6 +16,7 @@ final class NativeCachedPlayback implements MediaByteSource {
     required this.refresh,
     required this.onUnsupported,
     this.onCacheHit,
+    this.onOriginChunk,
     DateTime Function()? now,
   }) : _lease = lease,
        _now = now ?? DateTime.now {
@@ -28,6 +29,7 @@ final class NativeCachedPlayback implements MediaByteSource {
   refresh;
   final void Function() onUnsupported;
   final void Function(int index)? onCacheHit;
+  final void Function(int index)? onOriginChunk;
   final DateTime Function() _now;
   CacheLease _lease;
   final _leases = <CacheLease>{};
@@ -140,7 +142,8 @@ final class NativeCachedPlayback implements MediaByteSource {
       await _guard();
       cancellation?.check();
       final chunk = cache.manager.chunkBytes;
-      final end = ((offset ~/ chunk + 1) * chunk).clamp(offset, endExclusive);
+      final index = offset ~/ chunk;
+      final end = ((index + 1) * chunk).clamp(offset, endExclusive);
       var lease = _lease;
       if (!lease.descriptor.expiresAt.isAfter(
         _now().add(const Duration(seconds: 10)),
@@ -157,6 +160,9 @@ final class NativeCachedPlayback implements MediaByteSource {
             end,
             cancellation: cancellation,
             onCacheHit: onCacheHit == null ? null : (index) => cacheHit = index,
+            onOriginReceived: onOriginChunk == null
+                ? null
+                : (_) => onOriginChunk!(index),
             beforeFetch: originBudget == null
                 ? null
                 : (bytes, cancellation) => originBudget!.acquire(

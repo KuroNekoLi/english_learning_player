@@ -14,6 +14,7 @@ import 'adaptive_prefetch_budget.dart';
 import 'remote_playback_descriptor.dart';
 import 'range_fetcher.dart';
 import 'cache_key.dart';
+import 'm4a_resume_index.dart';
 
 final class NativeCachePlaybackGateway
     implements MediaCachePlaybackGateway, PlaybackPrewarmGateway {
@@ -28,7 +29,9 @@ final class NativeCachePlaybackGateway
   final _epochs = <String, int>{};
   final _cleaning = <String, Future<void>>{};
   final _prewarming = <String, PrewarmCancellation>{};
-  final _prefetched = <CacheKey, ({DateTime at, int bytes})>{};
+  final _prefetched =
+      <(CacheKey, int), ({DateTime at, int bytes, String observation})>{};
+  int _observationSequence = 0;
 
   Future<NativeMediaCache> _instance() => _cache ??= _create();
 
@@ -52,6 +55,8 @@ final class NativeCachePlaybackGateway
     required Future<bool> Function(RemotePlaybackDescriptor) isCurrent,
     required PrewarmCancellation cancellation,
     required bool Function(int bytes) reserve,
+    int? resumePositionMs,
+    void Function(int bytes)? onOriginReceived,
   }) async {
     final profile = descriptor.profileId;
     if (_prewarming.containsKey(profile)) return 0;
@@ -81,11 +86,35 @@ final class NativeCachePlaybackGateway
       var charged = 0;
       var received = 0;
       try {
-        final end = descriptor.byteLength.clamp(0, cache.manager.chunkBytes);
+        // Use only a verified prefix of this exact authorized media version.
+        // Never fetch an index speculatively or estimate bytes from duration.
+        final chunkBytes = cache.manager.chunkBytes;
+        var index = 0;
+        if (resumePositionMs != null &&
+            resumePositionMs > 0 &&
+            descriptor.mediaType == 'audio/mp4') {
+          try {
+            final prefix = await cache.manager.readChunk(lease, 0);
+            if (prefix != null && await guard(descriptor)) {
+              final offset = m4aResumeByteOffset(
+                prefix,
+                descriptor.byteLength,
+                resumePositionMs,
+              );
+              if (offset != null) index = offset ~/ chunkBytes;
+            }
+          } on FileSystemException {
+            // A missing/unreadable index is not required for playback.
+          }
+        }
+        if (!await guard(descriptor)) return charged;
+        final start = index * chunkBytes;
+        final end = (start + chunkBytes).clamp(start, descriptor.byteLength);
         await for (final bytes in cache.reader.readRange(
           lease,
-          0,
+          start,
           end,
+          onOriginReceived: onOriginReceived,
           cancellation: token,
           speculative: true,
           beforeFetch: (bytes, token) async {
@@ -106,14 +135,22 @@ final class NativeCachePlaybackGateway
         }
         if (kDebugMode &&
             charged > 0 &&
-            received == end &&
+            received == end - start &&
             await guard(descriptor)) {
-          final verified = await cache.manager.readChunk(lease, 0);
+          final verified = await cache.manager.readChunk(lease, index);
           if (verified != null && await guard(descriptor)) {
-            _prefetched[descriptor.key] = (
+            final observation =
+                '${DateTime.now().microsecondsSinceEpoch}-${++_observationSequence}';
+            final key = (descriptor.key, index);
+            final previous = _prefetched.remove(key);
+            if (previous != null) _observe(previous, 'superseded');
+            final record = (
               at: DateTime.now(),
               bytes: verified.length,
+              observation: observation,
             );
+            _prefetched[key] = record;
+            _observe(record, 'stored');
             _prunePrefetched();
           }
         }
@@ -129,12 +166,30 @@ final class NativeCachePlaybackGateway
     }
   }
 
+  void _observe(
+    ({DateTime at, int bytes, String observation}) record,
+    String outcome,
+  ) {
+    if (kDebugMode) {
+      PlaybackDiagnostics.prefetchObservation(
+        record.observation,
+        outcome,
+        record.bytes,
+      );
+    }
+  }
+
   void _prunePrefetched() {
     if (!kDebugMode) return;
     final cutoff = DateTime.now().subtract(const Duration(minutes: 10));
-    _prefetched.removeWhere((_, item) => item.at.isBefore(cutoff));
+    for (final entry in _prefetched.entries.toList()) {
+      if (entry.value.at.isBefore(cutoff)) {
+        _prefetched.remove(entry.key);
+        _observe(entry.value, 'window_closed_unobserved');
+      }
+    }
     while (_prefetched.length > 32) {
-      _prefetched.remove(_prefetched.keys.first);
+      _observe(_prefetched.remove(_prefetched.keys.first)!, 'tracking_limit');
     }
   }
 
@@ -217,12 +272,19 @@ final class NativeCachePlaybackGateway
         isCurrent: guard,
         refresh: refresh,
         onUnsupported: () => _unsupported.add(key),
+        onOriginChunk: kDebugMode
+            ? (index) {
+                _prunePrefetched();
+                final previous = _prefetched.remove((descriptor.key, index));
+                if (previous != null) _observe(previous, 'origin_refetched');
+              }
+            : null,
         onCacheHit: kDebugMode
             ? (index) {
-                if (index != 0) return;
                 _prunePrefetched();
-                final prepared = _prefetched.remove(descriptor.key);
+                final prepared = _prefetched.remove((descriptor.key, index));
                 if (prepared != null) {
+                  _observe(prepared, 'consumed');
                   trace?.event('startup_prefetch_hit', {
                     'chunkBytes': prepared.bytes,
                   });
@@ -325,9 +387,12 @@ final class NativeCachePlaybackGateway
   Future<void> revokeProfile(String profileId) {
     _prewarming[profileId]?.cancel();
     if (kDebugMode) {
-      _prefetched.removeWhere(
-        (key, _) => key.scope == CacheKey.scopeFor(profileId),
-      );
+      for (final entry in _prefetched.entries.toList()) {
+        if (entry.key.$1.scope == CacheKey.scopeFor(profileId)) {
+          _prefetched.remove(entry.key);
+          _observe(entry.value, 'scope_revoked');
+        }
+      }
     }
     _epochs[profileId] = (_epochs[profileId] ?? 0) + 1;
     _direct.removeWhere((_, profile) => profile == profileId);

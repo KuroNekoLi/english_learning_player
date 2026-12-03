@@ -33,12 +33,38 @@ def summarize(lines):
     excluded = collections.Counter()
     prewarm = collections.Counter()
     prewarm_durations = []
+    observation = collections.Counter()
     startup_hits = 0
     successful_startups = 0
     for rows in traces.values():
+        records = [r for r in rows if r.get("event") == "prefetch_observation"]
+        if records:
+            stored = next((r for r in records if r.get("outcome") == "stored"), None)
+            if stored is None:
+                observation["missingStoredEvent"] += 1
+                continue
+            size = stored.get("bytes")
+            if type(size) is not int or not 0 < size <= 256 * 1024:
+                observation["invalidStoredEvent"] += 1
+                continue
+            observation["storedChunks"] += 1
+            observation["storedBytes"] += size
+            terminal = next((r for r in records if r.get("outcome") in (
+                "consumed", "window_closed_unobserved", "scope_revoked",
+                "tracking_limit", "superseded", "origin_refetched")), None)
+            outcome = terminal["outcome"] if terminal else "still_unobserved"
+            observation[outcome + "Chunks"] += 1
+            observation[outcome + "Bytes"] += size
+            continue
         prewarm_begin = any(r.get("event") == "prewarm_begin" for r in rows)
         if prewarm_begin:
             prewarm["attempts"] += 1
+            for row in rows:
+                size = row.get("bytes")
+                if (row.get("event") == "prewarm_origin_received" and
+                        type(size) is int and 0 < size <= 256 * 1024):
+                    prewarm["validatedOriginResponseBytes"] += size
+                    prewarm["validatedOriginResponses"] += 1
             end = next((r for r in rows if r.get("event") == "prewarm_end"), None)
             if end is None:
                 prewarm["incomplete"] += 1
@@ -119,7 +145,8 @@ def summarize(lines):
             "prewarm": {**dict(prewarm), "observedReadyStartupHits": startup_hits,
                         "successfulStartupTraces": successful_startups,
                         "attemptDuration": stats(prewarm_durations) if prewarm_durations else None,
-                        "note": "Charged bytes are reserved attempts, not actual transfer or wasted bytes. Hits are observed before ready; no true consumption rate is claimed."},
+                        "observations": dict(observation),
+                        "note": "Charged bytes are reservations; validated origin response bytes exclude partial/failed bodies and wire overhead. Observed consumption means authorized cache read, not audible output. Unobserved chunks (including closed windows) are not proven wasted bytes."},
             "unfinishedStages": dict(unfinished), "malformedRows": malformed}
 
 

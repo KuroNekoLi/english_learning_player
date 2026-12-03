@@ -27,11 +27,16 @@ abstract interface class MediaCachePlaybackGateway {
 /// Optional capability; direct streaming and Web do not implement it.
 abstract interface class PlaybackPrewarmGateway {
   Future<void> initializeCache();
+
+  /// One bounded chunk: resume hint if an authorized cached index supports
+  /// it; otherwise chunk zero. Return reserved bytes, not network bytes.
   Future<int> prefetchFirstChunk(
     RemotePlaybackDescriptor descriptor, {
     required Future<bool> Function(RemotePlaybackDescriptor) isCurrent,
     required PrewarmCancellation cancellation,
     required bool Function(int bytes) reserve,
+    int? resumePositionMs,
+    void Function(int bytes)? onOriginReceived,
   });
 }
 
