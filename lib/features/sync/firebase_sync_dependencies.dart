@@ -26,6 +26,7 @@ import 'services/cloud_material_download_service.dart';
 import 'services/cloud_sync_coordinator.dart';
 import 'services/firebase_sync_runtime.dart';
 import 'sync_preference.dart';
+import 'data/sync_diagnostics.dart';
 
 export 'services/firebase_sync_runtime.dart';
 
@@ -119,6 +120,7 @@ final firebaseSyncRuntimeProvider = FutureProvider<FirebaseSyncRuntime?>((
     uid: account.cloudUid,
     scopeId: account.ownerId,
     isReadOnly: session.isReadOnly,
+    diagnostics: SyncDiagnosticsStore(account, db),
     hasDueMedia: (now) async =>
         await outbox.hasDueMedia(now) || await library.hasDue(now),
     library: library,

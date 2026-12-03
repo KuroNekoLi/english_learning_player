@@ -6,15 +6,19 @@ final class SyncActivityBanner extends StatelessWidget {
     super.key,
     required this.syncing,
     required this.downloading,
+    this.phaseLabel,
   });
 
   final bool syncing;
   final bool downloading;
+  final String? phaseLabel;
 
   @override
   Widget build(BuildContext context) {
     if (!syncing && !downloading) return const SizedBox.shrink();
-    final message = syncing ? '教材同步中…' : '教材下載中…';
+    final message = syncing
+        ? (phaseLabel == null ? '教材同步中…' : '$phaseLabel…')
+        : '教材下載中…';
     return Semantics(
       liveRegion: true,
       label: message,

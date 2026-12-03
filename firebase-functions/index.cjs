@@ -84,6 +84,7 @@ function parse(uid, data) {
 exports.syncProgress = onCall({
   region: process.env.ELP_PROGRESS_REGION || 'us-central1',
   timeoutSeconds: 30,
+  invoker: 'public',
 }, async (request) => {
   const uid = request.auth?.uid;
   if (!uid) throw new HttpsError('unauthenticated', 'Sign in to sync progress.');

@@ -13,6 +13,7 @@ import '../progress/domain/progress_models.dart';
 import 'firebase_sync_view_model.dart';
 import 'sync_preference.dart';
 import 'widgets/sync_consent_controls.dart';
+import 'widgets/sync_diagnostics_panel.dart';
 import 'widgets/cloud_material_entry.dart';
 import 'widgets/progress_conflict_dialog.dart';
 
@@ -75,7 +76,7 @@ final class _FirebaseSyncPanelState extends ConsumerState<FirebaseSyncPanel> {
     final endpoint = ref.watch(firebaseEndpointProvider);
     final platform = ref.watch(socialSignInProvider);
     final uid = state.uid;
-    final syncBusy = sync.busy || sync.isDownloading;
+    final syncBusy = sync.busy || sync.isDownloading || sync.phase != null;
     final key =
         uid != null && endpoint != null && endpoint.isMediaSyncConfigured
         ? (uid: uid, project: endpoint.project)
@@ -93,9 +94,11 @@ final class _FirebaseSyncPanelState extends ConsumerState<FirebaseSyncPanel> {
           padding: const EdgeInsets.all(16),
           children: [
             const ThemeModeTile(),
-            if (sync.busy) const LinearProgressIndicator(),
-            if (sync.status case final message?)
-              Semantics(liveRegion: true, child: Text(message)),
+            if (sync.busy && sync.phase == null)
+              const LinearProgressIndicator(),
+            if (!consent)
+              if (sync.status case final message?)
+                Semantics(liveRegion: true, child: Text(message)),
             if (state.uid == null) ...[
               AccountSignInView(
                 configuredProviders: {
@@ -148,6 +151,8 @@ final class _FirebaseSyncPanelState extends ConsumerState<FirebaseSyncPanel> {
               else
                 const Text('教材同步尚未設定。'),
             ],
+            if (consent)
+              SyncDiagnosticsPanel(state: sync, readOnly: state.readOnly),
             if (consent)
               for (final material in sync.materials.where(
                 (item) =>

@@ -236,6 +236,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
               SyncActivityBanner(
                 syncing: syncState.syncing,
                 downloading: syncState.isDownloading,
+                phaseLabel: syncState.phase?.label,
               ),
               Expanded(
                 child: LibraryMaterialList(

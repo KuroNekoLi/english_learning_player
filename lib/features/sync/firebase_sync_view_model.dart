@@ -9,6 +9,7 @@ import '../progress/domain/progress_models.dart';
 import '../player/playback_history_provider.dart';
 import '../player/recent_playback_provider.dart';
 import 'firebase_sync_dependencies.dart';
+import 'data/sync_diagnostics.dart';
 import 'services/cloud_sync_coordinator.dart';
 import 'sync_preference.dart';
 
@@ -22,6 +23,12 @@ final class FirebaseSyncViewState {
     this.busy = false,
     this.syncing = false,
     this.status,
+    this.phase,
+    this.queue,
+    this.diagnosticsUnavailable = false,
+    this.diagnosticIssue,
+    this.hydrated = 0,
+    this.catalogTotal = 0,
     this.materials = const [],
     this.conflicts = const {},
     this.downloadProgress = const {},
@@ -30,6 +37,12 @@ final class FirebaseSyncViewState {
   final bool busy;
   final bool syncing;
   final String? status;
+  final SyncPhase? phase;
+  final SyncQueueSnapshot? queue;
+  final bool diagnosticsUnavailable;
+  final String? diagnosticIssue;
+  final int hydrated;
+  final int catalogTotal;
   final List<CloudMaterialMetadata> materials;
   final Map<String, List<ProgressCandidate>> conflicts;
   final Map<String, CloudDownloadProgress> downloadProgress;
@@ -45,6 +58,15 @@ final class FirebaseSyncViewState {
     bool? syncing,
     String? status,
     bool clearStatus = false,
+    SyncPhase? phase,
+    bool clearPhase = false,
+    SyncQueueSnapshot? queue,
+    bool clearQueue = false,
+    bool? diagnosticsUnavailable,
+    String? diagnosticIssue,
+    bool clearDiagnosticIssue = false,
+    int? hydrated,
+    int? catalogTotal,
     List<CloudMaterialMetadata>? materials,
     Map<String, List<ProgressCandidate>>? conflicts,
     Map<String, CloudDownloadProgress>? downloadProgress,
@@ -52,6 +74,15 @@ final class FirebaseSyncViewState {
     busy: busy ?? this.busy,
     syncing: syncing ?? this.syncing,
     status: clearStatus ? null : status ?? this.status,
+    phase: clearPhase ? null : phase ?? this.phase,
+    queue: clearQueue ? null : queue ?? this.queue,
+    diagnosticsUnavailable:
+        diagnosticsUnavailable ?? this.diagnosticsUnavailable,
+    diagnosticIssue: clearDiagnosticIssue
+        ? null
+        : diagnosticIssue ?? this.diagnosticIssue,
+    hydrated: hydrated ?? this.hydrated,
+    catalogTotal: catalogTotal ?? this.catalogTotal,
     materials: materials ?? this.materials,
     conflicts: conflicts ?? this.conflicts,
     downloadProgress: downloadProgress ?? this.downloadProgress,
@@ -63,32 +94,121 @@ final class FirebaseSyncViewModel extends Notifier<FirebaseSyncViewState> {
   FirebaseSyncViewState build() {
     ref.watch(accountScopeProvider);
     _retryAfter = null;
+    _activePass = null;
     return const FirebaseSyncViewState();
   }
 
   DateTime? _retryAfter;
+  Object? _activePass;
   final Set<String> _activeDownloads = {};
 
-  Future<void> syncAutomatically({required bool refreshCatalog}) async {
-    if (state.busy || (_retryAfter?.isAfter(DateTime.now()) ?? false)) return;
-    final owner = ref.read(accountScopeProvider).ownerId;
+  bool _currentPass(String owner, Object pass) =>
+      ref.mounted &&
+      identical(_activePass, pass) &&
+      ref.read(accountScopeProvider).ownerId == owner;
+
+  void _phase(String owner, Object pass, SyncPhase phase) {
+    if (_currentPass(owner, pass)) {
+      state = state.copyWith(phase: phase);
+    }
+  }
+
+  Future<void> _observeQueue(
+    FirebaseSyncRuntime runtime,
+    String owner,
+    Object pass,
+  ) async {
+    final diagnostics = runtime.diagnostics;
+    if (diagnostics == null || !_currentPass(owner, pass)) return;
     try {
-      final runtime = await _runtime();
       if (!await _canPresent(runtime)) return;
+      final snapshot = await diagnostics.read(DateTime.now());
+      if (_currentPass(owner, pass) &&
+          await _canPresent(runtime) &&
+          _currentPass(owner, pass)) {
+        state = state.copyWith(queue: snapshot, diagnosticsUnavailable: false);
+      }
+    } catch (_) {
+      if (_currentPass(owner, pass)) {
+        state = state.copyWith(clearQueue: true, diagnosticsUnavailable: true);
+      }
+    }
+  }
+
+  void _recordIssue(String owner, Object pass, Object error) {
+    if (!_currentPass(owner, pass)) return;
+    final code = error is SyncFailure
+        ? safeSyncCode(error.code)
+        : 'unknown_sync_error';
+    state = state.copyWith(
+      diagnosticIssue: '${state.phase?.label ?? '同步'}：$code',
+    );
+  }
+
+  Future<void> _finishPass(
+    FirebaseSyncRuntime? runtime,
+    String owner,
+    Object pass,
+  ) async {
+    if (runtime != null) await _observeQueue(runtime, owner, pass);
+    if (!_currentPass(owner, pass)) return;
+    _activePass = null;
+    state = state.copyWith(
+      syncing: false,
+      clearPhase: true,
+      hydrated: 0,
+      catalogTotal: 0,
+    );
+  }
+
+  Future<void> syncAutomatically({required bool refreshCatalog}) async {
+    if (state.busy ||
+        _activePass != null ||
+        (_retryAfter?.isAfter(DateTime.now()) ?? false)) {
+      return;
+    }
+    final owner = ref.read(accountScopeProvider).ownerId;
+    final pass = _activePass = Object();
+    FirebaseSyncRuntime? runtime;
+    _phase(owner, pass, SyncPhase.preflight);
+    try {
+      final current = runtime = await _runtime();
+      if (!await _canPresent(current) || !_currentPass(owner, pass)) return;
+      if (state.queue == null) await _observeQueue(current, owner, pass);
+      if (!_currentPass(owner, pass)) return;
+      // Quiet background polls need not block the account screen. The actual
+      // stage is still visible in the diagnostics panel while the pass runs.
+      _phase(owner, pass, SyncPhase.wordBank);
       final wordBankIssue = await _syncWordBank(
-        runtime,
+        current,
         refresh: refreshCatalog,
       );
-      if (!await _canPresent(runtime)) return;
+      if (!await _canPresent(current) || !_currentPass(owner, pass)) return;
       if (wordBankIssue != null && !state.busy) {
-        state = state.copyWith(status: wordBankIssue);
+        state = state.copyWith(
+          status: wordBankIssue,
+          diagnosticIssue: wordBankIssue,
+        );
       }
-      final due = await runtime.hasDueMedia(DateTime.now());
+      final due = await current.hasDueMedia(DateTime.now());
+      if (!_currentPass(owner, pass)) return;
       if (due) {
-        final result = await runtime.sync(mediaOnly: true);
-        if (!await _canPresent(runtime)) return;
+        _phase(owner, pass, SyncPhase.media);
+        state = state.copyWith(syncing: true);
+        final result = await current.sync(
+          mediaOnly: true,
+          onPhase: (phase) => _phase(owner, pass, phase),
+        );
+        if (!await _canPresent(current) || !_currentPass(owner, pass)) return;
         ref.invalidate(libraryViewModelProvider);
-        if (!state.busy) state = state.copyWith(status: _message(result));
+        if (!state.busy) {
+          state = state.copyWith(
+            status: _message(result, current.mediaResultPhase),
+            diagnosticIssue: current.mediaIssueCode == null
+                ? null
+                : '${current.mediaResultPhase.label}：${current.mediaIssueCode}',
+          );
+        }
         if (result == SyncRunResult.waitingForAuthentication ||
             result == SyncRunResult.waitingForConsent) {
           return;
@@ -98,47 +218,76 @@ final class FirebaseSyncViewModel extends Notifier<FirebaseSyncViewState> {
           if (!refreshCatalog) return;
         }
       }
-      final progressResult = await runtime.syncProgress();
-      if (!await _canPresent(runtime)) return;
+      _phase(owner, pass, SyncPhase.progress);
+      final progressResult = await current.syncProgress();
+      if (!await _canPresent(current) || !_currentPass(owner, pass)) return;
       if (progressResult != SyncRunResult.idle && !state.busy) {
-        state = state.copyWith(status: _message(progressResult));
+        state = state.copyWith(
+          status: _message(progressResult, SyncPhase.progress),
+        );
       }
       if (progressResult == SyncRunResult.waitingForAuthentication ||
           progressResult == SyncRunResult.waitingForConsent) {
         return;
       }
-      if (progressResult == SyncRunResult.retryScheduled ||
-          progressResult == SyncRunResult.needsAttention) {
-        if (!refreshCatalog) return;
-      }
       if (!refreshCatalog) return;
-      final catalog = await runtime.refresh(
-        onCatalog: () => _presentCatalog(runtime),
-      );
-      if (!await _canPresent(runtime) || state.busy) return;
-      _refreshLibrary();
-      state = state.copyWith(materials: List.unmodifiable(catalog));
-      for (final item in await runtime.repository.pendingOfflineDownloads()) {
-        if (!await _canPresent(runtime)) return;
-        await _downloadOne(runtime, item);
-      }
-      if (await _canPresent(runtime) &&
-          !state.busy &&
-          runtime.learningStatus != null) {
-        state = state.copyWith(status: runtime.learningStatus);
-      }
-    } catch (error) {
-      // A failed preflight does not claim a job, so pace the next automatic attempt.
-      if (!ref.mounted || ref.read(accountScopeProvider).ownerId != owner) {
+      await _observeQueue(current, owner, pass);
+      if (!_currentPass(owner, pass)) return;
+      state = state.copyWith(syncing: true);
+      final catalog = await _refreshCatalog(current, owner, pass);
+      if (!await _canPresent(current) ||
+          !_currentPass(owner, pass) ||
+          state.busy) {
         return;
       }
+      _refreshLibrary();
+      state = state.copyWith(materials: List.unmodifiable(catalog));
+      _phase(owner, pass, SyncPhase.offline);
+      for (final item in await current.repository.pendingOfflineDownloads()) {
+        if (!await _canPresent(current) || !_currentPass(owner, pass)) return;
+        await _downloadOne(current, item);
+      }
+      if (await _canPresent(current) &&
+          _currentPass(owner, pass) &&
+          !state.busy &&
+          current.learningStatus != null) {
+        state = state.copyWith(status: current.learningStatus);
+      }
+    } catch (error) {
+      if (!_currentPass(owner, pass)) return;
       _retryAfter = DateTime.now().add(const Duration(seconds: 30));
       if (!state.busy &&
-          error is SyncFailure &&
-          error.code != 'consent_required') {
-        state = state.copyWith(status: _failureMessage(error));
+          !(error is SyncFailure && error.code == 'consent_required')) {
+        _recordIssue(owner, pass, error);
+        state = state.copyWith(
+          status: error is SyncFailure
+              ? _failureMessage(error)
+              : '同步暫時失敗，已保留本機資料。',
+        );
       }
+    } finally {
+      await _finishPass(runtime, owner, pass);
     }
+  }
+
+  Future<List<CloudMaterialMetadata>> _refreshCatalog(
+    FirebaseSyncRuntime runtime,
+    String owner,
+    Object pass,
+  ) {
+    _phase(owner, pass, SyncPhase.catalog);
+    return runtime.refresh(
+      onCatalog: () => _presentCatalog(runtime),
+      onHydration: (done, total) {
+        if (_currentPass(owner, pass)) {
+          state = state.copyWith(
+            phase: SyncPhase.hydration,
+            hydrated: done,
+            catalogTotal: total,
+          );
+        }
+      },
+    );
   }
 
   Future<bool> _canPresent(FirebaseSyncRuntime runtime) async {
@@ -153,54 +302,95 @@ final class FirebaseSyncViewModel extends Notifier<FirebaseSyncViewState> {
     required String fallbackMessage,
   }) => _run(action, fallbackMessage: fallbackMessage);
 
-  void clear() => state = const FirebaseSyncViewState();
+  void clear() {
+    _activePass = null;
+    state = const FirebaseSyncViewState();
+  }
 
   void clearDownloadProgress() => state = state.copyWith(downloadProgress: {});
 
   Future<void> sync() async {
-    if (state.busy) return;
-    state = state.copyWith(syncing: true);
+    if (state.busy || _activePass != null) return;
+    final owner = ref.read(accountScopeProvider).ownerId;
+    final pass = _activePass = Object();
+    FirebaseSyncRuntime? runtime;
+    state = state.copyWith(
+      syncing: true,
+      phase: SyncPhase.preflight,
+      clearDiagnosticIssue: true,
+    );
     try {
       await _run(() async {
-        final runtime = await _runtime();
-        final wordBankIssue = await _syncWordBank(runtime, refresh: true);
-        if (!await _canPresent(runtime)) return;
-        final result = await runtime.sync(
-          retryPermissionDeniedStandaloneSubtitles: true,
-        );
-        if (!ref.mounted) return;
-        ref.invalidate(libraryViewModelProvider);
-        if (result == SyncRunResult.waitingForConsent ||
-            result == SyncRunResult.waitingForAuthentication) {
-          state = state.copyWith(status: _message(result));
-          return;
+        try {
+          final current = runtime = await _runtime();
+          if (!await _canPresent(current) || !_currentPass(owner, pass)) return;
+          // Recover only exhausted transient progress operations after explicit
+          // manual retry; never reset permissions, invalid data or active leases.
+          if (!current.isReadOnly) {
+            try {
+              await current.diagnostics?.retryTransientProgress(DateTime.now());
+            } catch (error) {
+              _recordIssue(owner, pass, error);
+            }
+          }
+          await _observeQueue(current, owner, pass);
+          if (!await _canPresent(current) || !_currentPass(owner, pass)) return;
+          _phase(owner, pass, SyncPhase.wordBank);
+          final wordBankIssue = await _syncWordBank(current, refresh: true);
+          if (!await _canPresent(current) || !_currentPass(owner, pass)) return;
+          _phase(owner, pass, SyncPhase.media);
+          var result = await current.sync(
+            mediaOnly: true,
+            retryPermissionDeniedStandaloneSubtitles: true,
+            onPhase: (phase) => _phase(owner, pass, phase),
+          );
+          if (!await _canPresent(current) || !_currentPass(owner, pass)) return;
+          var resultPhase = current.mediaResultPhase;
+          if (current.mediaIssueCode != null) {
+            state = state.copyWith(
+              diagnosticIssue: '${resultPhase.label}：${current.mediaIssueCode}',
+            );
+          }
+          if (result == SyncRunResult.idle) {
+            resultPhase = SyncPhase.progress;
+            _phase(owner, pass, resultPhase);
+            result = await current.syncProgress();
+          }
+          if (!await _canPresent(current) || !_currentPass(owner, pass)) return;
+          ref.invalidate(libraryViewModelProvider);
+          state = state.copyWith(status: _message(result, resultPhase));
+          if (result == SyncRunResult.waitingForConsent ||
+              result == SyncRunResult.waitingForAuthentication) {
+            return;
+          }
+          await _observeQueue(current, owner, pass);
+          final catalog = await _refreshCatalog(current, owner, pass);
+          final conflicts = {
+            for (final material in catalog)
+              material.materialId: List<ProgressCandidate>.unmodifiable(
+                await current.conflicts(material.materialId),
+              ),
+          };
+          if (!await _canPresent(current) || !_currentPass(owner, pass)) return;
+          _refreshLibrary();
+          state = state.copyWith(
+            busy: true,
+            materials: List.unmodifiable(catalog),
+            conflicts: Map.unmodifiable(conflicts),
+            status: [
+              wordBankIssue,
+              _message(result, resultPhase),
+              current.learningStatus,
+            ].whereType<String>().join(' '),
+          );
+        } catch (error) {
+          if (!_currentPass(owner, pass)) return;
+          _recordIssue(owner, pass, error);
+          rethrow;
         }
-        state = state.copyWith(status: _message(result));
-        final catalog = await runtime.refresh(
-          onCatalog: () => _presentCatalog(runtime),
-        );
-        final conflicts = {
-          for (final material in catalog)
-            material.materialId: List<ProgressCandidate>.unmodifiable(
-              await runtime.conflicts(material.materialId),
-            ),
-        };
-        if (!await _canPresent(runtime)) {
-          return;
-        }
-        _refreshLibrary();
-        state = state.copyWith(
-          busy: true,
-          materials: List.unmodifiable(catalog),
-          conflicts: Map.unmodifiable(conflicts),
-          status: [
-            wordBankIssue ?? _message(result),
-            runtime.learningStatus,
-          ].whereType<String>().join(' '),
-        );
       });
     } finally {
-      if (ref.mounted) state = state.copyWith(syncing: false);
+      await _finishPass(runtime, owner, pass);
     }
   }
 
@@ -214,8 +404,11 @@ final class FirebaseSyncViewModel extends Notifier<FirebaseSyncViewState> {
         ref.invalidate(savedDictionaryWordsProvider);
       }
       return null;
-    } catch (_) {
-      return '單字庫同步暫時失敗，已保留本機收藏和待送變更。';
+    } catch (error) {
+      final code = error is SyncFailure
+          ? safeSyncCode(error.code)
+          : 'unknown_sync_error';
+      return '單字庫同步暫時失敗（$code），已保留本機收藏和待送變更。';
     }
   }
 
@@ -235,11 +428,11 @@ final class FirebaseSyncViewModel extends Notifier<FirebaseSyncViewState> {
     ref.invalidate(recentPlaybackProvider);
   }
 
-  String _message(SyncRunResult result) => switch (result) {
-    SyncRunResult.uploaded => '已送出一批教材，可以繼續同步。',
-    SyncRunResult.idle => '教材清單已更新。',
-    SyncRunResult.retryScheduled => '暫時無法上傳，操作已留在佇列。',
-    SyncRunResult.needsAttention => '有同步操作需要檢查。',
+  String _message(SyncRunResult result, SyncPhase phase) => switch (result) {
+    SyncRunResult.uploaded => '${phase.label}：已完成一批操作。',
+    SyncRunResult.idle => '${phase.label}：本輪沒有可立即送出的操作。',
+    SyncRunResult.retryScheduled => '${phase.label}暫時失敗，操作已留在佇列。',
+    SyncRunResult.needsAttention => '${phase.label}有操作需要檢查。',
     SyncRunResult.waitingForAuthentication => '請重新登入以繼續同步。',
     SyncRunResult.waitingForConsent => '請先允許同步。',
   };

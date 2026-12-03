@@ -77,7 +77,9 @@ final class CloudSyncCoordinator {
         );
   }
 
-  Future<SyncRunResult> runOne() async {
+  Future<SyncRunResult> runOne({
+    void Function(SyncOperationKind)? onClaim,
+  }) async {
     final identity = await _identityProvider.currentIdentity();
     if (identity == null) return SyncRunResult.waitingForAuthentication;
     if (identity.uid != _scope.ownerId) {
@@ -93,6 +95,12 @@ final class CloudSyncCoordinator {
     final operation = await _outbox.claimNext(identity.uid, now);
     if (operation == null) return SyncRunResult.idle;
 
+    // Observation must not change lease handling or delivery.
+    try {
+      onClaim?.call(operation.kind);
+    } catch (_) {
+      // Ignore UI observation failures.
+    }
     try {
       if (operation.ownerId != identity.uid) {
         throw StateError(

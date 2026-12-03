@@ -123,6 +123,7 @@ final class _WebLibraryPageState extends ConsumerState<WebLibraryPage> {
           SyncActivityBanner(
             syncing: syncState.syncing,
             downloading: syncState.isDownloading,
+            phaseLabel: syncState.phase?.label,
           ),
           Expanded(
             child: Center(

@@ -1,3 +1,5 @@
+import '../data/sync_diagnostics.dart';
+
 import 'package:uuid/uuid.dart';
 
 import '../../../core/sync/sync_contracts.dart';
@@ -24,6 +26,7 @@ final class FirebaseSyncRuntime {
     this.isReadOnly = false,
     this.library,
     this.wordBank,
+    this.diagnostics,
     required this.hasDueMedia,
     required this.transport,
     this.coordinator,
@@ -43,6 +46,7 @@ final class FirebaseSyncRuntime {
   final bool isReadOnly;
   final FirebaseLibrarySync? library;
   final FirebaseWordBankSync? wordBank;
+  final SyncDiagnosticsStore? diagnostics;
   final Future<bool> Function(DateTime now) hasDueMedia;
   Future<SyncRunResult>? _mediaPass;
   Future<List<CloudMaterialMetadata>>? _catalogPass;
@@ -61,9 +65,14 @@ final class FirebaseSyncRuntime {
   int _learningPending = 0;
   int _learningInvalid = 0;
   bool _learningUnavailable = false;
+  SyncPhase mediaResultPhase = SyncPhase.media;
+  String? mediaIssueCode;
+  String? _learningErrorCode;
 
   String? get learningStatus {
-    if (_learningUnavailable) return '學習教材同步暫時無法使用，其他同步不受影響。';
+    if (_learningUnavailable) {
+      return '學習教材同步暫時無法使用（${_learningErrorCode ?? 'unknown_sync_error'}），其他同步不受影響。';
+    }
     if (_learningPending + _learningInvalid == 0) return null;
     return '學習教材待驗證 $_learningPending 份、無效 $_learningInvalid 份。';
   }
@@ -83,27 +92,34 @@ final class FirebaseSyncRuntime {
       // A not-yet-deployed learning rule or temporary transfer error must
       // not prevent existing audio/subtitle/progress synchronization.
       _learningUnavailable = true;
+      _learningErrorCode ??= safeSyncCode(error.code);
     }
   }
 
-  Future<List<CloudMaterialMetadata>> refresh({void Function()? onCatalog}) =>
-      _catalogPass ??= _refresh(onCatalog).whenComplete(() {
-        _catalogPass = null;
-      });
+  Future<List<CloudMaterialMetadata>> refresh({
+    void Function()? onCatalog,
+    void Function(int done, int total)? onHydration,
+  }) => _catalogPass ??= _refresh(onCatalog, onHydration).whenComplete(() {
+    _catalogPass = null;
+  });
 
   Future<List<CloudMaterialMetadata>> _refresh(
     void Function()? onCatalog,
+    void Function(int done, int total)? onHydration,
   ) async {
     await _checkConsent();
     _learningPending = 0;
     _learningInvalid = 0;
     _learningUnavailable = false;
+    _learningErrorCode = null;
     await library?.pull();
     final rawCatalog = await transport.listMaterials(uid);
     final catalog = await library?.project(rawCatalog) ?? rawCatalog;
     await _checkConsent();
     await repository.replaceCloudCatalog(catalog);
     onCatalog?.call();
+    onHydration?.call(0, catalog.length);
+    var hydrated = 0;
     const batchSize = 6;
     SyncFailure? syncIssue;
     Future<void> hydrate(Future<void> Function() action) async {
@@ -129,6 +145,7 @@ final class FirebaseSyncRuntime {
               }),
               hydrate(() => _pullProgress(item.materialId)),
             ]);
+            onHydration?.call(++hydrated, catalog.length);
           }),
         );
       }
@@ -333,11 +350,13 @@ final class FirebaseSyncRuntime {
   Future<SyncRunResult> sync({
     bool mediaOnly = false,
     bool retryPermissionDeniedStandaloneSubtitles = false,
+    void Function(SyncPhase)? onPhase,
   }) async {
     if (isReadOnly) return SyncRunResult.idle;
     final status = await (_mediaPass ??= _runMediaPass(
       retryPermissionDeniedStandaloneSubtitles:
           retryPermissionDeniedStandaloneSubtitles,
+      onPhase: onPhase,
     ));
     return !mediaOnly && status == SyncRunResult.idle
         ? _syncProgress()
@@ -346,11 +365,13 @@ final class FirebaseSyncRuntime {
 
   Future<SyncRunResult> _runMediaPass({
     required bool retryPermissionDeniedStandaloneSubtitles,
+    void Function(SyncPhase)? onPhase,
   }) async {
     try {
       return await _syncMedia(
         retryPermissionDeniedStandaloneSubtitles:
             retryPermissionDeniedStandaloneSubtitles,
+        onPhase: onPhase,
       );
     } finally {
       _mediaPass = null;
@@ -359,7 +380,18 @@ final class FirebaseSyncRuntime {
 
   Future<SyncRunResult> _syncMedia({
     required bool retryPermissionDeniedStandaloneSubtitles,
+    void Function(SyncPhase)? onPhase,
   }) async {
+    mediaResultPhase = SyncPhase.media;
+    mediaIssueCode = null;
+    void observe(SyncPhase phase) {
+      try {
+        onPhase?.call(phase);
+      } catch (_) {
+        /* diagnostics only */
+      }
+    }
+
     final coordinator = this.coordinator;
     if (coordinator == null) return SyncRunResult.idle;
     if (!await consent.isCloudSyncEnabled(uid)) {
@@ -377,8 +409,21 @@ final class FirebaseSyncRuntime {
     }
     SyncRunResult mediaResult = SyncRunResult.uploaded;
     for (var i = 0; i < 20; i++) {
-      final status = await coordinator.runOne();
+      var claimedPhase = SyncPhase.media;
+      final status = await coordinator.runOne(
+        onClaim: (kind) {
+          claimedPhase = switch (kind) {
+            SyncOperationKind.material => SyncPhase.audio,
+            SyncOperationKind.subtitle => SyncPhase.subtitles,
+            SyncOperationKind.standaloneSubtitle =>
+              SyncPhase.standaloneSubtitles,
+            SyncOperationKind.learning => SyncPhase.learning,
+          };
+          observe(claimedPhase);
+        },
+      );
       if (status != SyncRunResult.uploaded) {
+        mediaResultPhase = claimedPhase;
         mediaResult = status;
         break;
       }
@@ -388,8 +433,10 @@ final class FirebaseSyncRuntime {
       return mediaResult;
     }
     try {
+      observe(SyncPhase.library);
       final sent = await library?.push() ?? false;
       if (sent && mediaResult == SyncRunResult.idle) {
+        mediaResultPhase = SyncPhase.library;
         return SyncRunResult.uploaded;
       }
     } on SyncFailure catch (error) {
@@ -397,6 +444,8 @@ final class FirebaseSyncRuntime {
         return SyncRunResult.waitingForConsent;
       }
       if (error.kind == SyncFailureKind.permissionDenied) {
+        mediaIssueCode = safeSyncCode(error.code);
+        mediaResultPhase = SyncPhase.library;
         return SyncRunResult.needsAttention;
       }
       rethrow;
@@ -411,12 +460,14 @@ final class FirebaseSyncRuntime {
   Future<SyncRunResult> _syncProgress() async {
     final runner = progressCoordinator;
     if (runner == null) return SyncRunResult.idle;
+    var committed = false;
     for (var i = 0; i < 20; i++) {
       switch (await runner.runOne()) {
         case ProgressSyncRunResult.committed:
+          committed = true;
           continue;
         case ProgressSyncRunResult.idle:
-          return SyncRunResult.idle;
+          return committed ? SyncRunResult.uploaded : SyncRunResult.idle;
         case ProgressSyncRunResult.waitingForConsent:
           return SyncRunResult.waitingForConsent;
         case ProgressSyncRunResult.waitingForAuthentication:

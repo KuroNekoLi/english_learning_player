@@ -13,6 +13,7 @@ import '../../sync/firebase_sync_dependencies.dart';
 import '../../sync/firebase_sync_view_model.dart';
 import '../../sync/sync_preference.dart';
 import '../../sync/widgets/sync_consent_controls.dart';
+import '../../sync/widgets/sync_diagnostics_panel.dart';
 import '../../sync/widgets/cloud_material_entry.dart';
 import '../../sync/widgets/progress_conflict_dialog.dart';
 import 'web_firebase_session_controller.dart';
@@ -39,7 +40,7 @@ final class WebAccountPage extends ConsumerWidget {
         ref.watch(syncPreferenceProvider(key)).asData?.value ==
             SyncPreference.enabled;
     final busy = state.busy || sync.busy;
-    final syncBusy = busy || sync.isDownloading;
+    final syncBusy = busy || sync.isDownloading || sync.phase != null;
     return PopScope(
       canPop: true,
       child: Scaffold(
@@ -172,7 +173,9 @@ final class WebAccountPage extends ConsumerWidget {
                     onSync: viewModel.sync,
                     readOnly: state.readOnly,
                   ),
-                  if (sync.status case final message?)
+                  if (consent)
+                    SyncDiagnosticsPanel(state: sync, readOnly: state.readOnly)
+                  else if (sync.status case final message?)
                     Semantics(liveRegion: true, child: Text(message)),
                   if (consent)
                     for (final material in sync.materials.where(
@@ -191,7 +194,7 @@ final class WebAccountPage extends ConsumerWidget {
                       ),
                 ] else if (state.uid != null)
                   const Text('教材同步尚未設定。'),
-                if (busy) ...[
+                if (busy && sync.phase == null) ...[
                   const SizedBox(height: 16),
                   const LinearProgressIndicator(),
                 ],

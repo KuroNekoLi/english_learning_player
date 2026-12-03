@@ -1,7 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:drift/drift.dart' show driftRuntimeOptions;
+import 'package:drift/drift.dart' show driftRuntimeOptions, Variable;
 import 'package:drift/native.dart';
 import 'package:crypto/crypto.dart';
 import 'package:english_learning_player/core/db/local_database.dart';
@@ -38,6 +38,7 @@ import 'package:english_learning_player/features/sync/services/cloud_sync_coordi
 import 'package:english_learning_player/core/db/account_database_providers.dart';
 import 'package:english_learning_player/features/sync/firebase_sync_dependencies.dart';
 import 'package:english_learning_player/features/sync/firebase_sync_view_model.dart';
+import 'package:english_learning_player/features/sync/data/sync_diagnostics.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -386,6 +387,7 @@ void main() {
         sending.documents,
       );
       final sendingRuntime = FirebaseSyncRuntime(
+        diagnostics: SyncDiagnosticsStore(scope, senderDb),
         library: librarySending,
         uid: uid,
         hasDueMedia: (now) async =>
@@ -426,7 +428,10 @@ void main() {
         ],
       );
       addTearDown(container.dispose);
-      container.listen(firebaseSyncViewModelProvider, (_, _) {});
+      final observedPhases = <SyncPhase>[];
+      container.listen(firebaseSyncViewModelProvider, (_, next) {
+        if (next.phase != null) observedPhases.add(next.phase!);
+      });
       final sync = container.read(firebaseSyncViewModelProvider.notifier);
       expect(await senderOutbox.hasDueMedia(DateTime.now()), isTrue);
       consent.enabled = false;
@@ -441,6 +446,9 @@ void main() {
           )
           .getSingle();
       expect(subtitleOperation.read<String>('state'), 'completed');
+      expect(observedPhases, contains(SyncPhase.subtitles));
+      expect(container.read(firebaseSyncViewModelProvider).queue, isNotNull);
+      expect(container.read(firebaseSyncViewModelProvider).phase, isNull);
       final orphanBytes = utf8.encode(
         '1\n00:00:00,000 --> 00:00:01,000\nStandalone source subtitle\n',
       );
@@ -470,6 +478,68 @@ void main() {
           materialId,
         ))?.checkpoint.positionMs,
         123000,
+      );
+      expect(observedPhases, contains(SyncPhase.progress));
+      expect(
+        container
+            .read(firebaseSyncViewModelProvider)
+            .queue!
+            .groups
+            .where((g) => g.kind == 'progress'),
+        isEmpty,
+      );
+      expect(
+        container.read(firebaseSyncViewModelProvider).status,
+        contains('同步播放進度'),
+      );
+      // Emulate a committed remote operation whose local acknowledgment was
+      // lost after retry exhaustion. Explicit retry must replay its original
+      // receipt, never create a duplicate canonical revision.
+      final progressRow = await senderDb
+          .customSelect(
+            "SELECT op_id,payload_hash,payload_json FROM sync_outbox WHERE entity_type='progress' AND state='completed'",
+          )
+          .getSingle();
+      final originalOpId = progressRow.read<String>('op_id');
+      final originalHash = progressRow.read<String>('payload_hash');
+      final originalPayload = progressRow.read<String>('payload_json');
+      await senderDb.customStatement(
+        "UPDATE sync_outbox SET state='needsAttention', attempts=8, last_error='network_unavailable' WHERE owner_id=? AND op_id=?",
+        [uid, originalOpId],
+      );
+      await sync.syncAutomatically(refreshCatalog: false);
+      final pendingProgress = container
+          .read(firebaseSyncViewModelProvider)
+          .queue!
+          .groups
+          .singleWhere((g) => g.kind == 'progress');
+      expect(pendingProgress.state, 'needsAttention');
+      expect(pendingProgress.errorCode, 'network_unavailable');
+      await sync.sync();
+      final replayed = await senderDb
+          .customSelect(
+            "SELECT state,op_id,payload_hash,payload_json,attempts FROM sync_outbox WHERE entity_type='progress' AND op_id=?",
+            variables: [Variable.withString(originalOpId)],
+          )
+          .getSingle();
+      expect(replayed.read<String>('state'), 'completed');
+      expect(replayed.read<String>('payload_hash'), originalHash);
+      expect(replayed.read<String>('payload_json'), originalPayload);
+      expect(replayed.read<int>('attempts'), 0);
+      expect(
+        (await sendingProgressTransport.canonical(uid, materialId))?.revision,
+        1,
+      );
+      final observed = container.read(firebaseSyncViewModelProvider);
+      expect(
+        observed.queue!.groups.where((g) => g.kind == 'progress'),
+        isEmpty,
+      );
+      expect(observed.phase, isNull);
+      expect(observed.syncing, isFalse);
+      expect(
+        observedPhases,
+        containsAll([SyncPhase.catalog, SyncPhase.hydration]),
       );
       final receivingSubtitles = FirebaseSubtitleSync(
         uid: uid,
