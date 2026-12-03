@@ -2,12 +2,17 @@
 
 目前在 `codex/wp-33-incremental-cloud-sync`。WP-33.0 已完成（保留明列的 Emulator scale/read billing、peak RSS、first playback 量測限制）；完成起始狀態檢查、612/5 全套 Flutter test、Rules/Functions Emulator suite、SQLite 與 Fake REST 全量目錄替換基準 harness。
 
+## 已決策
+
+- WP-33.1 已 ACCEPTED（限本機/Emulator）：Firestore document trigger journal + REST delta pull + 低頻 full reconciliation；拒絕全域 revision 與 Snapshot Listener。詳見 `ARCHITECTURE_DECISION.md`、ADR-039。
+- 來源文件寫入與 journal append 不原子；依 at-least-once/亂序處理，事件以 CloudEvent ID 冪等建立。游標只有在事件套用與 SQLite 本機狀態同一 transaction 成功時才能前進。
+
 ## 下一步
 
-1. WP-33.1：完成 A–F 技術選項研究與 ADR；特別處理 CodePilot 外部寫者（Firebase Admin SDK）無法經 App Outbox 的情況。
-2. WP-33.2：設計 scoped durable cursor/inbox，驗證 SQLite cursor commit 與 replay。
-3. 後續逐步實作目錄 delta、hydration、排程與診斷，對未量測的 Emulator/播放指標補測。
-4. 依決策逐個 WP 實作，先協定、cursor transaction/migration，再 catalog delta、hydration、排程、diagnostics。
+1. WP-33.2：建立 protocol scoped durable cursor/inbox，驗證 SQLite cursor commit、partial failure 與 replay/migration。
+2. WP-33.3：Functions journal writer 和 REST client pull；Emulator 驗證 CodePilot 等價直接 Firestore writes、刪除與 Reader scope。
+3. WP-33.4–33.8：目錄 delta、hydration、排程、一致性、diagnostics 與 Fake/Emulator regression。
+4. WP-33.9：完成 feature flag、fallback、retention、index/backfill/rollback 計畫；不部署或接觸正式資料。
 
 ## 未完成/阻礙
 

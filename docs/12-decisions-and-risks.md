@@ -218,6 +218,14 @@
 - 同一 WP-23 另將所有字幕軌的語言 tag/來源檔名以單次批次查詢呈現在教材列；不載入字幕正文，不改字幕選軌及同步契約。
 - 決策者：使用者請求；日期：2026-11-27。
 
+### ADR-039 — WP-33 增量同步使用 Firestore 變更日誌
+狀態：ACCEPTED，限本機實作與 Emulator 驗證；正式 rollout 未授權。
+- 以 Firestore document triggers 觀察同步資料路徑的新增、更新及刪除；觸發器以 CloudEvent ID 冪等 append 僅含 entity key 的 change journal。四平台 REST client 以 journal cursor 拉取失效事件，再讀權威文件；不採 Snapshot Listener 或全域 monotonic revision。
+- 日誌寫入在來源文件變更後異步進行，不與來源寫入原子。採 at-least-once/亂序假設、create-only 去重、durable local cursor 與低頻全量 reconciliation。游標只可在本機 entity apply 和 SQLite checkpoint 的同一 transaction 提交。觸發器涵蓋 CodePilot 直接 Firestore writes，Storage-only 成功不保證產生日誌，仍由 manifest retry/reconciliation 修復。
+- 選擇依據：WP-33.0 Fake REST 10,000 教材完整 refresh 為 30,102 requests、20,000 個缺失逐份文件 GET、8.23 MB、11.12 秒；SQLite 全目錄替換 40,002 可見 SQL writes。這是合成 Fake 與本機 SQLite 數據，不代表正式 Firestore billing 或裝置效能。
+- 新增 journal read rule、Functions 及 client protocol 需同批兼容驗證。任何正式 Functions/Rules 部署、backfill、保留策略變更或正式資料寫入都需另授權；舊客戶端繼續使用既有全量協定。
+- 依據、方案矩陣、失效模式及 rollout gate 見 [WP-33 ADR](agent/wp-33-incremental-cloud-sync/ARCHITECTURE_DECISION.md)。
+
 ### ADR-039 — 單字多段原句與雲端回填
 狀態：ACCEPTED（產品決策依據：使用者確認每個帳號只關心自己的字幕，且單字可保留多段原句）
 
