@@ -85,3 +85,5 @@
 - [WP-32.6.4 V2.3 Minimal Reading Workspace](agent/wp-32.6.4-workspace-qa/README.md)：三輪截圖、設計審查、量測與回歸結果。
 
 - [三層式教材 UI 三輪截圖及整合發布驗收](agent/wp-32.6.4-visual-qa/README.md)
+
+- [WP-32.6.6 Playback Diagnostics](agent/wp-32.6.6-playback-diagnostics.md)：Debug 原音追蹤、按台灣時間及教材/單字查詢、Release 排除。

@@ -2,6 +2,10 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart' show kDebugMode;
+
+import '../diagnostics/playback_diagnostics.dart';
+
 import 'remote_playback_descriptor.dart';
 
 enum RangeFailure {
@@ -89,6 +93,12 @@ final class NativeRangeFetcher implements RangeFetcher {
       throw RangeError('Invalid media byte range');
     }
     cancellation.check();
+    if (kDebugMode) {
+      PlaybackDiagnostics.eventFor(descriptor.materialId, 'origin_request', {
+        'start': start,
+        'end': endExclusive,
+      });
+    }
     final client = HttpClient()
       ..autoUncompress = false
       ..connectionTimeout = timeout;
@@ -108,6 +118,13 @@ final class NativeRangeFetcher implements RangeFetcher {
       );
       req.headers.set(HttpHeaders.acceptEncodingHeader, 'identity');
       final response = await req.close().timeout(timeout);
+      if (kDebugMode) {
+        PlaybackDiagnostics.eventFor(descriptor.materialId, 'origin_response', {
+          'start': start,
+          'end': endExclusive,
+          'status': response.statusCode,
+        });
+      }
       cancellation.check();
       if (response.statusCode == 401 || response.statusCode == 403) {
         throw const RangeFetchException(RangeFailure.unauthorized);
@@ -152,10 +169,35 @@ final class NativeRangeFetcher implements RangeFetcher {
       if (bytes.length != expected) {
         throw const RangeFetchException(RangeFailure.invalidResponse);
       }
+      if (kDebugMode) {
+        PlaybackDiagnostics.eventFor(descriptor.materialId, 'origin_complete', {
+          'start': start,
+          'end': endExclusive,
+          'bytes': bytes.length,
+        });
+      }
       return bytes.takeBytes();
-    } on RangeFetchException {
+    } on RangeFetchException catch (error) {
+      if (kDebugMode) {
+        PlaybackDiagnostics.eventFor(descriptor.materialId, 'origin_failure', {
+          'start': start,
+          'end': endExclusive,
+          'failure': error.failure.name,
+        });
+      }
       rethrow;
-    } on Exception {
+    } on Exception catch (error) {
+      if (kDebugMode) {
+        PlaybackDiagnostics.eventFor(descriptor.materialId, 'origin_failure', {
+          'start': start,
+          'end': endExclusive,
+          'failure': cancellation.cancelled
+              ? 'cancelled'
+              : error is TimeoutException
+              ? 'timeout'
+              : 'network',
+        });
+      }
       cancellation.check();
       throw const RangeFetchException(RangeFailure.network);
     } finally {

@@ -1,5 +1,9 @@
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show kDebugMode;
+
+import '../diagnostics/playback_diagnostics.dart';
+
 import '../audio/audio_engine.dart';
 import 'cache_factory_native.dart';
 import 'media_cache_playback_gateway.dart';
@@ -117,6 +121,36 @@ final class NativeCachePlaybackGateway implements MediaCachePlaybackGateway {
           source,
           budget: budget,
           chunkBytes: cache.manager.chunkBytes,
+          diagnostic: kDebugMode
+              ? (event) {
+                  PlaybackDiagnostics.eventFor(
+                    descriptor.materialId,
+                    'gateway',
+                    {
+                      'rangeEvent': event['event'],
+                      for (final key in [
+                        'generation',
+                        'id',
+                        'requestGeneration',
+                        'start',
+                        'end',
+                        'active',
+                        'method',
+                        'status',
+                        'sent',
+                        'cancelled',
+                        'failure',
+                        'type',
+                        'oldRequests',
+                      ])
+                        if (event.containsKey(key)) key: event[key],
+                      'originRequests': cache.reader.originRequests,
+                      'originBytes': cache.reader.originBytes,
+                      'cacheHitBytes': cache.reader.hitBytes,
+                    },
+                  );
+                }
+              : null,
         );
         if (!await guard(descriptor)) {
           throw StateError('Playback authorization changed');

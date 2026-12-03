@@ -1,5 +1,9 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show kDebugMode;
+
+import '../diagnostics/playback_diagnostics.dart';
+
 import 'audio_engine.dart';
 import 'audio_player_port.dart';
 import 'just_audio_player_port.dart';
@@ -73,6 +77,21 @@ final class JustAudioAdapter implements AudioEngine {
     final generation = ++_loadGeneration;
     _loading = true;
     _materialId = source.materialId;
+    if (kDebugMode) {
+      PlaybackDiagnostics.source(
+        source.materialId,
+        source.rangeSource is LoopbackByteSource
+            ? 'native_range_cache'
+            : source.rangeSource != null
+            ? 'range_source'
+            : switch (source.uri.scheme) {
+                'file' => 'local_file',
+                'blob' => 'web_blob',
+                'http' || 'https' => 'remote_http',
+                _ => 'other',
+              },
+      );
+    }
     _positionMs = 0;
     _sourceDurationMs = null;
     _bufferedMs = null;
@@ -244,7 +263,22 @@ final class JustAudioAdapter implements AudioEngine {
       if (loop != null && (target < loop.startMs || target >= loop.endMs)) {
         await _clearLoopInternal();
       }
+      if (kDebugMode) {
+        PlaybackDiagnostics.eventFor(_materialId, 'adapter_seek_start', {
+          'targetMs': target,
+          'fromMs': _positionMs,
+          'bufferedMs': _bufferedMs,
+          'backendState': _player.processingState.name,
+        });
+      }
       await _player.seekTo(target);
+      if (kDebugMode) {
+        PlaybackDiagnostics.eventFor(_materialId, 'adapter_seek_done', {
+          'targetMs': target,
+          'actualMs': _player.position.inMilliseconds,
+          'backendState': _player.processingState.name,
+        });
+      }
       _positionMs = target;
       _publish();
     });
@@ -402,6 +436,12 @@ final class JustAudioAdapter implements AudioEngine {
 
   void _onPlaying(bool value) {
     if (_materialId == null) return;
+    if (kDebugMode) {
+      PlaybackDiagnostics.eventFor(_materialId, 'backend_playing', {
+        'playing': value,
+        'positionMs': _positionMs,
+      });
+    }
     if (_loading || _configuringLoop || _disposed) return;
     _playing = value;
     _publish();
@@ -415,6 +455,13 @@ final class JustAudioAdapter implements AudioEngine {
 
   void _onProcessingState(AudioPortProcessingState value) {
     if (_materialId == null) return;
+    if (kDebugMode) {
+      PlaybackDiagnostics.eventFor(_materialId, 'backend_state', {
+        'state': value.name,
+        'positionMs': _positionMs,
+        'bufferedMs': _bufferedMs,
+      });
+    }
     if (_loading || _configuringLoop || _disposed) return;
     _processingState = _mapProcessingState(value);
     if (_processingState == AudioProcessingState.error) {
@@ -430,6 +477,11 @@ final class JustAudioAdapter implements AudioEngine {
 
   void _onBackendError(Object error) {
     if (_materialId == null) return;
+    if (kDebugMode) {
+      PlaybackDiagnostics.eventFor(_materialId, 'backend_error', {
+        'type': error.runtimeType.toString(),
+      });
+    }
     if (_loading || _configuringLoop || _disposed) return;
     _processingState = AudioProcessingState.error;
     _playing = false;
@@ -443,6 +495,11 @@ final class JustAudioAdapter implements AudioEngine {
 
   void _onInterruption(AudioPortInterruption interruption) {
     if (_materialId == null) return;
+    if (kDebugMode) {
+      PlaybackDiagnostics.eventFor(_materialId, 'backend_interruption', {
+        'state': interruption.name,
+      });
+    }
     if (_disposed) return;
     if (interruption == AudioPortInterruption.ended) return;
     if (interruption == AudioPortInterruption.began && !_playing) return;
