@@ -1,3 +1,4 @@
+// ignore_for_file: avoid_print
 // Isolated visual QA entrypoint. No production Firebase or media writes.
 import 'dart:convert';
 import 'dart:async';
@@ -38,8 +39,6 @@ import 'package:english_learning_player/features/subtitles/domain/subtitle_model
 import 'package:english_learning_player/features/subtitles/domain/subtitle_timeline.dart';
 import 'package:english_learning_player/features/player/player_dependencies.dart';
 import 'package:english_learning_player/features/player/player_page.dart';
-import 'package:english_learning_player/features/player/widgets/playback_controls.dart';
-import 'package:english_learning_player/features/player/widgets/subtitle_cue_card.dart';
 import 'package:english_learning_player/features/player/services/material_playback_loader.dart';
 import 'package:english_learning_player/features/dictionary/dictionary_dependencies.dart';
 import 'package:english_learning_player/features/dictionary/data/dictionary_repository.dart';
@@ -65,8 +64,9 @@ Future<void> main() async {
     final client = HttpClient();
     try {
       final response = await (await client.getUrl(uri.resolve(path))).close();
-      if (response.statusCode != 200)
+      if (response.statusCode != 200) {
         throw StateError('HTTP ${response.statusCode}');
+      }
       return await response.expand((chunk) => chunk).toList();
     } finally {
       client.close();
@@ -368,8 +368,9 @@ class _MeasureState extends State<_Measure> {
           await Future<void>.delayed(const Duration(milliseconds: 200));
           if (count > 0 &&
               !widget.audio.snapshot.playing &&
-              (widget.audio.snapshot.positionMs - previous).abs() < 500)
+              (widget.audio.snapshot.positionMs - previous).abs() < 500) {
             break;
+          }
         }
         await sub.cancel();
         log('result', {
