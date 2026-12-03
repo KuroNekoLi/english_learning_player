@@ -56,6 +56,16 @@ import '../../fakes/fake_audio_media_session.dart';
 import '../../fakes/fake_bookmark_repository.dart';
 import '../../fakes/fake_progress_repository.dart';
 
+final _testScopeProvider = NotifierProvider<_TestScope, AccountScope>(
+  _TestScope.new,
+);
+
+class _TestScope extends Notifier<AccountScope> {
+  @override
+  AccountScope build() => AccountScope('owner-1');
+  void change(AccountScope scope) => state = scope;
+}
+
 void main() {
   late LearningMaterial material;
   late Uri mediaUri;
@@ -64,6 +74,7 @@ void main() {
   late FakeBookmarkRepository bookmarks;
   late FakeProgressRepository progress;
   late FakeAudioMediaSession mediaSession;
+  late _FixtureSpeech speech;
   OriginalWordContext? savedOriginalContext;
   late List<SavedDictionaryWord> savedWords;
   late Widget Function({TextScaler textScaler, ThemeMode themeMode}) buildApp;
@@ -127,6 +138,7 @@ void main() {
     bookmarks = FakeBookmarkRepository();
     progress = FakeProgressRepository();
     mediaSession = FakeAudioMediaSession();
+    speech = _FixtureSpeech();
     savedOriginalContext = null;
     savedWords = [];
     SharedPreferences.setMockInitialValues({
@@ -140,7 +152,9 @@ void main() {
         }) => ProviderScope(
           overrides: [
             if (enableLearningNotes) ...[
-              accountScopeProvider.overrideWithValue(AccountScope('owner-1')),
+              accountScopeProvider.overrideWith(
+                (ref) => ref.watch(_testScopeProvider),
+              ),
               learningPlaybackIndexProvider.overrideWith((ref, key) async {
                 indexLoads++;
                 if (indexLoads > 1 && pendingIndexRefresh != null) {
@@ -174,7 +188,7 @@ void main() {
             ],
             audioEngineProvider.overrideWithValue(audio),
             speechPlaybackProvider.overrideWithValue(
-              SpeechPlayback(audio, _FixtureSpeech()),
+              SpeechPlayback(audio, speech),
             ),
             dictionaryRepositoryProvider.overrideWith(
               (ref) async => _FixtureDictionaryRepository(),
@@ -389,22 +403,33 @@ void main() {
   }
 
   testWidgets(
-    'P0 cue menu opens grammar without replacing lexical underline or seeking',
+    'WP-32.6.3 cue sheet opens grammar without replacing lexical underline or seeking',
     (tester) async {
       await loadLearningFixture(tester);
       audio.advanceTo(1800);
       await tester.pumpAndSettle();
       final seeks = audio.seekCalls;
-      await tester.tap(find.byTooltip('本句學習重點').first);
+      await tester.tap(find.byTooltip('本句學習重點').hitTestable().first);
       await tester.pumpAndSettle();
       expect(find.text('文法：will + verb'), findsOneWidget);
       expect(find.textContaining('長難句：'), findsOneWidget);
       await tester.tap(find.text('文法：will + verb'));
       await tester.pumpAndSettle();
-      expect(find.text('查看完整分類'), findsOneWidget);
+      expect(find.text('查看完整解析'), findsOneWidget);
       expect(find.text('will + verb'), findsOneWidget);
       expect(audio.seekCalls, seeks);
       expect(audio.snapshot.positionMs, 1800);
+      expect(
+        find.byKey(const ValueKey('contextualLearningSheet')),
+        findsOneWidget,
+      );
+      await tester.tap(find.text('查看完整解析'));
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('contextualLearningSheet')),
+        findsNothing,
+      );
+      expect(find.text('查看完整分類'), findsOneWidget);
       expect(find.byTooltip('精聽'), findsOneWidget);
     },
   );
@@ -416,7 +441,7 @@ void main() {
     audio.advanceTo(1800);
     await tester.pumpAndSettle();
     final seeks = audio.seekCalls;
-    await tester.tap(find.byTooltip('本句學習重點').first);
+    await tester.tap(find.byTooltip('本句學習重點').hitTestable().first);
     await tester.pumpAndSettle();
     await tester.tap(find.text('come under fire'));
     await tester.pumpAndSettle();
@@ -430,8 +455,274 @@ void main() {
     expect(audio.snapshot.positionMs, 1800);
     expect(find.text('字幕或教材已變更，無法定位原句。'), findsOneWidget);
     expect(find.text('定位原文字幕'), findsOneWidget);
-    expect(find.text('Dr. Lee will come'), findsNothing);
+    expect(
+      find.byKey(const ValueKey('contextualLearningSheet')),
+      findsOneWidget,
+    );
   });
+
+  testWidgets(
+    'WP-32.6.3 sheet pauses and resumes without seek or list recreation',
+    (tester) async {
+      await loadLearningFixture(tester);
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(PlayerPage)),
+      );
+      final vm = container.read(playerViewModelProvider.notifier);
+      await vm.seekTo(1800);
+      await vm.togglePlayback();
+      await tester.pumpAndSettle();
+      final transcript = find.byKey(const ValueKey('subtitleTranscriptList'));
+      final before = tester.element(transcript);
+      final scroll = tester.widget<CustomScrollView>(transcript).controller!;
+      final position = scroll.offset;
+      final seeks = audio.seekCalls;
+      final plays = audio.playCalls;
+      await tester.tap(find.byTooltip('本句學習重點').hitTestable().first);
+      await tester.pumpAndSettle();
+      expect(audio.snapshot.playing, isFalse);
+      expect(audio.snapshot.positionMs, 1800);
+      expect(audio.seekCalls, seeks);
+      expect(
+        find.byKey(const ValueKey('contextualLearningSheet')),
+        findsOneWidget,
+      );
+      expect(find.textContaining('本句學習重點 ·'), findsOneWidget);
+      await tester.tap(find.text('come under fire'));
+      await tester.pumpAndSettle();
+      expect(find.text('查看完整解析'), findsOneWidget);
+      expect(find.text('本句全部教材'), findsOneWidget);
+      await tester.tap(find.byTooltip('關閉即時學習'));
+      await tester.pumpAndSettle();
+      expect(audio.snapshot.playing, isTrue);
+      expect(audio.playCalls, plays + 1);
+      expect(audio.seekCalls, seeks);
+      expect(audio.snapshot.positionMs, 1800);
+      expect(tester.element(transcript), same(before));
+      expect(scroll.offset, closeTo(position, 1));
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets('WP-32.6.3 paused sheet stays paused and explicit locate seeks', (
+    tester,
+  ) async {
+    await loadLearningFixture(tester);
+    audio.advanceTo(4200);
+    await tester.pumpAndSettle();
+    final seeks = audio.seekCalls;
+    await tester.tap(find.byTooltip('本句學習重點').hitTestable().first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('come under fire'));
+    await tester.pumpAndSettle();
+    final locate = find.text('定位原文字幕').first;
+    await tester.ensureVisible(locate);
+    await tester.pumpAndSettle();
+    await tester.tap(locate);
+    await tester.pumpAndSettle();
+    expect(audio.seekCalls, seeks + 1);
+    expect(audio.snapshot.positionMs, 1250);
+    expect(audio.snapshot.playing, isFalse);
+    expect(find.byKey(const ValueKey('contextualLearningSheet')), findsNothing);
+    expect(find.text('Dr. Lee will come'), findsOneWidget);
+  });
+
+  testWidgets('WP-32.6.3 lifecycle revokes automatic resume', (tester) async {
+    await loadLearningFixture(tester);
+    final container = ProviderScope.containerOf(
+      tester.element(find.byType(PlayerPage)),
+    );
+    final vm = container.read(playerViewModelProvider.notifier);
+    await vm.seekTo(1800);
+    await vm.togglePlayback();
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('本句學習重點').hitTestable().first);
+    await tester.pumpAndSettle();
+    await vm.onLifecycleExit();
+    await tester.tap(find.byTooltip('關閉即時學習'));
+    await tester.pumpAndSettle();
+    expect(audio.snapshot.playing, isFalse);
+    expect(audio.snapshot.positionMs, 1800);
+  });
+
+  testWidgets(
+    'WP-32.6.3 index refresh hides contextual content and forbids resume',
+    (tester) async {
+      await loadLearningFixture(tester);
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(PlayerPage)),
+      );
+      final vm = container.read(playerViewModelProvider.notifier);
+      await vm.seekTo(1800);
+      await vm.togglePlayback();
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('本句學習重點').hitTestable().first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('come under fire'));
+      await tester.pumpAndSettle();
+      pendingIndexRefresh = Completer<LearningPlaybackIndex?>();
+      final request = (
+        ownerId: material.ownerId,
+        cloudUid: container.read(accountScopeProvider).cloudUid,
+        materialId: material.id,
+        english: tracks.firstWhere((t) => t.languageTag == 'en'),
+        chinese: tracks.firstWhere((t) => t.languageTag == 'zh-TW'),
+      );
+      container.invalidate(learningPlaybackIndexProvider(request));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.text('查看完整解析'), findsNothing);
+      await tester.tap(find.byTooltip('關閉即時學習'));
+      await tester.pumpAndSettle();
+      expect(audio.snapshot.playing, isFalse);
+      pendingIndexRefresh!.complete(null);
+      await tester.pumpAndSettle();
+    },
+  );
+
+  testWidgets(
+    'WP-32.6.3 account switch hides content and never resumes old audio',
+    (tester) async {
+      await loadLearningFixture(tester);
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(PlayerPage)),
+      );
+      final vm = container.read(playerViewModelProvider.notifier);
+      await vm.seekTo(1800);
+      await vm.togglePlayback();
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('本句學習重點').hitTestable().first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('come under fire'));
+      await tester.pumpAndSettle();
+      container
+          .read(_testScopeProvider.notifier)
+          .change(AccountScope('owner-2'));
+      await tester.pumpAndSettle();
+      expect(find.text('come under fire'), findsNothing);
+      expect(find.text('查看完整解析'), findsNothing);
+      await tester.tap(find.byTooltip('關閉即時學習'));
+      await tester.pumpAndSettle();
+      expect(audio.snapshot.playing, isFalse);
+    },
+  );
+
+  testWidgets(
+    'WP-32.6.3 closing during original clip restores checkpoint before resuming',
+    (tester) async {
+      await loadLearningFixture(tester);
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(PlayerPage)),
+      );
+      final vm = container.read(playerViewModelProvider.notifier);
+      await vm.seekTo(1800);
+      await vm.togglePlayback();
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('本句學習重點').hitTestable().first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('come under fire'));
+      await tester.pumpAndSettle();
+      final clip = find.text('播放字幕原音（整句）');
+      await tester.ensureVisible(clip);
+      await tester.pumpAndSettle();
+      await tester.tap(clip);
+      await tester.pumpAndSettle();
+      expect(audio.snapshot.positionMs, 1250);
+      expect(audio.snapshot.playing, isTrue);
+      await tester.tap(find.byTooltip('關閉即時學習'));
+      await drainClipEvents(tester, container);
+      expect(audio.snapshot.positionMs, 1800);
+      expect(audio.snapshot.playing, isTrue);
+      expect(container.read(playerViewModelProvider).learningClipKey, isNull);
+      expect(progress.checkpoints.where((p) => p.positionMs == 1250), isEmpty);
+    },
+  );
+
+  testWidgets('WP-32.6.3 speech is stopped before original playback resumes', (
+    tester,
+  ) async {
+    await loadLearningFixture(tester);
+    final container = ProviderScope.containerOf(
+      tester.element(find.byType(PlayerPage)),
+    );
+    final vm = container.read(playerViewModelProvider.notifier);
+    await vm.seekTo(1800);
+    await vm.togglePlayback();
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('本句學習重點').hitTestable().first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('come under fire'));
+    await tester.pumpAndSettle();
+    final speak = find.byTooltip('朗讀 come under fire');
+    await tester.ensureVisible(speak);
+    await tester.pumpAndSettle();
+    await tester.tap(speak);
+    await tester.pumpAndSettle();
+    expect(speech.spoken, contains('come under fire'));
+    expect(audio.snapshot.playing, isFalse);
+    await tester.tap(find.byTooltip('關閉即時學習'));
+    await tester.pumpAndSettle();
+    expect(speech.stops, greaterThan(0));
+    expect(audio.snapshot.playing, isTrue);
+    expect(audio.snapshot.positionMs, 1800);
+  });
+
+  testWidgets(
+    'WP-32.6.3 explicit external play and pause revokes auto resume',
+    (tester) async {
+      await loadLearningFixture(tester);
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(PlayerPage)),
+      );
+      final vm = container.read(playerViewModelProvider.notifier);
+      await vm.seekTo(1800);
+      await vm.togglePlayback();
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('本句學習重點').hitTestable().first);
+      await tester.pumpAndSettle();
+      await audio.play();
+      await tester.pumpAndSettle();
+      await audio.pause();
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('關閉即時學習'));
+      await tester.pumpAndSettle();
+      expect(audio.snapshot.playing, isFalse);
+    },
+  );
+
+  testWidgets(
+    'WP-32.6.3 narrow dark large text sheet resizes without layout errors',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(320, 600);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
+      await loadLearningFixture(
+        tester,
+        textScaler: TextScaler.linear(1.6),
+        themeMode: ThemeMode.dark,
+      );
+      audio.advanceTo(1800);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('本句學習重點').hitTestable().first);
+      await tester.pumpAndSettle();
+      final sheet = find.byKey(const ValueKey('contextualLearningSheet'));
+      final height = tester.getSize(sheet).height;
+      await tester.tap(find.byTooltip('展開即時學習'));
+      await tester.pumpAndSettle();
+      expect(tester.getSize(sheet).height, greaterThan(height + 40));
+      final grammar = find.text('文法：will + verb');
+      await tester.ensureVisible(grammar);
+      await tester.pumpAndSettle();
+      await tester.tap(grammar);
+      await tester.pumpAndSettle();
+      expect(find.text('查看完整解析').hitTestable(), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await tester.tap(find.byTooltip('關閉即時學習'));
+      await tester.pumpAndSettle();
+      expect(audio.snapshot.playing, isFalse);
+    },
+  );
 
   testWidgets(
     'learning highlights remain visible while the playback index refreshes',
@@ -539,12 +830,12 @@ void main() {
       audio.advanceTo(6250);
       await drainClipEvents(tester, container);
       expect(audio.snapshot.positionMs, 1800);
-      expect(audio.snapshot.playing, isTrue);
+      expect(audio.snapshot.playing, isFalse);
       expect(audio.snapshot.currentLoop!.startMs, 1250);
       expect(audio.snapshot.currentLoop!.endMs, 3250);
       expect(progress.checkpoints.where((p) => p.positionMs == 6250), isEmpty);
       expect(indexLoads, 1);
-      await tester.tap(find.text('逐句字幕'));
+      await tester.tap(find.byTooltip('關閉即時學習'));
       await tester.pumpAndSettle();
       expect(find.byTooltip('本句學習重點'), findsWidgets);
     },
@@ -1183,7 +1474,7 @@ void main() {
         tester.getRect(card).bottom,
         lessThanOrEqualTo(tester.getRect(transcript).bottom + 1),
       );
-      final menu = find.byTooltip('本句學習重點').first;
+      final menu = find.byTooltip('本句學習重點').hitTestable().first;
       expect(tester.getSize(menu).height, greaterThanOrEqualTo(44));
       await tester.tap(find.byTooltip('展開播放器'));
       await tester.pumpAndSettle();
@@ -1444,6 +1735,8 @@ void main() {
         await tester.tap(find.byTooltip('本句學習重點').last);
         await tester.pumpAndSettle();
         await tester.tap(find.text('come under fire'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('查看完整解析'));
         await tester.pumpAndSettle();
         expect(find.text('查看完整分類'), findsOneWidget);
       } else if (sample.tab != '逐句字幕') {
@@ -1729,8 +2022,15 @@ final class _FakeMaterialRepository implements MaterialRepository {
 }
 
 class _FixtureSpeech implements SpeechPort {
+  final spoken = <String>[];
+  int stops = 0;
   @override
-  Future<void> speak(String text, String locale) async {}
+  Future<void> speak(String text, String locale) async {
+    spoken.add(text);
+  }
+
   @override
-  Future<void> stop() async {}
+  Future<void> stop() async {
+    stops++;
+  }
 }

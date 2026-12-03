@@ -242,20 +242,24 @@ Future<void> main() async {
           (ref, key) async => const PersonalLearningSnapshot(),
         ),
       ],
-      child: MaterialApp(
-        theme: EditorialTheme.light,
-        darkTheme: EditorialTheme.dark,
-        themeMode: Uri.base.queryParameters['theme'] == 'dark'
-            ? ThemeMode.dark
-            : ThemeMode.light,
-        home: _Measure(child: PlayerPage(material: material)),
+      child: _Measure(
+        audio: audio,
+        child: MaterialApp(
+          theme: EditorialTheme.light,
+          darkTheme: EditorialTheme.dark,
+          themeMode: Uri.base.queryParameters['theme'] == 'dark'
+              ? ThemeMode.dark
+              : ThemeMode.light,
+          home: PlayerPage(material: material),
+        ),
       ),
     ),
   );
 }
 
 class _Measure extends StatefulWidget {
-  const _Measure({required this.child});
+  const _Measure({required this.child, required this.audio});
+  final FakeAudioEngine audio;
   final Widget child;
   @override
   State<_Measure> createState() => _MeasureState();
@@ -269,8 +273,33 @@ class _MeasureState extends State<_Measure> {
     timer = Timer.periodic(const Duration(seconds: 1), (_) {
       if (!mounted) return;
       final sizes = <String, Object>{};
-      void visit(Element e) {
+      void visit(Element e, {bool activeCue = false}) {
         String? key;
+        if (e.widget.key == const ValueKey('contextualLearningSheet')) {
+          key = 'sheet';
+        }
+        if (e.widget.key == const ValueKey('primaryPlayPauseButton')) {
+          key = 'primaryPlay';
+        }
+        if (e.widget is Tooltip) {
+          final message = (e.widget as Tooltip).message;
+          if (activeCue && message == '本句學習重點') key = 'badge';
+        }
+        if (e.widget is IconButton) {
+          final tooltip = (e.widget as IconButton).tooltip;
+          if (tooltip == '關閉即時學習') key = 'closeSheet';
+          if (tooltip == '展開即時學習' || tooltip == '收合即時學習') key = 'resizeSheet';
+        }
+        if (e.widget is ListTile) {
+          final title = (e.widget as ListTile).title;
+          if (title is Text && title.data?.startsWith('文法：') == true) {
+            key = 'grammarChoice';
+          }
+        }
+        if (e.widget is OutlinedButton) {
+          final title = (e.widget as OutlinedButton).child;
+          if (title is Text && title.data == '查看完整解析') key = 'openFull';
+        }
         if (e.widget is PlaybackControls) key = 'player';
         if (e.widget.key == const ValueKey('subtitleTranscriptList')) {
           key = 'transcript';
@@ -278,6 +307,7 @@ class _MeasureState extends State<_Measure> {
         if (e.widget is SubtitleCueCard &&
             (e.widget as SubtitleCueCard).active) {
           key = 'activeCue';
+          activeCue = true;
         }
         if (key != null) {
           final box = e.findRenderObject();
@@ -291,11 +321,13 @@ class _MeasureState extends State<_Measure> {
             };
           }
         }
-        e.visitChildren(visit);
+        e.visitChildren((child) => visit(child, activeCue: activeCue));
       }
 
       (context as Element).visitChildren(visit);
       if (sizes.containsKey('activeCue') && sizes.containsKey('player')) {
+        sizes['playing'] = widget.audio.snapshot.playing;
+        sizes['positionMs'] = widget.audio.snapshot.positionMs;
         debugPrint('ELP_QA ${jsonEncode(sizes)}');
       }
     });

@@ -20,6 +20,8 @@ final class SubtitleTranscript extends StatefulWidget {
     this.savedWords = const {},
     this.learningIndex,
     this.onLearningTap,
+    this.onLearningCueTap,
+    this.followSuspended = false,
     required this.materialId,
     required this.materialTitle,
     required this.visibility,
@@ -37,6 +39,9 @@ final class SubtitleTranscript extends StatefulWidget {
   final Set<String> savedWords;
   final LearningPlaybackIndex? learningIndex;
   final void Function(String cueId, LearningHighlight highlight)? onLearningTap;
+  final void Function(String cueId, List<LearningHighlight> items)?
+  onLearningCueTap;
+  final bool followSuspended;
   final String materialId;
   final String materialTitle;
   final SubtitleVisibility visibility;
@@ -87,6 +92,14 @@ final class _SubtitleTranscriptState extends State<SubtitleTranscript> {
   @override
   void didUpdateWidget(SubtitleTranscript oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.followSuspended != widget.followSuspended) {
+      _invalidateScroll();
+      if (widget.followSuspended) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && widget.followSuspended) _cancelDrivenScroll();
+        });
+      }
+    }
     if (oldWidget.visibility != widget.visibility ||
         oldWidget.intensive != widget.intensive ||
         oldWidget.materialId != widget.materialId ||
@@ -274,6 +287,12 @@ final class _SubtitleTranscriptState extends State<SubtitleTranscript> {
           ? widget.learningIndex?.itemsForCue(line.cue.id, displayedEnglish) ??
                 const []
           : const [],
+      onLearningCueTap: widget.onLearningCueTap == null
+          ? null
+          : (items) {
+              _dictionaryLookup.close();
+              widget.onLearningCueTap!(line.cue.id, items);
+            },
       onLearningTap: widget.onLearningTap == null
           ? null
           : (h) {
@@ -321,6 +340,7 @@ final class _SubtitleTranscriptState extends State<SubtitleTranscript> {
   bool _isCurrentRequest(int generation, String cueId) =>
       mounted &&
       _following &&
+      !widget.followSuspended &&
       _scrollGeneration == generation &&
       widget.activeCueId == cueId;
 
@@ -361,7 +381,7 @@ final class _SubtitleTranscriptState extends State<SubtitleTranscript> {
   }
 
   void _keepCurrentCueVisible() {
-    if (!_following) return;
+    if (!_following || widget.followSuspended) return;
     final cueId = widget.activeCueId;
     if (cueId == null) {
       if (_requestedCueId != null || _lastAutoScrolledCueId != null) {

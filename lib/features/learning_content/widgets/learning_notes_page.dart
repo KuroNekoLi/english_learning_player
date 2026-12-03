@@ -14,6 +14,7 @@ import '../../learning/domain/learning_session.dart';
 import '../../player/player_view_model.dart';
 import '../../subtitles/domain/subtitle_models.dart';
 import '../domain/learning_notes.dart';
+import '../domain/learning_playback_index.dart';
 import '../domain/personal_learning.dart';
 import '../personal_learning_view_model.dart';
 import 'personal_learning_settings.dart';
@@ -43,6 +44,11 @@ final class LearningNotesPage extends ConsumerStatefulWidget {
     this.embedded = false,
     this.categories = LearningNotesCategory.values,
     this.onLocated,
+    this.contextualRequest,
+    this.contextualIndex,
+    this.contextualHighlights = const [],
+    this.contextualScrollController,
+    this.onOpenFull,
   });
   final LearningNotesRequest request;
   final String? initialCueId;
@@ -53,6 +59,12 @@ final class LearningNotesPage extends ConsumerStatefulWidget {
   final bool embedded;
   final List<LearningNotesCategory> categories;
   final VoidCallback? onLocated;
+  final LearningPlaybackRequest? contextualRequest;
+  final LearningPlaybackIndex? contextualIndex;
+  final List<LearningHighlight> contextualHighlights;
+  final ScrollController? contextualScrollController;
+  final ValueChanged<LearningHighlight>? onOpenFull;
+  bool get contextual => contextualRequest != null;
 
   @override
   ConsumerState<LearningNotesPage> createState() => _LearningNotesPageState();
@@ -61,6 +73,13 @@ final class LearningNotesPage extends ConsumerStatefulWidget {
 final class _LearningNotesPageState extends ConsumerState<LearningNotesPage> {
   late LearningNotesCategory _category = widget.initialCategory;
   late String? _focusedItem = widget.initialItemId;
+  late int? _focusedOccurrence = widget.initialOccurrenceIndex;
+  LearningHighlight? get _contextualSelection => widget.contextualHighlights
+      .where(
+        (h) =>
+            h.itemId == _focusedItem && h.occurrenceIndex == _focusedOccurrence,
+      )
+      .firstOrNull;
   bool _followCurrentCue = false;
   bool _showEmbeddedFilters = false;
   String? _historicalId;
@@ -175,6 +194,44 @@ final class _LearningNotesPageState extends ConsumerState<LearningNotesPage> {
         scope.cloudUid != widget.request.cloudUid) {
       return false;
     }
+    if (widget.contextual) {
+      final request = widget.contextualRequest!;
+      final selector = playerViewModelProvider.select(
+        (s) => (
+          english: s.englishTrack,
+          chinese: s.subtitleTracks
+              .where(
+                (t) =>
+                    t.isSelected &&
+                    t.languageTag.toLowerCase().startsWith('zh'),
+              )
+              .firstOrNull,
+          visibility: s.normalVisibility,
+        ),
+      );
+      final tracks = watch ? ref.watch(selector) : ref.read(selector);
+      if (!identical(tracks.english, request.english) ||
+          tracks.chinese != request.chinese ||
+          tracks.visibility == SubtitleVisibility.chineseOnly) {
+        return false;
+      }
+      final index = watch
+          ? ref.watch(learningPlaybackIndexProvider(request))
+          : ref.read(learningPlaybackIndexProvider(request));
+      if (index.isLoading ||
+          index.hasError ||
+          !identical(index.asData?.value, widget.contextualIndex)) {
+        return false;
+      }
+      if (!watch) {
+        final notes = ref.read(learningNotesProvider(_request));
+        if (notes.isLoading ||
+            notes.asData?.value.isCurrent != true ||
+            notes.asData?.value.documentId != widget.initialDocumentId) {
+          return false;
+        }
+      }
+    }
     if (!widget.guardPlayer) return true;
     final selector = playerViewModelProvider.select(
       (s) =>
@@ -190,6 +247,19 @@ final class _LearningNotesPageState extends ConsumerState<LearningNotesPage> {
     final personal = allowed
         ? ref.watch(personalLearningProvider(_personalRequest))
         : null;
+    if (widget.contextual) {
+      ref.listen(learningPlaybackIndexProvider(widget.contextualRequest!), (
+        _,
+        next,
+      ) {
+        if (next.isLoading ||
+            next.hasError ||
+            !identical(next.asData?.value, widget.contextualIndex)) {
+          ref.read(playerViewModelProvider.notifier).cancelContextualPause();
+          _cancelClip(resumePlaying: false);
+        }
+      });
+    }
     if (widget.guardPlayer) {
       ref.listen(
         playerViewModelProvider.select(
@@ -206,10 +276,19 @@ final class _LearningNotesPageState extends ConsumerState<LearningNotesPage> {
         }
       });
       if (allowed) {
-        ref.listen(learningNotesProvider(_request), (_, next) {
-          if (next.isLoading ||
+        ref.listen(learningNotesProvider(_request), (previous, next) {
+          final invalid =
+              next.isLoading ||
               next.hasError ||
-              next.asData?.value.isCurrent != true) {
+              next.asData?.value.isCurrent != true ||
+              (widget.contextual &&
+                  next.asData?.value.documentId != widget.initialDocumentId);
+          if (invalid) {
+            if (widget.contextual && previous?.asData != null) {
+              ref
+                  .read(playerViewModelProvider.notifier)
+                  .cancelContextualPause();
+            }
             _cancelClip(resumePlaying: false);
           }
         });
@@ -248,8 +327,8 @@ final class _LearningNotesPageState extends ConsumerState<LearningNotesPage> {
         ? ref
               .watch(learningNotesProvider(_request))
               .when(
-                skipLoadingOnRefresh: true,
-                skipLoadingOnReload: true,
+                skipLoadingOnRefresh: !widget.contextual,
+                skipLoadingOnReload: !widget.contextual,
                 loading: () => const Center(
                   child: CircularProgressIndicator(semanticsLabel: '載入學習教材'),
                 ),
@@ -269,6 +348,7 @@ final class _LearningNotesPageState extends ConsumerState<LearningNotesPage> {
                 ),
               )
         : _message('目前無法檢視學習筆記', '帳號、教材或精聽模式已變更。請返回播放器。');
+    if (widget.contextual) return content;
     if (widget.embedded) {
       return Column(
         children: [
@@ -331,6 +411,12 @@ final class _LearningNotesPageState extends ConsumerState<LearningNotesPage> {
     PersonalLearningSnapshot? personal,
     bool personalReady,
   ) {
+    if (widget.contextual) {
+      if (!data.isCurrent || data.documentId != widget.initialDocumentId) {
+        return _message('教材已變更', '請關閉學習卡片，再由字幕重新開啟。');
+      }
+      return _contextualContent(data, personal, personalReady);
+    }
     final showFilters = !widget.embedded || _showEmbeddedFilters;
     final liveCue = widget.guardPlayer && _followCurrentCue
         ? ref.watch(
@@ -619,58 +705,205 @@ final class _LearningNotesPageState extends ConsumerState<LearningNotesPage> {
               );
             }
             final note = notes[index - 1];
-            return _LearningNoteTile(
-              key: ValueKey(note.id),
-              note: note,
-              studyStatus: activePersonal?.statusOf(note.id),
-              studySaved: activePersonal?.saved(note.id) ?? false,
-              studyEnabled:
-                  activePersonal?.canEdit == true &&
-                  !_savingStudy &&
-                  personalReady,
-              onStudy: activePersonal?.canEdit == true
-                  ? (status) => _studyUpdate(data, note, status: status)
-                  : null,
-              onSaveStudy:
-                  activePersonal?.canEdit == true &&
-                      note.category != LearningNotesCategory.vocabulary
-                  ? () => _studyUpdate(
-                      data,
-                      note,
-                      saved: !activePersonal!.saved(note.id),
-                    )
-                  : null,
-              initiallyExpanded: focusedId == note.id,
-              focusedOccurrence: focusedId == note.id
-                  ? widget.initialOccurrenceIndex
-                  : null,
-              activeClipKey: activeClip,
-              clipEnabled: !_loadingClip,
-              onClip:
-                  widget.guardPlayer &&
-                      data.isCurrent &&
-                      _historicalId == null &&
-                      data.documentId != null
-                  ? (occurrence) => _playOriginal(data, note, occurrence)
-                  : null,
-              onLocate:
-                  widget.onLocated != null &&
-                      widget.guardPlayer &&
-                      data.isCurrent &&
-                      _historicalId == null &&
-                      data.documentId != null
-                  ? (occurrence) => _locateOriginal(data, note, occurrence)
-                  : null,
-              dictionaryEnabled: !_openingDictionary,
-              onDictionary:
-                  note.lemma == null ||
-                      normalizeDictionaryWord(note.lemma!).isEmpty
-                  ? null
-                  : (occurrence) => _dictionary(data, note, occurrence),
+            return _noteTile(
+              data,
+              note,
+              activePersonal,
+              personalReady,
+              focusedId: focusedId,
+              activeClip: activeClip,
             );
           },
         ),
       ),
+    );
+  }
+
+  Widget _noteTile(
+    LearningNotesState data,
+    LearningNote note,
+    PersonalLearningSnapshot? activePersonal,
+    bool personalReady, {
+    required String? focusedId,
+    required String? activeClip,
+  }) {
+    return _LearningNoteTile(
+      key: ValueKey(note.id),
+      contextual: widget.contextual,
+      note: note,
+      studyStatus: activePersonal?.statusOf(note.id),
+      studySaved: activePersonal?.saved(note.id) ?? false,
+      studyEnabled:
+          activePersonal?.canEdit == true && !_savingStudy && personalReady,
+      onStudy: activePersonal?.canEdit == true
+          ? (status) => _studyUpdate(data, note, status: status)
+          : null,
+      onSaveStudy:
+          activePersonal?.canEdit == true &&
+              note.category != LearningNotesCategory.vocabulary
+          ? () =>
+                _studyUpdate(data, note, saved: !activePersonal!.saved(note.id))
+          : null,
+      initiallyExpanded: focusedId == note.id,
+      focusedOccurrence: focusedId == note.id ? _focusedOccurrence : null,
+      activeClipKey: activeClip,
+      clipEnabled: !_loadingClip,
+      onClip:
+          widget.guardPlayer &&
+              data.isCurrent &&
+              _historicalId == null &&
+              data.documentId != null
+          ? (occurrence) => _playOriginal(data, note, occurrence)
+          : null,
+      onLocate:
+          widget.onLocated != null &&
+              widget.guardPlayer &&
+              data.isCurrent &&
+              _historicalId == null &&
+              data.documentId != null
+          ? (occurrence) => _locateOriginal(data, note, occurrence)
+          : null,
+      dictionaryEnabled: !_openingDictionary,
+      onDictionary:
+          note.lemma == null || normalizeDictionaryWord(note.lemma!).isEmpty
+          ? null
+          : (occurrence) => _dictionary(data, note, occurrence),
+    );
+  }
+
+  Widget _contextualContent(
+    LearningNotesState data,
+    PersonalLearningSnapshot? personal,
+    bool personalReady,
+  ) {
+    final available = <(LearningHighlight, LearningNote)>[
+      for (final h in widget.contextualHighlights)
+        for (final note in data.notes)
+          if (note.id == h.itemId &&
+              h.occurrenceIndex >= 0 &&
+              h.occurrenceIndex < note.contexts.length &&
+              note.contexts[h.occurrenceIndex].cueIds.contains(
+                widget.initialCueId,
+              ))
+            (h, note),
+    ];
+    final selected = available
+        .where(
+          (entry) =>
+              entry.$1.itemId == _focusedItem &&
+              entry.$1.occurrenceIndex == _focusedOccurrence,
+        )
+        .firstOrNull;
+    final activeClip = ref.watch(
+      playerViewModelProvider.select((s) => s.learningClipKey),
+    );
+    if (available.isEmpty || (_focusedItem != null && selected == null)) {
+      return _message('無法定位本句教材', '請關閉學習卡片，再由字幕重新開啟。');
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: EditorialSpacing.lg),
+          child: Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Text(
+                '本句學習重點 · ${available.map((e) => e.$2.id).toSet().length} 項',
+                style: Theme.of(context).textTheme.titleSmall,
+              ),
+              if (selected != null)
+                TextButton(
+                  onPressed: activeClip != null || _loadingClip
+                      ? null
+                      : () {
+                          setState(() {
+                            _focusedItem = null;
+                            _focusedOccurrence = null;
+                          });
+                        },
+                  child: const Text('本句全部教材'),
+                ),
+            ],
+          ),
+        ),
+        Expanded(
+          child: ListView(
+            key: ValueKey('contextual-notes-$_focusedItem-$_focusedOccurrence'),
+            controller: widget.contextualScrollController,
+            physics: const AlwaysScrollableScrollPhysics(),
+            padding: const EdgeInsets.only(bottom: EditorialSpacing.lg),
+            children: [
+              if (selected == null) ...[
+                Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: EditorialSpacing.lg,
+                    vertical: EditorialSpacing.sm,
+                  ),
+                  child: Text(
+                    widget.contextualRequest!.english.cues
+                        .firstWhere((cue) => cue.id == widget.initialCueId)
+                        .text,
+                    style: EditorialTypography.english(context, size: 16),
+                    maxLines: 3,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+                const Divider(),
+                for (final (h, note) in available)
+                  ListTile(
+                    key: ValueKey(
+                      'contextual-item-${h.itemId}-${h.occurrenceIndex}',
+                    ),
+                    title: Text(switch (note.category) {
+                      LearningNotesCategory.grammar => '文法：${note.displayText}',
+                      LearningNotesCategory.sentenceAnalysis =>
+                        '長難句：${note.displayText}',
+                      _ => note.displayText,
+                    }),
+                    subtitle: Text(
+                      note.meaning,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: () => setState(() {
+                      _focusedItem = h.itemId;
+                      _focusedOccurrence = h.occurrenceIndex;
+                    }),
+                  ),
+              ] else
+                _noteTile(
+                  data,
+                  selected.$2,
+                  personal,
+                  personalReady,
+                  focusedId: selected.$2.id,
+                  activeClip: activeClip,
+                ),
+            ],
+          ),
+        ),
+        if (selected != null && widget.onOpenFull != null)
+          Padding(
+            padding: const EdgeInsets.symmetric(
+              horizontal: EditorialSpacing.lg,
+            ),
+            child: OutlinedButton(
+              onPressed:
+                  activeClip != null || _loadingClip || _openingDictionary
+                  ? null
+                  : () {
+                      if (_allowed(ref, watch: false) &&
+                          _contextualSelection != null) {
+                        widget.onOpenFull!(_contextualSelection!);
+                      }
+                    },
+              child: const Text('查看完整解析'),
+            ),
+          ),
+      ],
     );
   }
 
@@ -799,7 +1032,9 @@ final class _LearningNotesPageState extends ConsumerState<LearningNotesPage> {
             .showSnackBar(const SnackBar(content: Text('字幕或教材已變更，無法定位原句。')));
         return;
       }
-      await ref.read(playerViewModelProvider.notifier).seekTo(range.startMs);
+      await ref
+          .read(playerViewModelProvider.notifier)
+          .seekTo(range.startMs, preserveContextualPause: widget.contextual);
       if (!mounted || !authorized()) return;
       if (ref.read(playerViewModelProvider).errorMessage != null) {
         ScaffoldMessenger.of(context)
@@ -965,6 +1200,7 @@ final class _LearningNoteTile extends StatefulWidget {
     required this.note,
     required this.dictionaryEnabled,
     this.initiallyExpanded = false,
+    this.contextual = false,
     this.focusedOccurrence,
     this.activeClipKey,
     this.clipEnabled = true,
@@ -984,6 +1220,7 @@ final class _LearningNoteTile extends StatefulWidget {
   final VoidCallback? onSaveStudy;
   final bool dictionaryEnabled;
   final bool initiallyExpanded;
+  final bool contextual;
   final int? focusedOccurrence;
   final bool clipEnabled;
   final String? activeClipKey;
@@ -1031,7 +1268,8 @@ final class _LearningNoteTileState extends State<_LearningNoteTile> {
     final orderedContexts = [
       if (focus != null && focus >= 0 && focus < note.contexts.length)
         (focus, note.contexts[focus]),
-      ...note.contexts.indexed.where((entry) => entry.$1 != focus),
+      if (!widget.contextual)
+        ...note.contexts.indexed.where((entry) => entry.$1 != focus),
     ];
     final sourceContexts = <Widget>[
       if (note.contexts.isNotEmpty) ...[
@@ -1124,7 +1362,7 @@ final class _LearningNoteTileState extends State<_LearningNoteTile> {
             ),
           ),
       ],
-      if (note.contexts.length > _visibleContexts)
+      if (!widget.contextual && note.contexts.length > _visibleContexts)
         TextButton(
           onPressed: () => setState(() => _visibleContexts += 10),
           child: const Text('顯示更多原句'),
@@ -1233,7 +1471,7 @@ final class _LearningNoteTileState extends State<_LearningNoteTile> {
                       ),
                   ],
                 ),
-              if (isAnalysis) ...sourceContexts,
+              if (isAnalysis && !widget.contextual) ...sourceContexts,
               _section(context, 'AI 語境解說', Text(note.explanation)),
               if (note.grammar case final grammar?) ...[
                 _section(context, '文法規則（AI）', Text(grammar.rule)),
@@ -1242,15 +1480,17 @@ final class _LearningNoteTileState extends State<_LearningNoteTile> {
                   '句型結構（AI）',
                   _analysisBlock(context, grammar.structure),
                 ),
-                _section(
-                  context,
-                  'AI 改寫（非原始字幕）',
-                  Text(
-                    grammar.rewrite,
-                    style: EditorialTypography.english(context),
+                if (!widget.contextual)
+                  _section(
+                    context,
+                    'AI 改寫（非原始字幕）',
+                    Text(
+                      grammar.rewrite,
+                      style: EditorialTypography.english(context),
+                    ),
                   ),
-                ),
-                if (grammar.commonMistakes.isNotEmpty) ...[
+                if (!widget.contextual &&
+                    grammar.commonMistakes.isNotEmpty) ...[
                   _heading(context, '常見錯誤與說明（AI）'),
                   for (final mistake in grammar.commonMistakes)
                     Padding(
@@ -1280,7 +1520,11 @@ final class _LearningNoteTileState extends State<_LearningNoteTile> {
                   _analysisBlock(context, analysis.mainClause),
                 ),
                 _heading(context, '逐步拆解（AI 分析）'),
-                for (final (index, step) in analysis.steps.indexed)
+                for (final (index, step)
+                    in (widget.contextual
+                            ? analysis.steps.take(2)
+                            : analysis.steps)
+                        .indexed)
                   Padding(
                     padding: const EdgeInsets.only(bottom: EditorialSpacing.md),
                     child: Column(
@@ -1309,10 +1553,13 @@ final class _LearningNoteTileState extends State<_LearningNoteTile> {
                 _section(context, '衍生詞', Text(note.wordFamily.join(' · '))),
               if (note.alternatives.isNotEmpty)
                 _section(context, '相近用語', Text(note.alternatives.join(' · '))),
-              if (!isAnalysis) ...sourceContexts,
+              if (!isAnalysis && !widget.contextual) ...sourceContexts,
               if (note.examples.isNotEmpty) ...[
                 _heading(context, 'AI 自造例句（非原始字幕）'),
-                for (final example in note.examples)
+                for (final example
+                    in widget.contextual
+                        ? note.examples.take(1)
+                        : note.examples)
                   Padding(
                     padding: const EdgeInsets.only(bottom: EditorialSpacing.sm),
                     child: Column(
@@ -1339,6 +1586,7 @@ final class _LearningNoteTileState extends State<_LearningNoteTile> {
                     ),
                   ),
               ],
+              if (widget.contextual) ...sourceContexts,
             ],
           ),
         ],

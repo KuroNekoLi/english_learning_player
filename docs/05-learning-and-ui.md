@@ -100,3 +100,12 @@ bilingualShown
 - AppBar 48px、三主 Tab 與語言區 44px 基本觸控目標；語言控制改為分段色塊。字幕卡 44px 操作列、12px metadata、教材 icon 與數量同列（不再浮動），正文保持可自訂字級，預設行高 1.35、間距 8；既有自訂值不重置。
 - 393×661 Chromium fixture：頂部 136、字幕 424、分隔 1、精簡播放器 100 logical px；展開時字幕 359、播放器 165。320×600 仍保持 active cue 完整顯示。
 - 截圖是實際 Chromium 行動 viewport 渲染，不是 Golden 或真實手機 Safari。實體 iPhone 不可用；正式登入／音訊與 iOS Safari 尚待人工驗收。見 [驗收](agent/v2.1-visual-qa/README.md)。
+
+## 13. WP-32.6.3 Contextual Learning Bottom Sheet（V2.2）
+- Level 1：底線開啟固定 itemId／occurrenceIndex；教材數量按鈕直接開啟固定 cueId 的四類教材清單，不再使用 PopupMenu 或直接切換 Tab。
+- Level 2：共用 ContextualLearningSheet 以 Flutter showModalBottomSheet + DraggableScrollableSheet 呈現，獨立 ListView controller，初始 72%、最小 55%、最大 95%，可拖曳、明確展開／收合及關閉。重用 LearningNotesPage / 原有個人化、原音片段、字典、TTS 元件，聚焦單一原句 occurrence、第一個例句及至多兩個長難句拆解步驟；完整內容在 Level 3。
+- PlayerViewModel 以單次 pause ticket 借用暫停狀態，不 reload、不 seek；退出時先停止原音／TTS，再在同一有效帳號、教材、軌道、索引、播放 session 與 route 下恢復原本播放。已暫停不自動播放；外部播放、明確 transport、生命週期、帳號或過期索引可撤銷 ticket。明確定位才允許 seek，沿用 validated clip range。原音試聽仍使用既有 restore checkpoint。
+- SubtitleTranscript.followSuspended 是暫時覆蓋狀態，保留 _following/manual offset；關閉後只在原本 follow 啟用時定位最新 cue。Level 3 隱藏字幕時也停止捲動；明確原文定位才重置定位 anchor。overlay 不插入 item、不改 row height、不重建 list。
+- Level 3 預設不跟隨；保留整篇教材、聚焦解析及完整分類入口。精聽／遮蔽／中文-only 仍不可從字幕開啟 contextual 教材。
+- 帳號、英文/中文 track、索引及 documentId 必須仍有效；contextual UI 不使用 stale refresh data。Schema、Drift、Firebase、原始字幕及音訊引擎不變。
+- 視覺沿用 Editorial tokens；未改 V2.1 字幕／播放器正常配置或舊 Golden 基準。實際驗收及風險見 [交棒](agent/wp-32.6.3-visual-qa/README.md)。

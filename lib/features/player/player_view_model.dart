@@ -52,6 +52,9 @@ final class PlayerViewModel extends Notifier<PlayerViewState> {
   int _openGeneration = 0;
   bool _disposed = false;
   bool _closingAccount = false;
+  Object? _contextualPause;
+  bool _contextualWasPlaying = false;
+  bool _contextualPauseReady = false;
 
   PlayerBookmarkIndex _bookmarks = const {};
   bool _togglingBookmark = false;
@@ -71,6 +74,7 @@ final class PlayerViewModel extends Notifier<PlayerViewState> {
     bool autoplay = false,
   }) async {
     _ensureUsable();
+    cancelContextualPause();
     if (_closingAccount) return;
     await _learningClip.stop(resumePlaying: false);
     if (_closingAccount || _disposed) return;
@@ -178,6 +182,16 @@ final class PlayerViewModel extends Notifier<PlayerViewState> {
   }
 
   void _updatePlayback(PlaybackSnapshot snapshot) {
+    // Native media controls can operate directly on AudioEngine. A new
+    // play after our pause has settled is explicit user intent; never
+    // automatically resume over a subsequent native pause. Preview
+    // snapshots are already suppressed by PlayerSessionResources.
+    if (_contextualPauseReady &&
+        (snapshot.playing ||
+            snapshot.processingState == AudioProcessingState.error ||
+            snapshot.processingState == AudioProcessingState.completed)) {
+      cancelContextualPause();
+    }
     if (snapshot.processingState == AudioProcessingState.error &&
         _bundle?.source.uri.scheme == 'https') {
       state = state.copyWith(
@@ -192,7 +206,79 @@ final class PlayerViewModel extends Notifier<PlayerViewState> {
     }
   }
 
+  /// A temporary study surface borrows only the pause state, not the
+  /// source, seek position or LearningSession. Explicit transport actions
+  /// and lifecycle exit revoke its permission to resume.
+  Future<Object?> beginContextualPause() async {
+    if (_contextualPause != null ||
+        _learningClip.active ||
+        !state.isReady ||
+        state.playback == null ||
+        _closingAccount) {
+      return null;
+    }
+    final token = _contextualPause = Object();
+    final generation = _openGeneration;
+    _contextualWasPlaying = _audioEngine.snapshot.playing;
+    if (_contextualWasPlaying) {
+      await _runAudioCommand(
+        _audioEngine.pause,
+        persistProgress: true,
+        preserveContextualPause: true,
+      );
+    }
+    if (!_isCurrent(generation) ||
+        _contextualPause != token ||
+        _audioEngine.snapshot.playing ||
+        state.errorMessage != null) {
+      if (_contextualPause == token) cancelContextualPause();
+      return null;
+    }
+    _contextualPauseReady = true;
+    return token;
+  }
+
+  void cancelContextualPause() {
+    _contextualPause = null;
+    _contextualWasPlaying = false;
+    _contextualPauseReady = false;
+  }
+
+  Future<void> endContextualPause(
+    Object token, {
+    required bool Function() authorized,
+  }) async {
+    if (_contextualPause != token) return;
+    final generation = _openGeneration;
+    try {
+      await _learningClip.stop(resumePlaying: false);
+      if (!_isCurrent(generation) || _contextualPause != token) return;
+      await ref.read(speechPlaybackProvider).stopAll();
+      if (!_isCurrent(generation) ||
+          _contextualPause != token ||
+          !authorized()) {
+        return;
+      }
+      if (_contextualWasPlaying &&
+          !_audioEngine.snapshot.playing &&
+          _audioEngine.snapshot.processingState !=
+              AudioProcessingState.completed &&
+          _audioEngine.snapshot.processingState != AudioProcessingState.error) {
+        await _runAudioCommand(() async {
+          if (_contextualPause == token &&
+              _isCurrent(generation) &&
+              authorized()) {
+            await _audioEngine.play();
+          }
+        }, preserveContextualPause: true);
+      }
+    } finally {
+      if (_contextualPause == token) cancelContextualPause();
+    }
+  }
+
   Future<void> togglePlayback() async {
+    cancelContextualPause();
     if (_learningClip.active) {
       await stopLearningClip();
       return;
@@ -206,16 +292,22 @@ final class PlayerViewModel extends Notifier<PlayerViewState> {
     }
   }
 
-  Future<void> seekTo(int positionMs) async {
+  Future<void> seekTo(
+    int positionMs, {
+    bool preserveContextualPause = false,
+  }) async {
+    if (!preserveContextualPause) cancelContextualPause();
     await _learningClip.stop(resumePlaying: false);
     _session?.cancelOneShotPlayback();
     await _runAudioCommand(
       () => _audioEngine.seekTo(Duration(milliseconds: positionMs)),
       persistProgress: true,
+      preserveContextualPause: preserveContextualPause,
     );
   }
 
   Future<void> onLifecycleExit() async {
+    cancelContextualPause();
     await _learningClip.stop(resumePlaying: false);
     await _resources.onLifecycleExit(_audioEngine.snapshot);
   }
@@ -424,6 +516,7 @@ final class PlayerViewModel extends Notifier<PlayerViewState> {
   }
 
   void toggleIntensiveMode() {
+    cancelContextualPause();
     if (_learningClip.active) {
       unawaited(
         _learningClip.stop(resumePlaying: false).then((_) {
@@ -457,6 +550,7 @@ final class PlayerViewModel extends Notifier<PlayerViewState> {
   }
 
   void setNormalVisibility(SubtitleVisibility visibility) {
+    cancelContextualPause();
     if (_learningClip.active) {
       unawaited(_learningClip.stop(resumePlaying: false));
     }
@@ -659,7 +753,9 @@ final class PlayerViewModel extends Notifier<PlayerViewState> {
   Future<void> _runAudioCommand(
     Future<void> Function() command, {
     bool persistProgress = false,
+    bool preserveContextualPause = false,
   }) async {
+    if (!preserveContextualPause) cancelContextualPause();
     final generation = _openGeneration;
     if (_closingAccount || !state.isReady) return;
     await _learningClip.stop(resumePlaying: false);
@@ -680,6 +776,7 @@ final class PlayerViewModel extends Notifier<PlayerViewState> {
 
   /// Finish pending progress on the current account, then unload its media.
   Future<void> closeForAccountChange() async {
+    cancelContextualPause();
     _closingAccount = true;
     _openGeneration++;
     await _learningClip.stop(resumePlaying: false);
@@ -700,6 +797,7 @@ final class PlayerViewModel extends Notifier<PlayerViewState> {
   }
 
   Future<void> _disposeResources() async {
+    cancelContextualPause();
     _disposed = true;
     _openGeneration++;
     await _learningClip.stop(resumePlaying: false);

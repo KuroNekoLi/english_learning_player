@@ -79,3 +79,5 @@
 - [WP-32.6.1 Player UI/UX V2 P0 交棒](agent/wp-32.6.1-player-workspace-p0-handoff.md)：三 Tab、四類本句教材、原句定位、全寬字幕、527 PASS／5 SKIP、7 張 Golden 與 Web JS Build。
 
 - [WP-32.6.2 V2.1 真實瀏覽器截圖驗收](agent/v2.1-visual-qa/README.md)。
+
+- [WP-32.6.3 V2.2 Contextual Learning Bottom Sheet 交棒](agent/wp-32.6.3-visual-qa/README.md)：播放與跟隨隔離、四類即時教材、實際瀏覽器操作及截圖。

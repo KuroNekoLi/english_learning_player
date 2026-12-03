@@ -48,6 +48,7 @@ Future<void> mount(
   SubtitleTimeline data,
   ValueNotifier<int?> active, {
   bool dark = false,
+  ValueNotifier<bool>? suspended,
 }) async {
   tester.view.devicePixelRatio = 1;
   tester.view.physicalSize = const Size(390, 780);
@@ -59,18 +60,22 @@ Future<void> mount(
       home: Scaffold(
         body: ValueListenableBuilder<int?>(
           valueListenable: active,
-          builder: (context, index, _) => SubtitleTranscript(
-            timeline: data,
-            materialId: 'lesson',
-            materialTitle: 'Fixture',
-            visibility: SubtitleVisibility.bilingual,
-            activeCueId: index == null ? null : 'en-$index',
-            intensive: false,
-            isCurrentCueBookmarked: false,
-            onPlayCue: (_) async {},
-            onBookmark: () async {},
-            playing: true,
-            onTogglePlayback: () async {},
+          builder: (context, index, _) => ListenableBuilder(
+            listenable: suspended ?? active,
+            builder: (context, _) => SubtitleTranscript(
+              followSuspended: suspended?.value ?? false,
+              timeline: data,
+              materialId: 'lesson',
+              materialTitle: 'Fixture',
+              visibility: SubtitleVisibility.bilingual,
+              activeCueId: index == null ? null : 'en-$index',
+              intensive: false,
+              isCurrentCueBookmarked: false,
+              onPlayCue: (_) async {},
+              onBookmark: () async {},
+              playing: true,
+              onTogglePlayback: () async {},
+            ),
           ),
         ),
       ),
@@ -160,6 +165,58 @@ void main() {
     expect(card(99), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets(
+    'WP-32.6.3 suspending follow freezes viewport across distant changes and resumes latest cue',
+    (tester) async {
+      final active = ValueNotifier<int?>(0);
+      final suspended = ValueNotifier(false);
+      addTearDown(active.dispose);
+      addTearDown(suspended.dispose);
+      await mount(tester, timeline(1002), active, suspended: suspended);
+      final controller = tester.widget<CustomScrollView>(viewport).controller!;
+      final before = controller.offset;
+      suspended.value = true;
+      await tester.pumpAndSettle();
+      active.value = 100;
+      await tester.pumpAndSettle();
+      active.value = 500;
+      await tester.pumpAndSettle();
+      expect(card(500), findsNothing);
+      expect(controller.offset, before);
+      suspended.value = false;
+      await tester.pumpAndSettle();
+      expectActive(tester, 500);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'WP-32.6.3 preserves manually disabled follow after overlay closes',
+    (tester) async {
+      final active = ValueNotifier<int?>(0);
+      final suspended = ValueNotifier(false);
+      addTearDown(active.dispose);
+      addTearDown(suspended.dispose);
+      await mount(tester, timeline(1002), active, suspended: suspended);
+      await tester.drag(viewport, const Offset(0, -300));
+      await tester.pumpAndSettle();
+      final controller = tester.widget<CustomScrollView>(viewport).controller!;
+      final before = controller.offset;
+      suspended.value = true;
+      await tester.pumpAndSettle();
+      active.value = 1000;
+      await tester.pumpAndSettle();
+      suspended.value = false;
+      await tester.pumpAndSettle();
+      expect(card(1000), findsNothing);
+      expect(controller.offset, before);
+      expect(find.text('回到播放位置'), findsOneWidget);
+      await tester.tap(find.text('回到播放位置'));
+      await tester.pumpAndSettle();
+      expectActive(tester, 1000);
+    },
+  );
 
   testWidgets('rapid distant changes and backward seek settle on latest cue', (
     tester,

@@ -287,6 +287,12 @@
 - 風險：Widget/Golden 合成資料與 JS Build 不等同真實 Firebase、Safari/Chrome 或原生實機驗收；Wasm 仍有 flutter_tts 4.2.5 既有 interop 警告。P0 不包含雙欄、播放器收合與額外播放偏好。
 - 證據：[WP-32.6.1 交棒](agent/wp-32.6.1-player-workspace-p0-handoff.md)。
 
+### WP-32.6.3 決策 — Contextual Learning 狀態隔離
+- Modal sheet 獨立於 lazy transcript；不得用 inline expansion 改變字幕列高。使用可調整高度 55/72/95% 與既有 Editorial 元件。
+- 自動 resume 為單次暫停權限，遇到無效 session、外部播放、明確 transport、帳號/教材/索引變更或 lifecycle exit 即撤銷，安全優先於恢復。只有經 validated occurrence 授權的明確原文定位可以 seek。正常關閉恢復原播放與 follow；手動 browsing 保留原 offset。
+- 原音/TTS 先停止再 resume；使用既有進度與 clip 防污染契約。Level 3 不預設隨播放捲動。無資料契約或 Firebase 變更。
+- Chromium 隔離 fixture 真實操作及 geometry PASS，不等於實體 iPhone Safari、Firebase 真實媒體、系統 TTS 或硬體媒體鍵驗收。參考 [QA](agent/wp-32.6.3-visual-qa/README.md)。
+
 ## 風險清單
 | 風險 | 嚴重度 | 失敗形態 | 降低方式 / 檢驗 |
 |---|---|---|---|

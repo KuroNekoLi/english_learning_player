@@ -11,7 +11,6 @@ import '../../subtitles/domain/subtitle_timeline.dart';
 import 'playback_time_label.dart';
 import '../subtitle_style.dart';
 import '../../learning_content/domain/learning_playback_index.dart';
-import '../../learning_content/learning_content_repository.dart';
 
 final class SubtitleCueCard extends StatelessWidget {
   const SubtitleCueCard({
@@ -34,6 +33,7 @@ final class SubtitleCueCard extends StatelessWidget {
     this.learningHighlights = const [],
     this.learningItems,
     this.onLearningTap,
+    this.onLearningCueTap,
   });
 
   final SubtitleLine line;
@@ -54,6 +54,7 @@ final class SubtitleCueCard extends StatelessWidget {
   final List<LearningHighlight> learningHighlights;
   final List<LearningHighlight>? learningItems;
   final ValueChanged<LearningHighlight>? onLearningTap;
+  final ValueChanged<List<LearningHighlight>>? onLearningCueTap;
 
   @override
   Widget build(BuildContext context) {
@@ -161,68 +162,48 @@ final class SubtitleCueCard extends StatelessWidget {
                       ),
                     if (showEnglish &&
                         cueItems.isNotEmpty &&
-                        onLearningTap != null)
-                      PopupMenuButton<LearningHighlight>(
-                        tooltip: '本句學習重點',
-                        padding: EdgeInsets.zero,
-                        onSelected: onLearningTap,
-                        itemBuilder: (_) => [
-                          PopupMenuItem<LearningHighlight>(
-                            enabled: false,
-                            child: Text(
-                              '本句學習重點 · ${cueItems.map((h) => h.itemId).toSet().length} 項',
+                        onLearningCueTap != null)
+                      Tooltip(
+                        message: '本句學習重點',
+                        child: InkWell(
+                          onTap: () => onLearningCueTap!(cueItems),
+                          child: ConstrainedBox(
+                            constraints: const BoxConstraints(
+                              minHeight: 44,
+                              minWidth: 52,
                             ),
-                          ),
-                          for (final h in {
-                            for (final h in cueItems)
-                              (h.itemId, h.occurrenceIndex): h,
-                          }.values)
-                            PopupMenuItem(
-                              value: h,
-                              child: Text(switch (h.kind) {
-                                LearningItemKind.grammar => '文法：${h.label}',
-                                LearningItemKind.sentenceAnalysis =>
-                                  '長難句：${h.label}',
-                                _ => h.label,
-                              }),
-                            ),
-                        ],
-                        child: ConstrainedBox(
-                          constraints: const BoxConstraints(
-                            minHeight: 44,
-                            minWidth: 52,
-                          ),
-                          child: Center(
-                            child: DecoratedBox(
-                              decoration: BoxDecoration(
-                                color: colors.primary.withValues(alpha: .08),
-                                borderRadius: BorderRadius.circular(6),
-                              ),
-                              child: Padding(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 6,
-                                  vertical: 4,
+                            child: Center(
+                              child: DecoratedBox(
+                                decoration: BoxDecoration(
+                                  color: colors.primary.withValues(alpha: .08),
+                                  borderRadius: BorderRadius.circular(6),
                                 ),
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Icon(
-                                      Icons.auto_stories_outlined,
-                                      size: 16,
-                                      color: colors.primary,
-                                    ),
-                                    const SizedBox(width: 4),
-                                    Text(
-                                      '$count',
-                                      style: Theme.of(context)
-                                          .textTheme
-                                          .labelSmall
-                                          ?.copyWith(
-                                            color: colors.primary,
-                                            fontWeight: FontWeight.w500,
-                                          ),
-                                    ),
-                                  ],
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 6,
+                                    vertical: 4,
+                                  ),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Icon(
+                                        Icons.auto_stories_outlined,
+                                        size: 16,
+                                        color: colors.primary,
+                                      ),
+                                      const SizedBox(width: 4),
+                                      Text(
+                                        '$count',
+                                        style: Theme.of(context)
+                                            .textTheme
+                                            .labelSmall
+                                            ?.copyWith(
+                                              color: colors.primary,
+                                              fontWeight: FontWeight.w500,
+                                            ),
+                                      ),
+                                    ],
+                                  ),
                                 ),
                               ),
                             ),

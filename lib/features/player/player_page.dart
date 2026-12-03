@@ -16,6 +16,7 @@ import 'subtitle_style.dart';
 import '../dictionary/dictionary_dependencies.dart';
 import '../../core/db/account_database_providers.dart';
 import '../learning_content/widgets/learning_notes_page.dart';
+import '../learning_content/widgets/contextual_learning_sheet.dart';
 import '../learning_content/learning_playback_dependencies.dart';
 import '../learning_content/domain/learning_notes.dart';
 import '../learning_content/learning_content_repository.dart';
@@ -47,6 +48,7 @@ final class PlayerPage extends ConsumerStatefulWidget {
 final class _PlayerPageState extends ConsumerState<PlayerPage>
     with WidgetsBindingObserver {
   int _tab = 0;
+  bool _contextualOpen = false;
   int _noteRevision = 0;
   int _transcriptRevision = 0;
   String? _initialCueId;
@@ -116,23 +118,29 @@ final class _PlayerPageState extends ConsumerState<PlayerPage>
         (s) => canOpenLearningNotes(s, widget.material.id),
       ),
       (_, allowed) {
+        if (!allowed && _contextualOpen) viewModel.cancelContextualPause();
         if (!allowed && _tab != 0) _selectTab(0);
       },
     );
     ref.listen(accountScopeProvider, (_, next) {
+      if (_contextualOpen) viewModel.cancelContextualPause();
       if (_tab != 0) _selectTab(0);
     });
     return CallbackShortcuts(
-      bindings: {
-        const SingleActivator(LogicalKeyboardKey.space):
-            viewModel.togglePlayback,
-        const SingleActivator(LogicalKeyboardKey.arrowRight): viewModel.nextCue,
-        const SingleActivator(LogicalKeyboardKey.arrowLeft):
-            viewModel.previousCue,
-        const SingleActivator(LogicalKeyboardKey.keyA): viewModel.previousCue,
-        const SingleActivator(LogicalKeyboardKey.keyS): viewModel.replay,
-        const SingleActivator(LogicalKeyboardKey.keyD): viewModel.nextCue,
-      },
+      bindings: _contextualOpen
+          ? const {}
+          : {
+              const SingleActivator(LogicalKeyboardKey.space):
+                  viewModel.togglePlayback,
+              const SingleActivator(LogicalKeyboardKey.arrowRight):
+                  viewModel.nextCue,
+              const SingleActivator(LogicalKeyboardKey.arrowLeft):
+                  viewModel.previousCue,
+              const SingleActivator(LogicalKeyboardKey.keyA):
+                  viewModel.previousCue,
+              const SingleActivator(LogicalKeyboardKey.keyS): viewModel.replay,
+              const SingleActivator(LogicalKeyboardKey.keyD): viewModel.nextCue,
+            },
       child: Focus(
         autofocus: true,
         child: Scaffold(
@@ -358,70 +366,50 @@ final class _PlayerPageState extends ConsumerState<PlayerPage>
                                           style: style,
                                           savedWords: savedWords,
                                           learningIndex: index,
-                                          onLearningTap: index == null
+                                          followSuspended:
+                                              _contextualOpen || activeTab != 0,
+                                          onLearningTap:
+                                              index == null ||
+                                                  indexRequest == null
                                               ? null
                                               : (cueId, highlight) {
-                                                  final current = ref.read(
-                                                    playerViewModelProvider,
-                                                  );
-                                                  final currentScope = ref.read(
-                                                    accountScopeProvider,
-                                                  );
-                                                  if (!canOpenLearningNotes(
-                                                        current,
-                                                        widget.material.id,
-                                                      ) ||
-                                                      currentScope.ownerId !=
-                                                          scope.ownerId ||
-                                                      currentScope.cloudUid !=
-                                                          scope.cloudUid ||
-                                                      current.englishTrack !=
-                                                          english ||
-                                                      current.subtitleTracks
-                                                              .where(
-                                                                (t) =>
-                                                                    t.isSelected &&
-                                                                    t.languageTag
-                                                                        .toLowerCase()
-                                                                        .startsWith(
-                                                                          'zh',
-                                                                        ),
-                                                              )
-                                                              .firstOrNull !=
-                                                          chinese ||
-                                                      ref
-                                                          .read(
-                                                            learningPlaybackIndexProvider(
-                                                              indexRequest!,
-                                                            ),
-                                                          )
-                                                          .isLoading ||
-                                                      ref
-                                                              .read(
-                                                                learningPlaybackIndexProvider(
-                                                                  indexRequest,
-                                                                ),
-                                                              )
-                                                              .asData
-                                                              ?.value !=
-                                                          index) {
-                                                    return;
-                                                  }
-                                                  _selectTab(
-                                                    highlight.kind ==
-                                                                LearningItemKind
-                                                                    .grammar ||
-                                                            highlight.kind ==
-                                                                LearningItemKind
-                                                                    .sentenceAnalysis
-                                                        ? 2
-                                                        : 1,
-                                                    cueId: cueId,
-                                                    highlight: highlight,
-                                                    documentId:
-                                                        index.documentId,
+                                                  final lineIndex = state
+                                                      .timeline!
+                                                      .indexOf(cueId);
+                                                  if (lineIndex == null) return;
+                                                  final text = state
+                                                      .timeline!
+                                                      .lines[lineIndex]
+                                                      .english
+                                                      .replaceAll(
+                                                        RegExp(r'\s+'),
+                                                        ' ',
+                                                      )
+                                                      .trim();
+                                                  final items = index
+                                                      .itemsForCue(cueId, text);
+                                                  unawaited(
+                                                    _openContextual(
+                                                      indexRequest,
+                                                      index,
+                                                      cueId,
+                                                      items,
+                                                      selected: highlight,
+                                                    ),
                                                   );
                                                 },
+                                          onLearningCueTap:
+                                              index == null ||
+                                                  indexRequest == null
+                                              ? null
+                                              : (cueId, items) => unawaited(
+                                                  _openContextual(
+                                                    indexRequest,
+                                                    index,
+                                                    cueId,
+                                                    items,
+                                                  ),
+                                                ),
                                           materialId: widget.material.id,
                                           materialTitle: widget.material.title,
                                           visibility:
@@ -508,6 +496,130 @@ final class _PlayerPageState extends ConsumerState<PlayerPage>
         ),
       ),
     );
+  }
+
+  bool _contextualAuthorized(
+    LearningPlaybackRequest request,
+    LearningPlaybackIndex index,
+  ) {
+    if (!mounted) return false;
+    final current = ref.read(playerViewModelProvider);
+    final scope = ref.read(accountScopeProvider);
+    final chinese = current.subtitleTracks
+        .where(
+          (t) => t.isSelected && t.languageTag.toLowerCase().startsWith('zh'),
+        )
+        .firstOrNull;
+    final latest = ref.read(learningPlaybackIndexProvider(request));
+    return canOpenLearningNotes(current, request.materialId) &&
+        current.normalVisibility != SubtitleVisibility.chineseOnly &&
+        scope.ownerId == request.ownerId &&
+        scope.cloudUid == request.cloudUid &&
+        identical(current.englishTrack, request.english) &&
+        chinese == request.chinese &&
+        !latest.isLoading &&
+        identical(latest.asData?.value, index);
+  }
+
+  Future<void> _openContextual(
+    LearningPlaybackRequest request,
+    LearningPlaybackIndex index,
+    String cueId,
+    List<LearningHighlight> items, {
+    LearningHighlight? selected,
+  }) async {
+    if (_contextualOpen ||
+        _tab != 0 ||
+        items.isEmpty ||
+        !_contextualAuthorized(request, index)) {
+      return;
+    }
+    final vm = ref.read(playerViewModelProvider.notifier);
+    setState(() => _contextualOpen = true);
+    Object? token;
+    LearningHighlight? full;
+    var located = false;
+    try {
+      token = await vm.beginContextualPause();
+      if (!mounted || !_contextualAuthorized(request, index)) return;
+      if (token == null) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('目前無法暫停播放，請稍後再試。')));
+        return;
+      }
+      await showModalBottomSheet<void>(
+        context: context,
+        isScrollControlled: true,
+        useSafeArea: true,
+        enableDrag: false,
+        showDragHandle: false,
+        builder: (sheetContext) => ContextualLearningSheet(
+          request: (
+            ownerId: request.ownerId,
+            cloudUid: request.cloudUid,
+            materialId: request.materialId,
+            materialTitle: widget.material.title,
+            documentId: null,
+          ),
+          indexRequest: request,
+          index: index,
+          cueId: cueId,
+          items: List.unmodifiable(items),
+          selected: selected,
+          onLocated: () {
+            if (!sheetContext.mounted ||
+                !_contextualAuthorized(request, index)) {
+              return;
+            }
+            located = true;
+            Navigator.of(sheetContext).pop();
+          },
+          onOpenFull: (highlight) {
+            if (!sheetContext.mounted ||
+                !_contextualAuthorized(request, index)) {
+              return;
+            }
+            full = highlight;
+            Navigator.of(sheetContext).pop();
+          },
+        ),
+      );
+    } finally {
+      try {
+        if (token != null) {
+          await vm.endContextualPause(
+            token,
+            authorized: () =>
+                _contextualAuthorized(request, index) &&
+                (ModalRoute.of(context)?.isCurrent ?? false),
+          );
+        }
+      } catch (_) {
+        if (mounted) {
+          ScaffoldMessenger.of(context)
+              .showSnackBar(const SnackBar(content: Text('無法恢復播放，請手動繼續。')));
+        }
+      }
+      if (mounted) {
+        final valid = _contextualAuthorized(request, index);
+        setState(() {
+          _contextualOpen = false;
+          if (valid && located) _transcriptRevision++;
+        });
+        if (valid && full != null) {
+          final highlight = full!;
+          _selectTab(
+            highlight.kind == LearningItemKind.grammar ||
+                    highlight.kind == LearningItemKind.sentenceAnalysis
+                ? 2
+                : 1,
+            cueId: cueId,
+            highlight: highlight,
+            documentId: index.documentId,
+          );
+        }
+      }
+    }
   }
 
   String _displayTitle(String title) => title
