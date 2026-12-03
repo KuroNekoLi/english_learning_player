@@ -15,6 +15,7 @@ final class NativeCachedPlayback implements MediaByteSource {
     required this.isCurrent,
     required this.refresh,
     required this.onUnsupported,
+    this.onCacheHit,
     DateTime Function()? now,
   }) : _lease = lease,
        _now = now ?? DateTime.now {
@@ -26,6 +27,7 @@ final class NativeCachedPlayback implements MediaByteSource {
   final Future<RemotePlaybackDescriptor?> Function(RemotePlaybackDescriptor)
   refresh;
   final void Function() onUnsupported;
+  final void Function(int index)? onCacheHit;
   final DateTime Function() _now;
   CacheLease _lease;
   final _leases = <CacheLease>{};
@@ -148,11 +150,13 @@ final class NativeCachedPlayback implements MediaByteSource {
       var retried = false;
       while (offset < end) {
         try {
+          int? cacheHit;
           await for (final bytes in cache.reader.readRange(
             lease,
             offset,
             end,
             cancellation: cancellation,
+            onCacheHit: onCacheHit == null ? null : (index) => cacheHit = index,
             beforeFetch: originBudget == null
                 ? null
                 : (bytes, cancellation) => originBudget!.acquire(
@@ -163,6 +167,10 @@ final class NativeCachedPlayback implements MediaByteSource {
           )) {
             await _guard();
             cancellation?.check();
+            if (cacheHit case final index?) {
+              onCacheHit?.call(index);
+              cacheHit = null;
+            }
             offset += bytes.length;
             yield bytes;
           }

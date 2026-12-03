@@ -25,6 +25,20 @@ class SummaryTest(unittest.TestCase):
         self.assertEqual(result["malformedRows"], 1)
         self.assertNotIn("PRIVATE", json.dumps(result))
 
+    def test_prewarm_metrics_are_not_mislabeled_as_actual_bytes(self):
+        rows = [
+            {"trace": "p", "event": "prewarm_begin"},
+            {"trace": "p", "event": "prewarm_end", "outcome": "origin_attempt_completed", "chargedBytes": 262144, "durationMs": 90},
+            {"trace": "s", "event": "startup_begin"},
+            {"trace": "s", "event": "startup_prefetch_hit", "chunkBytes": 262144},
+            {"trace": "s", "event": "startup_ready", "elapsedMs": 10},
+        ]
+        result = summarize(map(json.dumps, rows))["prewarm"]
+        self.assertEqual(result["attempts"], 1)
+        self.assertEqual(result["chargedBytes"], 262144)
+        self.assertEqual(result["observedReadyStartupHits"], 1)
+        self.assertEqual(result["successfulStartupTraces"], 1)
+
     def test_no_origin_is_not_claimed_as_warm(self):
         rows = [
             {"trace": "a", "event": "startup_begin", "platform": "iOS"},

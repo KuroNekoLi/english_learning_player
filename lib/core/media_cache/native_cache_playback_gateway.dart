@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:async';
 
 import 'package:flutter/foundation.dart' show kDebugMode;
 
@@ -11,8 +12,11 @@ import 'native_cached_playback.dart';
 import 'loopback_media_gateway.dart';
 import 'adaptive_prefetch_budget.dart';
 import 'remote_playback_descriptor.dart';
+import 'range_fetcher.dart';
+import 'cache_key.dart';
 
-final class NativeCachePlaybackGateway implements MediaCachePlaybackGateway {
+final class NativeCachePlaybackGateway
+    implements MediaCachePlaybackGateway, PlaybackPrewarmGateway {
   NativeCachePlaybackGateway(this._create);
   final Future<NativeMediaCache> Function() _create;
   Future<NativeMediaCache>? _cache;
@@ -23,8 +27,116 @@ final class NativeCachePlaybackGateway implements MediaCachePlaybackGateway {
   final _opening = <({String profile, String key}), int>{};
   final _epochs = <String, int>{};
   final _cleaning = <String, Future<void>>{};
+  final _prewarming = <String, PrewarmCancellation>{};
+  final _prefetched = <CacheKey, ({DateTime at, int bytes})>{};
 
   Future<NativeMediaCache> _instance() => _cache ??= _create();
+
+  @override
+  Future<void> initializeCache() async {
+    final attempt = _instance();
+    NativeMediaCache cache;
+    try {
+      cache = await attempt;
+    } catch (_) {
+      if (identical(_cache, attempt)) _cache = null;
+      rethrow;
+    }
+    // Recover failure is retried by this same manager, not a new concurrent one.
+    await cache.manager.initialize();
+  }
+
+  @override
+  Future<int> prefetchFirstChunk(
+    RemotePlaybackDescriptor descriptor, {
+    required Future<bool> Function(RemotePlaybackDescriptor) isCurrent,
+    required PrewarmCancellation cancellation,
+    required bool Function(int bytes) reserve,
+  }) async {
+    final profile = descriptor.profileId;
+    if (_prewarming.containsKey(profile)) return 0;
+    _prewarming[profile] = cancellation;
+    final epoch = generation(profile);
+    bool current() =>
+        !cancellation.cancelled &&
+        generation(profile) == epoch &&
+        !_cleaning.containsKey(profile);
+    Future<bool> guard(RemotePlaybackDescriptor d) async =>
+        current() && await isCurrent(d) && current();
+    try {
+      if (!await guard(descriptor) ||
+          hasActiveSource(profile) ||
+          _unsupported.contains(descriptor.key.value)) {
+        return 0;
+      }
+      final cache = await _instance();
+      if (!await guard(descriptor)) return 0;
+      // Do not reactivate revoked profiles speculatively. Normal playback
+      // may reactivate only after a fresh authorized open.
+      final lease = await cache.manager.open(descriptor, guard);
+      if (lease == null) return 0;
+      final token = RangeCancellation();
+      unawaited(cancellation.whenCancelled.then((_) => token.cancel()));
+      if (!current()) token.cancel();
+      var charged = 0;
+      var received = 0;
+      try {
+        final end = descriptor.byteLength.clamp(0, cache.manager.chunkBytes);
+        await for (final bytes in cache.reader.readRange(
+          lease,
+          0,
+          end,
+          cancellation: token,
+          speculative: true,
+          beforeFetch: (bytes, token) async {
+            token.check();
+            if (!await guard(descriptor) ||
+                hasActiveSource(profile) ||
+                !reserve(bytes)) {
+              throw const RangeFetchException(RangeFailure.cancelled);
+            }
+            charged += bytes;
+          },
+        )) {
+          if (!await guard(descriptor)) {
+            token.cancel();
+          } else {
+            received += bytes.length;
+          }
+        }
+        if (kDebugMode &&
+            charged > 0 &&
+            received == end &&
+            await guard(descriptor)) {
+          final verified = await cache.manager.readChunk(lease, 0);
+          if (verified != null && await guard(descriptor)) {
+            _prefetched[descriptor.key] = (
+              at: DateTime.now(),
+              bytes: verified.length,
+            );
+            _prunePrefetched();
+          }
+        }
+        return charged;
+      } finally {
+        token.cancel();
+        await cache.manager.release(lease);
+      }
+    } finally {
+      if (identical(_prewarming[profile], cancellation)) {
+        _prewarming.remove(profile);
+      }
+    }
+  }
+
+  void _prunePrefetched() {
+    if (!kDebugMode) return;
+    final cutoff = DateTime.now().subtract(const Duration(minutes: 10));
+    _prefetched.removeWhere((_, item) => item.at.isBefore(cutoff));
+    while (_prefetched.length > 32) {
+      _prefetched.remove(_prefetched.keys.first);
+    }
+  }
 
   @override
   int generation(String profileId) => _epochs[profileId] ?? 0;
@@ -45,6 +157,7 @@ final class NativeCachePlaybackGateway implements MediaCachePlaybackGateway {
   }) async {
     final trace = PlaybackDiagnostics.startupFor(descriptor.materialId);
     final profile = descriptor.profileId;
+    _prewarming[profile]?.cancel();
     final epoch = _epochs[profile] ?? 0;
     Future<bool> guard(RemotePlaybackDescriptor d) async =>
         (_epochs[profile] ?? 0) == epoch &&
@@ -104,6 +217,18 @@ final class NativeCachePlaybackGateway implements MediaCachePlaybackGateway {
         isCurrent: guard,
         refresh: refresh,
         onUnsupported: () => _unsupported.add(key),
+        onCacheHit: kDebugMode
+            ? (index) {
+                if (index != 0) return;
+                _prunePrefetched();
+                final prepared = _prefetched.remove(descriptor.key);
+                if (prepared != null) {
+                  trace?.event('startup_prefetch_hit', {
+                    'chunkBytes': prepared.bytes,
+                  });
+                }
+              }
+            : null,
       );
       LoopbackMediaGateway? loopback;
       final identity = (profile: profile, key: key);
@@ -198,6 +323,12 @@ final class NativeCachePlaybackGateway implements MediaCachePlaybackGateway {
 
   @override
   Future<void> revokeProfile(String profileId) {
+    _prewarming[profileId]?.cancel();
+    if (kDebugMode) {
+      _prefetched.removeWhere(
+        (key, _) => key.scope == CacheKey.scopeFor(profileId),
+      );
+    }
     _epochs[profileId] = (_epochs[profileId] ?? 0) + 1;
     _direct.removeWhere((_, profile) => profile == profileId);
     _budgets.removeWhere((identity, _) => identity.profile == profileId);

@@ -7,6 +7,7 @@ import '../features/library/library_folder_view_model.dart';
 import '../features/library/library_view_model.dart';
 import '../features/library/material_repository.dart';
 import '../features/library/widgets/library_material_list.dart';
+import '../features/library/widgets/library_prewarm_binding.dart';
 import '../features/library/widgets/library_subtitle_grouping_menu.dart';
 import '../features/library/widgets/library_material_picker.dart';
 import '../features/library/widgets/library_item_actions.dart';
@@ -118,6 +119,7 @@ final class _LibraryFolderPageState extends ConsumerState<LibraryFolderPage> {
   @override
   Widget build(BuildContext context) {
     final account = ref.watch(accountScopeProvider);
+    final prewarm = LibraryPrewarmBinding.watch(ref);
     final provider = folderMaterialsProvider(widget.folder.id);
     final materials = ref.watch(provider);
     final folders = ref.watch(libraryFoldersProvider);
@@ -157,6 +159,7 @@ final class _LibraryFolderPageState extends ConsumerState<LibraryFolderPage> {
       ),
       body: LibraryMaterialList(
         key: ValueKey(account.ownerId),
+        prewarmBinding: prewarm,
         library: materials,
         materials: visible,
         downloadProgress: [

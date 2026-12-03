@@ -31,7 +31,29 @@ def summarize(lines):
     groups = collections.defaultdict(list)
     unfinished = collections.Counter()
     excluded = collections.Counter()
+    prewarm = collections.Counter()
+    prewarm_durations = []
+    startup_hits = 0
+    successful_startups = 0
     for rows in traces.values():
+        prewarm_begin = any(r.get("event") == "prewarm_begin" for r in rows)
+        if prewarm_begin:
+            prewarm["attempts"] += 1
+            end = next((r for r in rows if r.get("event") == "prewarm_end"), None)
+            if end is None:
+                prewarm["incomplete"] += 1
+            else:
+                outcome = end.get("outcome")
+                if outcome not in ("cancelled", "failed", "origin_attempt_completed", "no_origin_charged"):
+                    outcome = "unknown"
+                prewarm[outcome] += 1
+                charged = end.get("chargedBytes")
+                duration = end.get("durationMs")
+                if isinstance(charged, int) and 0 <= charged <= 256 * 1024:
+                    prewarm["chargedBytes"] += charged
+                if isinstance(duration, (int, float)) and math.isfinite(duration) and duration >= 0:
+                    prewarm_durations.append(duration)
+            continue
         begin = next((r for r in rows if r.get("event") == "startup_begin"), None)
         if begin is None:
             excluded["no_startup_begin"] += 1
@@ -74,6 +96,9 @@ def summarize(lines):
         platform = begin.get("platform")
         if not isinstance(platform, str) or platform not in {"android", "iOS", "macOS", "web", "windows", "linux", "fuchsia"}:
             platform = "unknown"
+        successful_startups += 1
+        if any(r.get("event") == "startup_prefetch_hit" for r in window):
+            startup_hits += 1
         groups[(platform, source)].append((elapsed, window))
     result = []
     for (platform, source), attempts in sorted(groups.items()):
@@ -91,6 +116,10 @@ def summarize(lines):
     return {"metric": "startup trace begin to ready; NOT audible TTFA",
             "note": "Origin events are material-correlated observations, not verified cold/warm classification. Stage durations may overlap.",
             "groups": result, "excluded": dict(excluded),
+            "prewarm": {**dict(prewarm), "observedReadyStartupHits": startup_hits,
+                        "successfulStartupTraces": successful_startups,
+                        "attemptDuration": stats(prewarm_durations) if prewarm_durations else None,
+                        "note": "Charged bytes are reserved attempts, not actual transfer or wasted bytes. Hits are observed before ready; no true consumption rate is claimed."},
             "unfinishedStages": dict(unfinished), "malformedRows": malformed}
 
 

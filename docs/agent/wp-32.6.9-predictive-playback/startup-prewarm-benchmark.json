@@ -1,0 +1,129 @@
+{
+  "samples": 12,
+  "delayNewConnectionMs": 35,
+  "delayPerRequestMs": 25,
+  "chunkBytes": 262144,
+  "windowBytes": 1048576,
+  "metrics": {
+    "cold_preparation_ms": {
+      "n": 12,
+      "median": 0.004,
+      "p95": 0.315
+    },
+    "cold_gateway_open_ms": {
+      "n": 12,
+      "median": 2.435,
+      "p95": 13.244
+    },
+    "cold_first_chunk_ms": {
+      "n": 12,
+      "median": 79.054,
+      "p95": 123.805
+    },
+    "cold_window_ms": {
+      "n": 12,
+      "median": 195.622,
+      "p95": 242.727
+    },
+    "cold_foreground_requests": {
+      "n": 12,
+      "median": 4.0,
+      "p95": 4.0
+    },
+    "cold_foreground_bytes": {
+      "n": 12,
+      "median": 1048576.0,
+      "p95": 1048576.0
+    },
+    "cold_total_requests": {
+      "n": 12,
+      "median": 4.0,
+      "p95": 4.0
+    },
+    "cold_total_bytes": {
+      "n": 12,
+      "median": 1048576.0,
+      "p95": 1048576.0
+    },
+    "initialized_preparation_ms": {
+      "n": 12,
+      "median": 1.524,
+      "p95": 2.985
+    },
+    "initialized_gateway_open_ms": {
+      "n": 12,
+      "median": 0.771,
+      "p95": 2.172
+    },
+    "initialized_first_chunk_ms": {
+      "n": 12,
+      "median": 79.514,
+      "p95": 95.709
+    },
+    "initialized_window_ms": {
+      "n": 12,
+      "median": 197.503,
+      "p95": 361.755
+    },
+    "initialized_foreground_requests": {
+      "n": 12,
+      "median": 4.0,
+      "p95": 4.0
+    },
+    "initialized_foreground_bytes": {
+      "n": 12,
+      "median": 1048576.0,
+      "p95": 1048576.0
+    },
+    "initialized_total_requests": {
+      "n": 12,
+      "median": 4.0,
+      "p95": 4.0
+    },
+    "initialized_total_bytes": {
+      "n": 12,
+      "median": 1048576.0,
+      "p95": 1048576.0
+    },
+    "prefetched_preparation_ms": {
+      "n": 12,
+      "median": 98.7705,
+      "p95": 122.321
+    },
+    "prefetched_gateway_open_ms": {
+      "n": 12,
+      "median": 0.7455,
+      "p95": 1.392
+    },
+    "prefetched_first_chunk_ms": {
+      "n": 12,
+      "median": 9.206499999999998,
+      "p95": 26.813
+    },
+    "prefetched_window_ms": {
+      "n": 12,
+      "median": 126.5885,
+      "p95": 154.734
+    },
+    "prefetched_foreground_requests": {
+      "n": 12,
+      "median": 3.0,
+      "p95": 3.0
+    },
+    "prefetched_foreground_bytes": {
+      "n": 12,
+      "median": 786432.0,
+      "p95": 786432.0
+    },
+    "prefetched_total_requests": {
+      "n": 12,
+      "median": 4.0,
+      "p95": 4.0
+    },
+    "prefetched_total_bytes": {
+      "n": 12,
+      "median": 1048576.0,
+      "p95": 1048576.0
+    }
+  }
+}

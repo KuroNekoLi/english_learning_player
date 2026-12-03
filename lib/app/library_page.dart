@@ -14,6 +14,7 @@ import '../features/library/services/media_selection_import_service.dart';
 import '../features/library/widgets/library_actions_menu.dart';
 import '../features/library/widgets/library_item_actions.dart';
 import '../features/library/widgets/library_material_list.dart';
+import '../features/library/widgets/library_prewarm_binding.dart';
 import '../features/library/widgets/source_management_page.dart';
 import '../features/player/player_page.dart';
 import '../features/player/widgets/playback_history_page.dart';
@@ -156,6 +157,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
   @override
   Widget build(BuildContext context) {
     final account = ref.watch(accountScopeProvider);
+    final prewarm = LibraryPrewarmBinding.watch(ref);
     final library = ref.watch(libraryViewModelProvider);
     final folderSource = ref.watch(folderSourceViewModelProvider);
     final folders = ref.watch(libraryFoldersProvider);
@@ -241,6 +243,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
               Expanded(
                 child: LibraryMaterialList(
                   key: ValueKey(account.ownerId),
+                  prewarmBinding: prewarm,
                   library: library,
                   heading: const EditorialPageHeading(
                     eyebrow: "LISTENING LIBRARY",

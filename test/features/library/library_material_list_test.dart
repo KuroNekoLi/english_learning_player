@@ -1,3 +1,6 @@
+import 'package:english_learning_player/features/library/widgets/library_prewarm_binding.dart';
+import 'package:english_learning_player/features/player/services/playback_prewarm_coordinator.dart';
+
 import 'package:english_learning_player/features/library/material_repository.dart';
 import 'package:english_learning_player/features/library/widgets/library_material_list.dart';
 import 'package:english_learning_player/features/library/widgets/library_item_menu.dart';
@@ -38,6 +41,76 @@ void main() {
     audioAssetId: 'asset-2',
     status: MaterialStatus.localReady,
     createdAt: DateTime.utc(2026),
+  );
+
+  testWidgets(
+    'prewarm uses visible rows, recent material and cancels on background',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 500);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final materials = List.generate(
+        30,
+        (i) => LearningMaterial(
+          id: 'cloud-$i',
+          ownerId: 'test',
+          title: 'Lesson $i',
+          audioAssetId: 'audio-$i',
+          status: MaterialStatus.cloudReady,
+          createdAt: DateTime.utc(2026),
+          hasOfflineAudio: false,
+          byteLength: 1000000,
+          durationMs: 60000,
+        ),
+      );
+      final seen = <String>[];
+      final coordinator = PlaybackPrewarmCoordinator(
+        isAllowed: () => true,
+        prepare: (m, token, reserve) async {
+          seen.add(m.id);
+          return 0;
+        },
+      );
+      addTearDown(coordinator.dispose);
+      var opens = 0;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: LibraryMaterialList(
+              prewarmBinding: LibraryPrewarmBinding(
+                coordinator: coordinator,
+                recent: materials.last,
+                playerBusy: false,
+              ),
+              library: AsyncData(materials),
+              materials: materials,
+              gridMode: false,
+              onRetry: () {},
+              onOpen: (_) => opens++,
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(seen.first, 'cloud-29');
+      expect(seen, ['cloud-29', 'cloud-0']);
+      await tester.drag(find.byType(ListView), const Offset(0, -700));
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(seen.length, greaterThan(2));
+      expect(seen.skip(2).every((id) => id != 'cloud-29'), isTrue);
+      final before = seen.length;
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      await tester.pump(const Duration(seconds: 1));
+      expect(seen.length, before);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(seconds: 1));
+      expect(tester.takeException(), isNull);
+      expect(opens, 0);
+    },
   );
 
   testWidgets('shows concise date, duration, size and track counts', (

@@ -260,6 +260,41 @@ void main() {
     expect(ranges.length, 1);
   });
 
+  test(
+    'speculative budget rejection never fails foreground flight for same chunk',
+    () async {
+      final lease = await open();
+      final gate = Completer<void>();
+      final entered = Completer<void>();
+      final speculative = collect(
+        reader.readRange(
+          lease,
+          0,
+          4,
+          speculative: true,
+          beforeFetch: (_, _) async {
+            entered.complete();
+            await gate.future;
+            throw const RangeFetchException(RangeFailure.cancelled);
+          },
+        ),
+      );
+      final denied = expectLater(
+        speculative,
+        throwsA(isA<RangeFetchException>()),
+      );
+      await entered.future;
+      final foreground = collect(reader.readRange(lease, 0, 4));
+      expect(
+        await foreground.timeout(const Duration(seconds: 2)),
+        data.sublist(0, 4),
+      );
+      gate.complete();
+      await denied;
+      expect(ranges, ['bytes=0-3']);
+    },
+  );
+
   test('last consumer cancellation releases a blocked origin budget', () async {
     final lease = await open();
     final entered = Completer<void>();

@@ -50,6 +50,7 @@
 | WP-32.6.6 | Playback Diagnostics（Debug only） | 32.6,31 | 原音 Trace ID、時間/文章/單字、Seek/狀態/停止、Range/cache、持久化本地診斷 | 5 專項、561 PASS/5 SKIP、Release JS marker 不存在；[交棒](agent/wp-32.6.6-playback-diagnostics.md) |
 | WP-32.6.7 | Playback Reliability & Resource Lifecycle Hardening | 32.6.5,32.6.6 | 同步去重、帳號級 DB、有限遠端進度等待、Startup Trace、來源逾時與附加資源解耦 | 593 PASS／5 SKIP、Release JS PASS；原生解碼取消及實機驗收待完成；[交棒](agent/wp-32.6.7-playback-reliability-hardening.md) |
 | WP-32.6.8 | Playback Startup Performance Optimization | 32.6.7,31 | Native Range HTTP 連線重用、傳輸效能 Benchmark、Fast Start 稽核、Startup 統計 | 597 PASS／5 SKIP；本機傳輸基準通過，實機 TTFA／Firebase 待驗；[交棒](agent/wp-32.6.8-startup-performance/README.md) |
+| WP-32.6.9 | Predictive Playback & Startup Acceleration | 32.6.7,32.6.8,31 | 清單候選預取、Cache 預初始化、流量與取消隔離、Web preconnect、效能基準及 Fast Start 稽核 | 606 PASS／5 SKIP、Release JS PASS；原生旗標保持預設關閉、實機 TTFA 與 Buffer 待驗；[交棒](agent/wp-32.6.9-predictive-playback/README.md) |
 | WP-32.7 | 外部批次生成 | 32.1,32.3 | CodePilot/CLI、manifest、驗證 | T-LC-07；私有素材不得 commit |
 | WP-32.8 | 個人化 | 32.6,32.7 | CEFR 排序、個人狀態、收藏遷移、schema v23（整合後） | T-LC-09 PASS、本機與 macOS 隔離驗收；learner state 跨裝置同步未實作 |
 | WP-32.8.1 | ChatGPT Learning Content Generation Kit | 32.7,32.8 | 可攜 JS/Python、Schema、Skill、Prompt、核准輸出 | T-LC-10 PASS；新對話實際素材試行待驗 |

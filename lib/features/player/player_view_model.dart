@@ -28,6 +28,7 @@ import '../subtitles/domain/subtitle_models.dart';
 import '../subtitles/services/subtitle_import_service.dart';
 import '../subtitles/subtitle_dependencies.dart';
 import 'player_dependencies.dart';
+import 'playback_prewarm_provider.dart';
 import 'services/material_playback_loader.dart';
 import 'services/learning_clip_playback.dart';
 import 'services/player_bookmarks.dart';
@@ -95,6 +96,7 @@ final class PlayerViewModel extends Notifier<PlayerViewState> {
     bool autoplay = false,
   }) async {
     _ensureUsable();
+    ref.read(playbackPrewarmProvider)?.cancel();
     cancelContextualPause();
     if (_closingAccount) return;
     final scope = ref.read(accountScopeProvider);

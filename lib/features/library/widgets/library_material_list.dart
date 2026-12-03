@@ -1,4 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../player/services/playback_prewarm_coordinator.dart';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/design_system/editorial_components.dart';
@@ -10,6 +13,7 @@ import '../services/media_selection_import_service.dart';
 import 'audio_transfer_tile.dart';
 import 'importing_audio_tile.dart';
 import 'library_item_menu.dart';
+import 'library_prewarm_binding.dart';
 
 final class LibraryMaterialList extends StatefulWidget {
   const LibraryMaterialList({
@@ -18,6 +22,7 @@ final class LibraryMaterialList extends StatefulWidget {
     required this.materials,
     required this.gridMode,
     this.groupBySubtitles = false,
+    this.prewarmBinding,
     this.importProgress = const [],
     this.downloadProgress = const [],
     this.folders = const [],
@@ -36,6 +41,7 @@ final class LibraryMaterialList extends StatefulWidget {
   final List<LearningMaterial> materials;
   final bool gridMode;
   final bool groupBySubtitles;
+  final LibraryPrewarmBinding? prewarmBinding;
   final List<MediaFileImportProgress> importProgress;
   final List<CloudDownloadProgress> downloadProgress;
   final List<LibraryFolder> folders;
@@ -53,10 +59,91 @@ final class LibraryMaterialList extends StatefulWidget {
   State<LibraryMaterialList> createState() => _LibraryMaterialListState();
 }
 
-final class _LibraryMaterialListState extends State<LibraryMaterialList> {
+final class _LibraryMaterialListState extends State<LibraryMaterialList>
+    with WidgetsBindingObserver {
   bool _selecting = false;
   bool _deleting = false;
   final Set<String> _selectedMaterialIds = {};
+
+  final _viewport = GlobalKey();
+  final _tileKeys = <String, GlobalKey>{};
+  PlaybackPrewarmCoordinator? _prewarm;
+  LearningMaterial? _recent;
+  bool _foreground = true;
+  bool _routeVisible = true;
+  bool _playerBusy = false;
+  bool _scrolling = false;
+  bool _scanQueued = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    final lifecycle = WidgetsBinding.instance.lifecycleState;
+    _foreground = lifecycle == null || lifecycle == AppLifecycleState.resumed;
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _prewarm?.cancel(owner: this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _foreground = state == AppLifecycleState.resumed;
+    if (!_foreground) {
+      _prewarm?.cancel(owner: this);
+    } else {
+      _queueScan();
+    }
+  }
+
+  void _queueScan() {
+    if (_scanQueued || _prewarm == null) return;
+    _scanQueued = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _scanQueued = false;
+      if (!mounted) return;
+      final coordinator = _prewarm;
+      if (coordinator == null) return;
+      if (!_foreground ||
+          !_routeVisible ||
+          _playerBusy ||
+          _scrolling ||
+          _selecting ||
+          !widget.library.hasValue) {
+        coordinator.cancel(owner: this);
+        return;
+      }
+      final viewport = _viewport.currentContext?.findRenderObject();
+      if (viewport is! RenderBox || !viewport.hasSize || !viewport.attached) {
+        return;
+      }
+      final bounds = viewport.localToGlobal(Offset.zero) & viewport.size;
+      final visible = <LearningMaterial>[];
+      for (final material in widget.materials) {
+        final box = _tileKeys[material.id]?.currentContext?.findRenderObject();
+        if (box is! RenderBox || !box.hasSize || !box.attached) continue;
+        final rect = box.localToGlobal(Offset.zero) & box.size;
+        if (bounds.overlaps(rect)) visible.add(material);
+      }
+      coordinator.schedule(this, [?_recent, ...visible]);
+    });
+  }
+
+  bool _observeScroll(ScrollNotification notification) {
+    if (notification.depth != 0) return false;
+    if (notification is ScrollStartNotification) {
+      _scrolling = true;
+      _prewarm?.cancel(owner: this);
+    } else if (notification is ScrollEndNotification) {
+      _scrolling = false;
+      _queueScan();
+    }
+    return false;
+  }
 
   void _toggleSelection(LearningMaterial material) {
     if (_deleting) return;
@@ -84,6 +171,9 @@ final class _LibraryMaterialListState extends State<LibraryMaterialList> {
   @override
   void didUpdateWidget(covariant LibraryMaterialList oldWidget) {
     super.didUpdateWidget(oldWidget);
+    final ids = widget.materials.map((m) => m.id).toSet();
+    _tileKeys.removeWhere((id, _) => !ids.contains(id));
+    _queueScan();
     if (widget.library.hasValue) {
       _selectedMaterialIds.retainAll(widget.materials.map((item) => item.id));
     }
@@ -101,28 +191,41 @@ final class _LibraryMaterialListState extends State<LibraryMaterialList> {
   }
 
   @override
-  Widget build(BuildContext context) => Center(
-    child: ConstrainedBox(
-      constraints: const BoxConstraints(maxWidth: 920),
-      child: widget.library.when(
-        loading: () => const Center(child: CircularProgressIndicator()),
-        error: (_, _) => Center(
-          child: TextButton(
-            onPressed: widget.onRetry,
-            child: const Text('無法讀取教材，重試'),
+  Widget build(BuildContext context) {
+    final next = widget.prewarmBinding?.coordinator;
+    if (!identical(next, _prewarm)) {
+      _prewarm?.cancel(owner: this);
+      _prewarm = next;
+    }
+    if (next != null) {
+      _routeVisible = ModalRoute.isCurrentOf(context) ?? true;
+      _playerBusy = widget.prewarmBinding!.playerBusy;
+      _recent = widget.prewarmBinding!.recent;
+      _queueScan();
+    }
+    return Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 920),
+        child: widget.library.when(
+          loading: () => const Center(child: CircularProgressIndicator()),
+          error: (_, _) => Center(
+            child: TextButton(
+              onPressed: widget.onRetry,
+              child: const Text('無法讀取教材，重試'),
+            ),
           ),
+          data: (_) => widget.heading == null
+              ? _content()
+              : Column(
+                  children: [
+                    widget.heading!,
+                    Expanded(child: _content()),
+                  ],
+                ),
         ),
-        data: (_) => widget.heading == null
-            ? _content()
-            : Column(
-                children: [
-                  widget.heading!,
-                  Expanded(child: _content()),
-                ],
-              ),
       ),
-    ),
-  );
+    );
+  }
 
   Widget _content() {
     final localIds = widget.materials.map((material) => material.id).toSet();
@@ -146,7 +249,7 @@ final class _LibraryMaterialListState extends State<LibraryMaterialList> {
     final itemCount = prefixCount + widget.materials.length + sectionCount;
     if (itemCount == 0) return Center(child: Text(widget.emptyMessage));
     const padding = EdgeInsets.all(16);
-    final list =
+    final scrollable =
         widget.gridMode &&
             !widget.groupBySubtitles &&
             MediaQuery.textScalerOf(context).scale(14) <= 18
@@ -166,6 +269,11 @@ final class _LibraryMaterialListState extends State<LibraryMaterialList> {
             itemCount: itemCount,
             itemBuilder: (context, index) => _itemAt(index, pendingDownloads),
           );
+    final list = NotificationListener<ScrollNotification>(
+      key: _viewport,
+      onNotification: _observeScroll,
+      child: scrollable,
+    );
     if (!_selecting) return list;
     final selected = widget.materials
         .where((item) => _selectedMaterialIds.contains(item.id))
@@ -317,6 +425,9 @@ final class _LibraryMaterialListState extends State<LibraryMaterialList> {
   );
 
   Widget _materialTile(LearningMaterial material) => _MaterialTile(
+    key: _prewarm == null
+        ? null
+        : _tileKeys.putIfAbsent(material.id, GlobalKey.new),
     material: material,
     downloadProgress: widget.downloadProgress
         .where((progress) => progress.materialId == material.id)
@@ -331,13 +442,20 @@ final class _LibraryMaterialListState extends State<LibraryMaterialList> {
         widget.onMaterialAction?.call(material, action);
       }
     },
-    onTap: () =>
-        _selecting ? _toggleSelection(material) : widget.onOpen(material),
+    onTap: () {
+      if (_selecting) {
+        _toggleSelection(material);
+      } else {
+        _prewarm?.cancel();
+        widget.onOpen(material);
+      }
+    },
   );
 }
 
 final class _MaterialTile extends StatelessWidget {
   const _MaterialTile({
+    super.key,
     required this.material,
     required this.downloadProgress,
     required this.selecting,

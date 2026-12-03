@@ -89,6 +89,73 @@ void main() {
     await cache.close();
   });
 
+  test('prefetch caches only first chunk, foreground reuses with fresh authorization', () async {
+    now = DateTime.now().toUtc();
+    final token = PrewarmCancellation();
+    var reserved = 0;
+    final d = descriptor();
+    expect(
+      await gateway.prefetchFirstChunk(
+        d,
+        isCurrent: current,
+        cancellation: token,
+        reserve: (bytes) {
+          reserved += bytes;
+          return true;
+        },
+      ),
+      4,
+    );
+    expect(reserved, 4);
+    expect(fetcher.signatures, ['initial']);
+    expect(gateway.hasActiveSource(d.profileId), isFalse);
+    // Cached bytes do not bypass fresh authorization.
+    allowed = false;
+    await expectLater(
+      gateway.open(d, isCurrent: current, refresh: refresh),
+      throwsStateError,
+    );
+    allowed = true;
+    final opened = await gateway.open(
+      descriptor(signature: 'fresh'),
+      isCurrent: current,
+      refresh: refresh,
+    );
+    final source =
+        (opened.rangeSource! as LoopbackMediaGateway).source
+            as NativeCachedPlayback;
+    expect(await read(source, 0, 4), bytes.sublist(0, 4));
+    expect(fetcher.signatures, ['initial']);
+    expect(await read(source, 4, 8), bytes.sublist(4, 8));
+    expect(fetcher.signatures, ['initial', 'fresh']);
+    await opened.release!();
+  });
+
+  test(
+    'prefetch refuses revoked, expired, denied and over-budget work',
+    () async {
+      final token = PrewarmCancellation();
+      Future<int> run(RemotePlaybackDescriptor d, {bool budget = true}) =>
+          gateway.prefetchFirstChunk(
+            d,
+            isCurrent: current,
+            cancellation: token,
+            reserve: (_) => budget,
+          );
+      allowed = false;
+      expect(await run(descriptor()), 0);
+      allowed = true;
+      expect(await run(descriptor(lifetime: Duration.zero)), 0);
+      await expectLater(
+        run(descriptor(), budget: false),
+        throwsA(isA<RangeFetchException>()),
+      );
+      await gateway.revokeProfile('owner');
+      expect(await run(descriptor()), 0);
+      expect(fetcher.signatures, isEmpty);
+    },
+  );
+
   test('default flag is off', () {
     expect(nativeStreamingCacheEnabled, isFalse);
   });

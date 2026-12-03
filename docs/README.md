@@ -92,3 +92,5 @@
 - [WP-32.6.7 Playback Reliability & Resource Lifecycle Hardening](agent/wp-32.6.7-playback-reliability-hardening.md)：實作、測試、Debug 操作及未驗收限制。
 
 - [WP-32.6.8 Playback Startup Performance Optimization](agent/wp-32.6.8-startup-performance/README.md)：連線池、效能基準、M4A 稽核及實機驗收限制。
+
+- [WP-32.6.9 Predictive Playback & Startup Acceleration](agent/wp-32.6.9-predictive-playback/README.md)：清單預取、權限／預算／取消保護、Benchmark、Fast Start 檢查及實機 Gate。

@@ -13,7 +13,8 @@ typedef OriginBudgetGate = Future<void> Function(
   RangeCancellation cancellation,
 );
 
-/// Native range reader. One coordinator per manager; no speculative downloads.
+/// Native range reader. Foreground and speculative flights are isolated so
+/// cancelling or denying prefetch cannot fail a foreground consumer.
 final class NativeRangeReader {
   NativeRangeReader(
     this.manager,
@@ -29,7 +30,7 @@ final class NativeRangeReader {
   final MediaCacheManager manager;
   final RangeFetcher fetcher;
   final int maxGlobal, maxPerMedia;
-  final _flights = <ChunkId, _Flight>{};
+  final _flights = <(ChunkId, bool), _Flight>{};
   final _queue = <_Flight>[];
   final _running = <_Flight>{};
   final _readers = <RangeCancellation, CacheLease>{};
@@ -45,6 +46,8 @@ final class NativeRangeReader {
     int endExclusive, {
     OriginBudgetGate? beforeFetch,
     RangeCancellation? cancellation,
+    bool speculative = false,
+    void Function(int index)? onCacheHit,
   }) {
     if (_closed) throw StateError('Range reader closed');
     if (start < 0 ||
@@ -72,7 +75,14 @@ final class NativeRangeReader {
           token.check();
           await manager.validateLease(lease);
           final index = offset ~/ chunkBytes;
-          final bytes = await _chunk(lease, index, token, beforeFetch);
+          final bytes = await _chunk(
+            lease,
+            index,
+            token,
+            beforeFetch,
+            speculative,
+            onCacheHit,
+          );
           token.check();
           await manager.validateLease(lease);
           token.check();
@@ -110,6 +120,8 @@ final class NativeRangeReader {
     int index,
     RangeCancellation token,
     OriginBudgetGate? beforeFetch,
+    bool speculative,
+    void Function(int index)? onCacheHit,
   ) async {
     Uint8List? cached;
     try {
@@ -121,6 +133,7 @@ final class NativeRangeReader {
     token.check();
     if (cached != null) {
       hitBytes += cached.length;
+      onCacheHit?.call(index);
       return cached;
     }
     final id = (
@@ -128,10 +141,11 @@ final class NativeRangeReader {
       chunkBytes: manager.chunkBytes,
       index: index,
     );
-    var flight = _flights[id];
+    final flightKey = (id, speculative);
+    var flight = _flights[flightKey];
     if (flight == null || flight.cancel.cancelled) {
-      flight = _Flight(id);
-      _flights[id] = flight;
+      flight = _Flight(id, speculative);
+      _flights[flightKey] = flight;
       _queue.add(flight);
     }
     final current = flight;
@@ -156,7 +170,9 @@ final class NativeRangeReader {
           current.result.completeError(
             const RangeFetchException(RangeFailure.cancelled),
           );
-          if (identical(_flights[id], current)) _flights.remove(id);
+          if (identical(_flights[flightKey], current)) {
+            _flights.remove(flightKey);
+          }
         }
       }
       _pump();
@@ -165,11 +181,11 @@ final class NativeRangeReader {
 
   void _pump() {
     while (_running.length < maxGlobal) {
-      final index = _queue.indexWhere(
-        (f) =>
-            !f.cancel.cancelled &&
-            _running.where((r) => r.id.key == f.id.key).length < maxPerMedia,
-      );
+      bool runnable(_Flight f) =>
+          !f.cancel.cancelled &&
+          _running.where((r) => r.id.key == f.id.key).length < maxPerMedia;
+      var index = _queue.indexWhere((f) => !f.speculative && runnable(f));
+      if (index < 0) index = _queue.indexWhere(runnable);
       if (index < 0) break;
       final flight = _queue.removeAt(index);
       _running.add(flight);
@@ -236,7 +252,8 @@ final class NativeRangeReader {
       f.result.completeError(error, stack);
     } finally {
       _running.remove(f);
-      if (identical(_flights[f.id], f)) _flights.remove(f.id);
+      final key = (f.id, f.speculative);
+      if (identical(_flights[key], f)) _flights.remove(key);
       _pump();
     }
   }
@@ -270,7 +287,8 @@ final class NativeRangeReader {
 }
 
 final class _Flight {
-  _Flight(this.id);
+  _Flight(this.id, this.speculative);
+  final bool speculative;
   final ChunkId id;
   final cancel = RangeCancellation();
   final result = Completer<Uint8List>();

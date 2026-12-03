@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../audio/audio_engine.dart';
@@ -20,6 +22,26 @@ abstract interface class MediaCachePlaybackGateway {
   int generation(String profileId);
   bool hasActiveSource(String profileId);
   Future<void> revokeProfile(String profileId);
+}
+
+/// Optional capability; direct streaming and Web do not implement it.
+abstract interface class PlaybackPrewarmGateway {
+  Future<void> initializeCache();
+  Future<int> prefetchFirstChunk(
+    RemotePlaybackDescriptor descriptor, {
+    required Future<bool> Function(RemotePlaybackDescriptor) isCurrent,
+    required PrewarmCancellation cancellation,
+    required bool Function(int bytes) reserve,
+  });
+}
+
+final class PrewarmCancellation {
+  final _done = Completer<void>();
+  bool get cancelled => _done.isCompleted;
+  Future<void> get whenCancelled => _done.future;
+  void cancel() {
+    if (!cancelled) _done.complete();
+  }
 }
 
 /// Web and tests default to direct streaming. Native main explicitly overrides.

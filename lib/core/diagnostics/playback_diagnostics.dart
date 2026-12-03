@@ -172,6 +172,16 @@ final class PlaybackDiagnostics {
     return trace;
   }
 
+  /// A separate, anonymous speculative attempt. No material ID or URL in rows.
+  static PlaybackTrace? beginPrewarm() {
+    if (!kDebugMode) return null;
+    return PlaybackTrace._(
+      '',
+      '${DateTime.now().microsecondsSinceEpoch}-${++_sequence}',
+      _debugJournal,
+    );
+  }
+
   /// Capture at entry; do not look up a later generation after awaiting.
   static PlaybackTrace? startupFor(String materialId) =>
       kDebugMode ? _startupActive[materialId] : null;

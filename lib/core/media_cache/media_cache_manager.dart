@@ -72,6 +72,8 @@ final class MediaCacheManager {
     });
   }
 
+  Future<void> initialize() => _serial(() async {});
+
   int get chunkBytes => _policy.chunkBytes;
 
   Future<void> validateLease(CacheLease lease) =>
