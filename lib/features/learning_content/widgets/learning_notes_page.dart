@@ -12,6 +12,7 @@ import '../../dictionary/data/dictionary_repository.dart';
 import '../../dictionary/widgets/dictionary_speech_button.dart';
 import '../../learning/domain/learning_session.dart';
 import '../../player/player_view_model.dart';
+import '../../subtitles/domain/subtitle_models.dart';
 import '../domain/learning_notes.dart';
 import '../domain/personal_learning.dart';
 import '../personal_learning_view_model.dart';
@@ -27,7 +28,8 @@ bool canOpenLearningNotes(PlayerViewState state, String materialId) =>
     (state.learning?.subtitleVisibility ?? state.normalVisibility) !=
         SubtitleVisibility.hidden;
 
-/// Full-page, single-column reading surface. Does not change player mode or seek.
+/// Shared full-page or embedded learning surface. Browsing does not seek;
+/// explicit original-location actions reuse the validated player command.
 final class LearningNotesPage extends ConsumerStatefulWidget {
   const LearningNotesPage({
     super.key,
@@ -38,6 +40,9 @@ final class LearningNotesPage extends ConsumerStatefulWidget {
     this.initialItemId,
     this.initialOccurrenceIndex,
     this.initialDocumentId,
+    this.embedded = false,
+    this.categories = LearningNotesCategory.values,
+    this.onLocated,
   });
   final LearningNotesRequest request;
   final String? initialCueId;
@@ -45,6 +50,9 @@ final class LearningNotesPage extends ConsumerStatefulWidget {
   final LearningNotesCategory initialCategory;
   final String? initialItemId, initialDocumentId;
   final int? initialOccurrenceIndex;
+  final bool embedded;
+  final List<LearningNotesCategory> categories;
+  final VoidCallback? onLocated;
 
   @override
   ConsumerState<LearningNotesPage> createState() => _LearningNotesPageState();
@@ -54,6 +62,7 @@ final class _LearningNotesPageState extends ConsumerState<LearningNotesPage> {
   late LearningNotesCategory _category = widget.initialCategory;
   late String? _focusedItem = widget.initialItemId;
   bool _followCurrentCue = false;
+  bool _showEmbeddedFilters = false;
   String? _historicalId;
   LearningNotesLevel _level = LearningNotesLevel.all;
   bool _onlyInitialCue = false;
@@ -206,68 +215,95 @@ final class _LearningNotesPageState extends ConsumerState<LearningNotesPage> {
         });
       }
     }
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('學習筆記'),
-        actions: [
+    final actions = <Widget>[
+      if (allowed)
+        IconButton(
+          tooltip: '重新載入教材',
+          onPressed: () => ref.invalidate(learningNotesProvider(_request)),
+          icon: const Icon(Icons.refresh),
+        ),
+      if (allowed && personal?.asData?.value != null)
+        IconButton(
+          tooltip: '個人化學習設定',
+          onPressed: () {
+            final notes = ref
+                .read(learningNotesProvider(_request))
+                .asData
+                ?.value;
+            if (notes != null) {
+              unawaited(_personalSettings(personal!.asData!.value));
+            }
+          },
+          icon: const Icon(Icons.tune),
+        )
+      else if (allowed && personal?.hasError == true)
+        IconButton(
+          tooltip: '重新載入個人學習資料',
+          onPressed: () =>
+              ref.invalidate(personalLearningProvider(_personalRequest)),
+          icon: const Icon(Icons.sync_problem_outlined),
+        ),
+    ];
+    final content = allowed
+        ? ref
+              .watch(learningNotesProvider(_request))
+              .when(
+                skipLoadingOnRefresh: true,
+                skipLoadingOnReload: true,
+                loading: () => const Center(
+                  child: CircularProgressIndicator(semanticsLabel: '載入學習教材'),
+                ),
+                error: (_, _) => _message(
+                  '無法載入學習教材',
+                  '請重試。原始字幕與既有教材不受影響。',
+                  action: TextButton(
+                    onPressed: () =>
+                        ref.invalidate(learningNotesProvider(_request)),
+                    child: const Text('重試'),
+                  ),
+                ),
+                data: (data) => _content(
+                  data,
+                  personal?.value,
+                  personal?.isLoading != true && personal?.hasError != true,
+                ),
+              )
+        : _message('目前無法檢視學習筆記', '帳號、教材或精聽模式已變更。請返回播放器。');
+    if (widget.embedded) {
+      return Column(
+        children: [
           if (allowed)
-            IconButton(
-              tooltip: '重新載入教材',
-              onPressed: () => ref.invalidate(learningNotesProvider(_request)),
-              icon: const Icon(Icons.refresh),
+            Padding(
+              padding: const EdgeInsets.symmetric(
+                horizontal: EditorialSpacing.lg,
+              ),
+              child: Wrap(
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  TextButton.icon(
+                    onPressed: () => setState(() {
+                      _focusedItem = null;
+                      _showEmbeddedFilters = !_showEmbeddedFilters;
+                    }),
+                    icon: Icon(
+                      _showEmbeddedFilters
+                          ? Icons.expand_less
+                          : Icons.filter_list,
+                    ),
+                    label: Text(_showEmbeddedFilters ? '收合篩選' : '篩選'),
+                  ),
+                  Wrap(children: actions),
+                ],
+              ),
             ),
-          if (allowed && personal?.asData?.value != null)
-            IconButton(
-              tooltip: '個人化學習設定',
-              onPressed: () {
-                final notes = ref
-                    .read(learningNotesProvider(_request))
-                    .asData
-                    ?.value;
-                if (notes != null) {
-                  unawaited(_personalSettings(personal!.asData!.value));
-                }
-              },
-              icon: const Icon(Icons.tune),
-            )
-          else if (allowed && personal?.hasError == true)
-            IconButton(
-              tooltip: '重新載入個人學習資料',
-              onPressed: () =>
-                  ref.invalidate(personalLearningProvider(_personalRequest)),
-              icon: const Icon(Icons.sync_problem_outlined),
-            ),
+          Expanded(child: content),
         ],
-      ),
-      body: SafeArea(
-        child: allowed
-            ? ref
-                  .watch(learningNotesProvider(_request))
-                  .when(
-                    skipLoadingOnRefresh: true,
-                    skipLoadingOnReload: true,
-                    loading: () => const Center(
-                      child: CircularProgressIndicator(
-                        semanticsLabel: '載入學習教材',
-                      ),
-                    ),
-                    error: (_, _) => _message(
-                      '無法載入學習教材',
-                      '請重試。原始字幕與既有教材不受影響。',
-                      action: TextButton(
-                        onPressed: () =>
-                            ref.invalidate(learningNotesProvider(_request)),
-                        child: const Text('重試'),
-                      ),
-                    ),
-                    data: (data) => _content(
-                      data,
-                      personal?.value,
-                      personal?.isLoading != true && personal?.hasError != true,
-                    ),
-                  )
-            : _message('目前無法檢視學習筆記', '帳號、教材或精聽模式已變更。請返回播放器。'),
-      ),
+      );
+    }
+    return Scaffold(
+      appBar: AppBar(title: const Text('學習筆記'), actions: actions),
+      body: SafeArea(child: content),
     );
   }
 
@@ -295,6 +331,7 @@ final class _LearningNotesPageState extends ConsumerState<LearningNotesPage> {
     PersonalLearningSnapshot? personal,
     bool personalReady,
   ) {
+    final showFilters = !widget.embedded || _showEmbeddedFilters;
     final liveCue = widget.guardPlayer && _followCurrentCue
         ? ref.watch(
             playerViewModelProvider.select((s) => s.learning?.currentCue?.id),
@@ -330,7 +367,13 @@ final class _LearningNotesPageState extends ConsumerState<LearningNotesPage> {
         data.documentId == widget.initialDocumentId && data.isCurrent
         ? _focusedItem
         : null;
-    final notes = focusedId == null
+    final focusedOnly =
+        widget.embedded &&
+        focusedId != null &&
+        allNotes.any((note) => note.id == focusedId);
+    final notes = focusedOnly
+        ? allNotes.where((note) => note.id == focusedId).toList()
+        : focusedId == null
         ? allNotes
         : [
             ...allNotes.where((n) => n.id == focusedId),
@@ -344,7 +387,7 @@ final class _LearningNotesPageState extends ConsumerState<LearningNotesPage> {
         ),
         child: ListView.builder(
           key: ValueKey(
-            'learning-notes-${data.documentId}-${_category.name}-$cueFilter-${_level.name}-${_studyFilter.name}',
+            'learning-notes-${data.documentId}-${_category.name}-$cueFilter-${_level.name}-${_studyFilter.name}-$focusedOnly',
           ),
           padding: const EdgeInsets.only(bottom: EditorialSpacing.xxl),
           itemCount: 1 + notes.length,
@@ -354,14 +397,36 @@ final class _LearningNotesPageState extends ConsumerState<LearningNotesPage> {
           },
           itemBuilder: (context, index) {
             if (index == 0) {
+              if (focusedOnly) {
+                return Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: EditorialSpacing.lg,
+                  ),
+                  child: Wrap(
+                    alignment: WrapAlignment.spaceBetween,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      Text(
+                        '本句學習重點',
+                        style: Theme.of(context).textTheme.titleMedium,
+                      ),
+                      TextButton(
+                        onPressed: () => setState(() => _focusedItem = null),
+                        child: const Text('查看完整分類'),
+                      ),
+                    ],
+                  ),
+                );
+              }
               return Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  EditorialPageHeading(
-                    eyebrow: 'LEARNING NOTES',
-                    title: widget.request.materialTitle,
-                    subtitle: 'AI 輔助解說 · CEFR 為估計等級',
-                  ),
+                  if (!widget.embedded)
+                    EditorialPageHeading(
+                      eyebrow: 'LEARNING NOTES',
+                      title: widget.request.materialTitle,
+                      subtitle: 'AI 輔助解說 · CEFR 為估計等級',
+                    ),
                   Padding(
                     padding: const EdgeInsets.symmetric(
                       horizontal: EditorialSpacing.lg,
@@ -369,7 +434,8 @@ final class _LearningNotesPageState extends ConsumerState<LearningNotesPage> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        if (data.history.isNotEmpty)
+                        if ((showFilters || _historicalId != null) &&
+                            data.history.isNotEmpty)
                           Wrap(
                             crossAxisAlignment: WrapCrossAlignment.center,
                             spacing: EditorialSpacing.sm,
@@ -402,20 +468,21 @@ final class _LearningNotesPageState extends ConsumerState<LearningNotesPage> {
                             data.availability != LearningAvailability.invalid)
                           EditorialLanguageControl<LearningNotesCategory>(
                             options: {
-                              LearningNotesCategory.vocabulary:
-                                  '單字 (${count(LearningNotesCategory.vocabulary)})',
-                              LearningNotesCategory.expression:
-                                  '片語 (${count(LearningNotesCategory.expression)})',
-                              LearningNotesCategory.grammar:
-                                  '文法 (${count(LearningNotesCategory.grammar)})',
-                              LearningNotesCategory.sentenceAnalysis:
-                                  '長難句 (${count(LearningNotesCategory.sentenceAnalysis)})',
+                              for (final category in widget.categories)
+                                category:
+                                    '${switch (category) {
+                                      LearningNotesCategory.vocabulary => '單字',
+                                      LearningNotesCategory.expression => '片語',
+                                      LearningNotesCategory.grammar => '文法',
+                                      LearningNotesCategory.sentenceAnalysis => '長難句',
+                                    }} (${count(category)})',
                             },
                             selected: _category,
                             onChanged: (value) =>
                                 setState(() => _category = value),
                           ),
-                        if (data.availability != null &&
+                        if (showFilters &&
+                            data.availability != null &&
                             data.availability != LearningAvailability.invalid)
                           Wrap(
                             spacing: EditorialSpacing.sm,
@@ -444,7 +511,7 @@ final class _LearningNotesPageState extends ConsumerState<LearningNotesPage> {
                               ),
                             ],
                           ),
-                        if (activePersonal != null) ...[
+                        if (showFilters && activePersonal != null) ...[
                           Wrap(
                             spacing: EditorialSpacing.sm,
                             crossAxisAlignment: WrapCrossAlignment.center,
@@ -501,7 +568,8 @@ final class _LearningNotesPageState extends ConsumerState<LearningNotesPage> {
                           ),
                           if (!activePersonal.canEdit) const Text('個人學習紀錄：唯讀'),
                         ],
-                        if (data.isCurrent &&
+                        if ((showFilters || _onlyInitialCue) &&
+                            data.isCurrent &&
                             widget.initialCueId != null &&
                             _historicalId == null)
                           FilterChip(
@@ -513,7 +581,8 @@ final class _LearningNotesPageState extends ConsumerState<LearningNotesPage> {
                               _focusedItem = null;
                             }),
                           ),
-                        if (widget.guardPlayer &&
+                        if ((showFilters || _followCurrentCue) &&
+                            widget.guardPlayer &&
                             data.isCurrent &&
                             _historicalId == null)
                           FilterChip(
@@ -525,6 +594,10 @@ final class _LearningNotesPageState extends ConsumerState<LearningNotesPage> {
                               _focusedItem = null;
                             }),
                           ),
+                        if (!showFilters &&
+                            (_level != LearningNotesLevel.all ||
+                                _studyFilter != StudyFilter.all))
+                          _notice('已套用篩選條件'),
                         if (notes.isEmpty &&
                             data.availability != null &&
                             data.availability != LearningAvailability.invalid)
@@ -579,6 +652,14 @@ final class _LearningNotesPageState extends ConsumerState<LearningNotesPage> {
                       _historicalId == null &&
                       data.documentId != null
                   ? (occurrence) => _playOriginal(data, note, occurrence)
+                  : null,
+              onLocate:
+                  widget.onLocated != null &&
+                      widget.guardPlayer &&
+                      data.isCurrent &&
+                      _historicalId == null &&
+                      data.documentId != null
+                  ? (occurrence) => _locateOriginal(data, note, occurrence)
                   : null,
               dictionaryEnabled: !_openingDictionary,
               onDictionary:
@@ -659,6 +740,81 @@ final class _LearningNotesPageState extends ConsumerState<LearningNotesPage> {
       _historicalId = selected;
       _onlyInitialCue = false;
     });
+  }
+
+  Future<void> _locateOriginal(
+    LearningNotesState data,
+    LearningNote note,
+    int index,
+  ) async {
+    if (_loadingClip ||
+        _clipPlayer != null ||
+        !_allowed(ref, watch: false) ||
+        !data.isCurrent ||
+        _historicalId != null) {
+      return;
+    }
+    final current = ref.read(playerViewModelProvider);
+    final english = current.englishTrack;
+    if (english == null) return;
+    SubtitleTrack? selectedChinese(PlayerViewState state) => state
+        .subtitleTracks
+        .where(
+          (t) => t.isSelected && t.languageTag.toLowerCase().startsWith('zh'),
+        )
+        .firstOrNull;
+    final chinese = selectedChinese(current);
+    final request = (
+      ownerId: widget.request.ownerId,
+      cloudUid: widget.request.cloudUid,
+      materialId: widget.request.materialId,
+      english: english,
+      chinese: chinese,
+    );
+    bool authorized() {
+      if (!mounted || !_allowed(ref, watch: false) || _historicalId != null) {
+        return false;
+      }
+      final latest = ref.read(playerViewModelProvider);
+      final notes = ref.read(learningNotesProvider(_request));
+      return identical(latest.englishTrack, english) &&
+          selectedChinese(latest) == chinese &&
+          !notes.isLoading &&
+          notes.asData?.value.isCurrent == true &&
+          notes.asData?.value.documentId == data.documentId;
+    }
+
+    setState(() => _loadingClip = true);
+    try {
+      final range = await ref.read(learningClipRangeProvider)(
+        request,
+        data.documentId!,
+        note.id,
+        index,
+        current.playback?.durationMs,
+      );
+      if (!mounted || !authorized()) return;
+      if (range == null) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('字幕或教材已變更，無法定位原句。')));
+        return;
+      }
+      await ref.read(playerViewModelProvider.notifier).seekTo(range.startMs);
+      if (!mounted || !authorized()) return;
+      if (ref.read(playerViewModelProvider).errorMessage != null) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('無法定位原句，請重試。')));
+        return;
+      }
+      widget.onLocated?.call();
+    } catch (_) {
+      if (mounted && authorized()) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('無法定位原句，請重試。')));
+      }
+    } finally {
+      if (mounted) setState(() => _loadingClip = false);
+    }
   }
 
   Future<void> _playOriginal(
@@ -813,6 +969,7 @@ final class _LearningNoteTile extends StatefulWidget {
     this.activeClipKey,
     this.clipEnabled = true,
     this.onClip,
+    this.onLocate,
     this.onDictionary,
     this.studyStatus,
     this.studySaved = false,
@@ -831,6 +988,7 @@ final class _LearningNoteTile extends StatefulWidget {
   final bool clipEnabled;
   final String? activeClipKey;
   final ValueChanged<int>? onClip;
+  final ValueChanged<int>? onLocate;
   final ValueChanged<int>? onDictionary;
 
   @override
@@ -890,6 +1048,18 @@ final class _LearningNoteTileState extends State<_LearningNoteTile> {
                   original.english,
                   style: EditorialTypography.english(context),
                 ),
+                if (widget.onLocate != null && original.originalContext != null)
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: TextButton.icon(
+                      onPressed:
+                          widget.clipEnabled && widget.activeClipKey == null
+                          ? () => widget.onLocate!(index)
+                          : null,
+                      icon: const Icon(Icons.my_location),
+                      label: const Text('定位原文字幕'),
+                    ),
+                  ),
                 if (widget.onClip != null && original.originalContext != null)
                   Align(
                     alignment: Alignment.centerLeft,
@@ -962,7 +1132,7 @@ final class _LearningNoteTileState extends State<_LearningNoteTile> {
     ];
     return EditorialListRow(
       child: ExpansionTile(
-        key: PageStorageKey('note-${note.id}'),
+        key: PageStorageKey('note-${note.id}-${widget.initiallyExpanded}'),
         initiallyExpanded: widget.initiallyExpanded,
         tilePadding: const EdgeInsets.symmetric(
           horizontal: EditorialSpacing.lg,

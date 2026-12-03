@@ -262,7 +262,7 @@ final class _DictionaryWordTextState extends State<DictionaryWordText> {
               ? TextStyle(
                   decoration: TextDecoration.underline,
                   decorationColor: colors.primary,
-                  decorationThickness: 2,
+                  decorationThickness: 1.25,
                 )
               : null,
         ),

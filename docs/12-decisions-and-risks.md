@@ -280,6 +280,13 @@
 - 串流 Callable 驗證 Firebase ID token 與唯讀 claim，伺服器從同一個 Firestore 唯讀交易檢查刪除標記、教材和音檔資產，再簽一小時的單物件 Google Cloud Storage V4 GET URL。原生與 Web 沿用 AudioEngine。URL 只在記憶體中使用；已發出的 URL 在時限內仍可使用。播放器遇到串流錯誤時可從保存的位置重試並取得新 URL。[Google Cloud Storage 簽署 URL](https://docs.cloud.google.com/storage/docs/access-control/signed-urls)
 - 已發布清單和媒體版本分開。線上有新版時串流目前版本；未更新的離線裝置仍可播放當時保存的版本。手動下載檢查 SHA-256、大小、MIME、UID、同意和當前資產，成功才切換本機參照。保留已下載副本，並重接明確選擇、版本仍有效的未完成下載。
 
+### ADR-045 — Player UI/UX V2 P0：共用播放工作區
+- 決策：三 Tab 共享同一 PlayerViewModel / AudioEngine / PlaybackControls，重用 LearningNotesPage；完整教材仍保留。一般切換及點擊本句教材不自動暫停，不引入額外音訊生命週期。
+- 四類本句入口均依已驗證 occurrence；底線保留 vocabulary/expression 以避免 grammar/sentenceAnalysis 大範圍重疊；文法／長難句透過本句選單直接開啟。定位使用已存在的驗證與 seek，不改資料契約。
+- 視覺：正文全寬、操作列置頂、次要篩選收合、35% 跟隨錨點，既有色彩字型 tokens 不變。
+- 風險：Widget/Golden 合成資料與 JS Build 不等同真實 Firebase、Safari/Chrome 或原生實機驗收；Wasm 仍有 flutter_tts 4.2.5 既有 interop 警告。P0 不包含雙欄、播放器收合與額外播放偏好。
+- 證據：[WP-32.6.1 交棒](agent/wp-32.6.1-player-workspace-p0-handoff.md)。
+
 ## 風險清單
 | 風險 | 嚴重度 | 失敗形態 | 降低方式 / 檢驗 |
 |---|---|---|---|

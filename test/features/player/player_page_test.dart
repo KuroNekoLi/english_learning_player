@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:english_learning_player/features/player/widgets/subtitle_cue_card.dart';
+import 'package:english_learning_player/features/player/widgets/playback_controls.dart';
 import 'package:english_learning_player/features/learning_content/domain/personal_learning.dart';
 import 'package:english_learning_player/features/learning_content/personal_learning_view_model.dart';
 import 'package:flutter/services.dart';
@@ -14,6 +15,8 @@ import 'package:english_learning_player/features/library/data/sqlite_subtitle_tr
 import 'package:english_learning_player/features/player/player_view_model.dart';
 
 import '../learning_content/learning_repository_test.dart' show seed, original;
+import '../learning_content/learning_notes_page_test.dart'
+    show grammar, analysis;
 
 import 'package:english_learning_player/core/db/account_scope.dart';
 import 'package:english_learning_player/core/db/account_database_providers.dart';
@@ -70,6 +73,7 @@ void main() {
   LearningNotesState learningNotes = const LearningNotesState();
   int indexLoads = 0;
   int clipRequests = 0;
+  bool rejectClipRange = false;
 
   setUp(() {
     enableLearningNotes = false;
@@ -78,6 +82,7 @@ void main() {
     learningNotes = const LearningNotesState();
     indexLoads = 0;
     clipRequests = 0;
+    rejectClipRange = false;
     material = LearningMaterial(
       id: 'material-1',
       ownerId: 'owner-1',
@@ -124,7 +129,10 @@ void main() {
     mediaSession = FakeAudioMediaSession();
     savedOriginalContext = null;
     savedWords = [];
-    SharedPreferences.setMockInitialValues({});
+    SharedPreferences.setMockInitialValues({
+      'player.subtitle_style.v1':
+          '{"playerLayoutVersion":2,"compactPlayer":false}',
+    });
     buildApp =
         ({
           TextScaler textScaler = TextScaler.noScaling,
@@ -148,7 +156,9 @@ void main() {
                 duration,
               ) async {
                 clipRequests++;
-                if (documentId != learningNotes.documentId) return null;
+                if (rejectClipRange || documentId != learningNotes.documentId) {
+                  return null;
+                }
                 final note = learningNotes.notes.singleWhere(
                   (n) => n.id == itemId,
                 );
@@ -210,7 +220,11 @@ void main() {
     await audio.dispose();
   });
 
-  Future<void> loadLearningFixture(WidgetTester tester) async {
+  Future<void> loadLearningFixture(
+    WidgetTester tester, {
+    TextScaler textScaler = TextScaler.noScaling,
+    ThemeMode themeMode = ThemeMode.light,
+  }) async {
     enableLearningNotes = true;
     await tester.runAsync(() async {
       final db = LocalDatabase(NativeDatabase.memory());
@@ -241,7 +255,9 @@ void main() {
       }
     });
     expect(learningIndex, isNotNull);
-    await tester.pumpWidget(buildApp());
+    await tester.pumpWidget(
+      buildApp(textScaler: textScaler, themeMode: themeMode),
+    );
     await tester.pumpAndSettle();
   }
 
@@ -263,6 +279,159 @@ void main() {
     }
     await tester.pumpAndSettle();
   }
+
+  testWidgets(
+    'P0 tabs share playback, return to latest cue and locate original',
+    (tester) async {
+      await loadLearningFixture(tester);
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(PlayerPage)),
+      );
+      final vm = container.read(playerViewModelProvider.notifier);
+      await vm.seekTo(1800);
+      await vm.togglePlayback();
+      await tester.pumpAndSettle();
+      final seeks = audio.seekCalls;
+      final plays = audio.playCalls;
+      await tester.tap(find.text('單字片語'));
+      await tester.pumpAndSettle();
+      expect(find.text('單字 (1)'), findsOneWidget);
+      expect(find.byTooltip('精聽'), findsOneWidget);
+      expect(audio.snapshot.playing, isTrue);
+      await tester.tap(find.text('文法解析'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('文法 ('), findsOneWidget);
+      expect(audio.snapshot.positionMs, 1800);
+      audio.advanceTo(4200);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('逐句字幕'));
+      await tester.pumpAndSettle();
+      expect(audio.seekCalls, seeks);
+      expect(audio.playCalls, plays);
+      expect(audio.snapshot.playing, isTrue);
+      expect(
+        find.byWidgetPredicate(
+          (w) =>
+              w is SubtitleCueCard &&
+              w.active &&
+              w.line.english.contains('fire'),
+        ),
+        findsOneWidget,
+      );
+      await tester.tap(find.text('單字片語'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('片語 (1)'));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('come under fire'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('come under fire'));
+      await tester.pumpAndSettle();
+      final locate = find.text('定位原文字幕').first;
+      await tester.ensureVisible(locate);
+      await tester.pumpAndSettle();
+      await tester.tap(locate);
+      await tester.pumpAndSettle();
+      expect(clipRequests, 1);
+      expect(audio.snapshot.positionMs, 1250);
+      expect(audio.snapshot.playing, isTrue);
+      expect(find.text('Dr. Lee will come'), findsOneWidget);
+      expect(indexLoads, 1);
+    },
+  );
+
+  testWidgets('P0 entering intensive from notes returns to masked transcript', (
+    tester,
+  ) async {
+    await loadLearningFixture(tester);
+    await tester.tap(find.text('文法解析'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('精聽'));
+    await tester.pumpAndSettle();
+    expect(
+      tester
+          .widget<TextButton>(find.byKey(const ValueKey('workspace-tab-2')))
+          .onPressed,
+      isNull,
+    );
+    expect(find.byTooltip('本句學習重點'), findsNothing);
+    expect(find.text('Dr. Lee will come'), findsNothing);
+    await tester.tap(find.byTooltip('退出精聽'));
+    await tester.pumpAndSettle();
+    expect(find.text('Dr. Lee will come'), findsOneWidget);
+  });
+
+  for (final layout in [
+    (width: 320.0, scale: 1.3, mode: ThemeMode.light),
+    (width: 390.0, scale: 2.0, mode: ThemeMode.dark),
+    (width: 900.0, scale: 1.0, mode: ThemeMode.light),
+    (width: 1280.0, scale: 1.0, mode: ThemeMode.dark),
+  ]) {
+    testWidgets(
+      'P0 workspace layout ${layout.width} ${layout.scale} ${layout.mode.name}',
+      (tester) async {
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = Size(layout.width, 844);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        addTearDown(tester.view.resetPhysicalSize);
+        await loadLearningFixture(
+          tester,
+          textScaler: TextScaler.linear(layout.scale),
+          themeMode: layout.mode,
+        );
+        for (final tab in ['單字片語', '文法解析', '逐句字幕']) {
+          await tester.tap(find.text(tab));
+          await tester.pumpAndSettle();
+          expect(tester.takeException(), isNull);
+          expect(find.byTooltip('精聽').hitTestable(), findsOneWidget);
+        }
+      },
+    );
+  }
+
+  testWidgets(
+    'P0 cue menu opens grammar without replacing lexical underline or seeking',
+    (tester) async {
+      await loadLearningFixture(tester);
+      audio.advanceTo(1800);
+      await tester.pumpAndSettle();
+      final seeks = audio.seekCalls;
+      await tester.tap(find.byTooltip('本句學習重點').first);
+      await tester.pumpAndSettle();
+      expect(find.text('文法：will + verb'), findsOneWidget);
+      expect(find.textContaining('長難句：'), findsOneWidget);
+      await tester.tap(find.text('文法：will + verb'));
+      await tester.pumpAndSettle();
+      expect(find.text('查看完整分類'), findsOneWidget);
+      expect(find.text('will + verb'), findsOneWidget);
+      expect(audio.seekCalls, seeks);
+      expect(audio.snapshot.positionMs, 1800);
+      expect(find.byTooltip('精聽'), findsOneWidget);
+    },
+  );
+
+  testWidgets('P0 rejected occurrence cannot seek or leave focused note', (
+    tester,
+  ) async {
+    await loadLearningFixture(tester);
+    audio.advanceTo(1800);
+    await tester.pumpAndSettle();
+    final seeks = audio.seekCalls;
+    await tester.tap(find.byTooltip('本句學習重點').first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('come under fire'));
+    await tester.pumpAndSettle();
+    final locate = find.text('定位原文字幕').first;
+    await tester.ensureVisible(locate);
+    await tester.pumpAndSettle();
+    rejectClipRange = true;
+    await tester.tap(locate);
+    await tester.pumpAndSettle();
+    expect(audio.seekCalls, seeks);
+    expect(audio.snapshot.positionMs, 1800);
+    expect(find.text('字幕或教材已變更，無法定位原句。'), findsOneWidget);
+    expect(find.text('定位原文字幕'), findsOneWidget);
+    expect(find.text('Dr. Lee will come'), findsNothing);
+  });
 
   testWidgets(
     'learning highlights remain visible while the playback index refreshes',
@@ -375,7 +544,7 @@ void main() {
       expect(audio.snapshot.currentLoop!.endMs, 3250);
       expect(progress.checkpoints.where((p) => p.positionMs == 6250), isEmpty);
       expect(indexLoads, 1);
-      await tester.pageBack();
+      await tester.tap(find.text('逐句字幕'));
       await tester.pumpAndSettle();
       expect(find.byTooltip('本句學習重點'), findsWidgets);
     },
@@ -387,7 +556,11 @@ void main() {
       await loadLearningFixture(tester);
       audio.advanceTo(1800);
       await tester.pumpAndSettle();
-      await tester.tap(find.byTooltip('學習筆記'));
+      await tester.tap(find.text('單字片語'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('篩選'));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('跟隨目前播放字幕'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('跟隨目前播放字幕'));
       await tester.pumpAndSettle();
@@ -396,7 +569,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('單字 (1)'), findsOneWidget);
       expect(find.text('fire'), findsOneWidget);
-      await tester.pageBack();
+      await tester.tap(find.text('逐句字幕'));
       await tester.pumpAndSettle();
       expect(indexLoads, 1);
       await tester.tap(find.byTooltip('精聽'));
@@ -797,32 +970,40 @@ void main() {
       await tester.pumpAndSettle();
       audio.advanceTo(1800);
       await tester.pumpAndSettle();
-      final entry = find.byTooltip('學習筆記');
+      final entry = find.text('單字片語');
       expect(entry, findsOneWidget);
       await tester.tap(entry);
       await tester.pumpAndSettle();
       expect(find.textContaining('尚未匯入學習教材'), findsOneWidget);
       expect(audio.seekCalls, 0);
       expect(audio.snapshot.positionMs, 1800);
-      await tester.pageBack();
+      await tester.tap(find.text('逐句字幕'));
       await tester.pumpAndSettle();
       expect(find.text('A sentence to learn.'), findsOneWidget);
       await tester.tap(find.byTooltip('精聽'));
       await tester.pumpAndSettle();
-      final disabled = find.byTooltip('離開精聽或顯示字幕後可開啟學習筆記');
-      expect(disabled, findsOneWidget);
       expect(
         tester
-            .widget<IconButton>(
-              find.ancestor(of: disabled, matching: find.byType(IconButton)),
-            )
+            .widget<TextButton>(find.byKey(const ValueKey('workspace-tab-1')))
             .onPressed,
         isNull,
       );
       expect(find.text('A sentence to learn.'), findsNothing);
       await tester.tap(find.byTooltip('退出精聽'));
       await tester.pumpAndSettle();
-      expect(entry, findsOneWidget);
+      expect(
+        tester
+            .widget<TextButton>(find.byKey(const ValueKey('workspace-tab-1')))
+            .onPressed,
+        isNotNull,
+      );
+      await tester.tap(find.byTooltip('更多選項'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('完整教材（專注研讀）'));
+      await tester.pumpAndSettle();
+      expect(find.text('學習筆記'), findsOneWidget);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
       expect(audio.seekCalls, 0);
     },
   );
@@ -960,6 +1141,183 @@ void main() {
     expect((text.textSpan! as TextSpan).style?.fontSize, style.englishSize);
   });
 
+  test('V2.1 preference migration preserves reading settings and defaults old layout to compact', () {
+    final migrated = SubtitleStyle.fromJson({
+      'compactPlayer': false,
+      'englishSize': 24,
+      'lineHeight': 1.6,
+    });
+    expect(migrated.compactPlayer, isTrue);
+    expect(migrated.englishSize, 24);
+    expect(migrated.lineHeight, 1.6);
+    expect(
+      SubtitleStyle.fromJson(migrated.copyWith(compactPlayer: false).toJson())
+          .compactPlayer,
+      isFalse,
+    );
+    expect(const SubtitleStyle().compactPlayer, isTrue);
+  });
+
+  testWidgets(
+    'V2.1 default compact layout at real browser height keeps controls and cue visible',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(390, 650);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
+      SharedPreferences.setMockInitialValues({});
+      await loadLearningFixture(tester);
+      audio.advanceTo(1800);
+      await tester.pumpAndSettle();
+      final controls = find.byType(PlaybackControls);
+      final transcript = find.byKey(const ValueKey('subtitleTranscriptList'));
+      expect(find.byTooltip('展開播放器').hitTestable(), findsOneWidget);
+      expect(find.byTooltip('播放速度').hitTestable(), findsOneWidget);
+      expect(find.byTooltip('精聽'), findsNothing);
+      expect(tester.getSize(controls).height, lessThanOrEqualTo(110));
+      expect(tester.getSize(transcript).height, greaterThanOrEqualTo(400));
+      final card = find.byWidgetPredicate(
+        (w) => w is SubtitleCueCard && w.active,
+      );
+      expect(
+        tester.getRect(card).bottom,
+        lessThanOrEqualTo(tester.getRect(transcript).bottom + 1),
+      );
+      final menu = find.byTooltip('本句學習重點').first;
+      expect(tester.getSize(menu).height, greaterThanOrEqualTo(44));
+      await tester.tap(find.byTooltip('展開播放器'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('精聽'));
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('退出精聽'), findsOneWidget);
+      expect(find.byTooltip('本句學習重點'), findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'compact player increases reading space and keeps playback, restores preference',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(390, 844);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
+      await loadLearningFixture(tester);
+      audio.advanceTo(1800);
+      await tester.pumpAndSettle();
+      final transcript = find.byKey(const ValueKey('subtitleTranscriptList'));
+      final before = tester.getSize(transcript).height;
+      final seeks = audio.seekCalls;
+      final plays = audio.playCalls;
+      await tester.tap(find.byTooltip('收合播放器'));
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('展開播放器'), findsOneWidget);
+      expect(tester.getSize(transcript).height, greaterThan(before + 40));
+      expect(find.byTooltip('播放速度'), findsOneWidget);
+      expect(find.byTooltip('重播本句 (S)'), findsOneWidget);
+      expect(
+        tester
+            .getCenter(find.byKey(const ValueKey('primaryPlayPauseButton')))
+            .dx,
+        closeTo(195, 1),
+      );
+      expect(audio.snapshot.positionMs, 1800);
+      expect(audio.seekCalls, seeks);
+      expect(audio.playCalls, plays);
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(PlayerPage)),
+      );
+      container.invalidate(subtitleStyleProvider);
+      await tester.pumpAndSettle();
+      expect(
+        (await container.read(subtitleStyleProvider.future)).compactPlayer,
+        isTrue,
+      );
+      expect(find.byTooltip('展開播放器'), findsOneWidget);
+      await tester.tap(find.text('單字片語'));
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('展開播放器'), findsOneWidget);
+      await tester.tap(find.text('逐句字幕'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('展開播放器'));
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('精聽'), findsOneWidget);
+      expect(find.byTooltip('播放速度'), findsOneWidget);
+      expect(audio.snapshot.positionMs, 1800);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'compact controls stay accessible on a narrow large-text screen',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(320, 600);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
+      SharedPreferences.setMockInitialValues({
+        'player.subtitle_style.v1': '{"compactPlayer":true}',
+      });
+      await tester.pumpWidget(buildApp(textScaler: TextScaler.linear(1.8)));
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('展開播放器').hitTestable(), findsOneWidget);
+      expect(find.byTooltip('重播本句 (S)').hitTestable(), findsOneWidget);
+      expect(
+        tester
+            .getCenter(find.byKey(const ValueKey('primaryPlayPauseButton')))
+            .dx,
+        closeTo(160, 1),
+      );
+      await tester.tap(find.byTooltip('展開播放器'));
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('精聽').hitTestable(), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'direct reading settings expose font choice and disclose advanced controls',
+    (tester) async {
+      await loadLearningFixture(tester);
+      await tester.tap(find.byTooltip('更多選項'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('閱讀樣式'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('英文字體')), findsOneWidget);
+      expect(find.byKey(const ValueKey('字幕間距')), findsNothing);
+      await tester.tap(find.text('無襯線'));
+      await tester.pumpAndSettle();
+      final advanced = find.text('進階閱讀與標註設定');
+      await tester.ensureVisible(advanced);
+      await tester.tap(advanced);
+      await tester.pumpAndSettle();
+      final underline = find.widgetWithText(SwitchListTile, '顯示教材底線');
+      await tester.ensureVisible(underline);
+      await tester.tap(underline);
+      await tester.pumpAndSettle();
+      final save = find.text('儲存字幕樣式');
+      await tester.ensureVisible(save);
+      await tester.tap(save);
+      await tester.pumpAndSettle();
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(PlayerPage)),
+      );
+      final style = await container.read(subtitleStyleProvider.future);
+      expect(style.useSerif, isFalse);
+      expect(style.highlightLearningContent, isFalse);
+      expect(SubtitleStyle.fromJson(style.toJson()).useSerif, isFalse);
+      final cards = tester.widgetList<SubtitleCueCard>(
+        find.byType(SubtitleCueCard),
+      );
+      expect(
+        cards.every((c) => !c.style.useSerif && c.learningHighlights.isEmpty),
+        isTrue,
+      );
+      expect(find.byTooltip('本句學習重點'), findsWidgets);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   testWidgets('current cue can be bookmarked and removed', (tester) async {
     await tester.pumpWidget(buildApp());
     await tester.pumpAndSettle();
@@ -1050,6 +1408,161 @@ void main() {
     expect(audio.snapshot.positionMs, 3000);
   });
   for (final sample in [
+    (name: 'workspace_transcript_mobile_light', tab: '逐句字幕'),
+    (name: 'workspace_vocabulary_mobile_light', tab: '單字片語'),
+    (name: 'workspace_grammar_mobile_light', tab: '文法解析'),
+    (name: 'workspace_focused_mobile_light', tab: '本句學習重點'),
+  ]) {
+    testWidgets('P0 screenshot ${sample.name}', (tester) async {
+      await tester.runAsync(() async {
+        for (final entry in {
+          'Inter': 'Inter.ttf',
+          'Source Serif 4': 'SourceSerif4.ttf',
+          'Noto Sans TC': 'NotoSansTC.ttf',
+          'MaterialIcons': 'fonts/MaterialIcons-Regular.otf',
+        }.entries) {
+          final asset = entry.key == 'MaterialIcons'
+              ? entry.value
+              : 'assets/fonts/${entry.value}';
+          await (FontLoader(entry.key)..addFont(rootBundle.load(asset))).load();
+        }
+      });
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(390, 844);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
+      await loadLearningFixture(tester);
+      learningNotes = LearningNotesState(
+        availability: learningNotes.availability,
+        documentId: learningNotes.documentId,
+        notes: [...learningNotes.notes, grammar, analysis],
+        history: learningNotes.history,
+      );
+      audio.advanceTo(4200);
+      await tester.pumpAndSettle();
+      if (sample.tab == '本句學習重點') {
+        await tester.tap(find.byTooltip('本句學習重點').last);
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('come under fire'));
+        await tester.pumpAndSettle();
+        expect(find.text('查看完整分類'), findsOneWidget);
+      } else if (sample.tab != '逐句字幕') {
+        await tester.tap(find.text(sample.tab));
+        await tester.pumpAndSettle();
+      }
+      expect(tester.takeException(), isNull);
+      await expectLater(
+        find.byType(PlayerPage),
+        matchesGoldenFile('goldens/${sample.name}.png'),
+      );
+    });
+  }
+
+  testWidgets('P0 screenshot long bilingual cue uses full reading width', (
+    tester,
+  ) async {
+    await tester.runAsync(() async {
+      for (final entry in {
+        'Inter': 'Inter.ttf',
+        'Source Serif 4': 'SourceSerif4.ttf',
+        'Noto Sans TC': 'NotoSansTC.ttf',
+        'MaterialIcons': 'fonts/MaterialIcons-Regular.otf',
+      }.entries) {
+        final asset = entry.key == 'MaterialIcons'
+            ? entry.value
+            : 'assets/fonts/${entry.value}';
+        await (FontLoader(entry.key)..addFont(rootBundle.load(asset))).load();
+      }
+    });
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 844);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    enableLearningNotes = true;
+    const longEnglish =
+        'The most difficult part of travelling to a distant hospital is knowing that a family may need to leave home at very short notice, without knowing exactly how long the journey will take.';
+    final english = [
+      'Many families are concerned about local services.',
+      longEnglish,
+      'The team is working on several alternatives.',
+      'Further information is expected next week.',
+    ];
+    final chinese = [
+      '許多家庭對當地服務感到擔憂。',
+      '前往距離遙遠的醫院，最困難的地方在於家庭可能必須臨時離家，卻無法確切知道旅程需要多長時間。',
+      '團隊正研擬數種替代方案。',
+      '預計下週公布更多資訊。',
+    ];
+    tracks = [
+      _track(
+        id: 'en-track',
+        language: 'en',
+        selected: true,
+        cues: [
+          for (var i = 0; i < english.length; i++)
+            SubtitleCue(
+              id: 'long-en-$i',
+              sequence: i + 1,
+              startMs: 1000 + i * 4000,
+              endMs: 4500 + i * 4000,
+              text: english[i],
+            ),
+        ],
+      ),
+      _track(
+        id: 'zh-track',
+        language: 'zh-TW',
+        selected: true,
+        cues: [
+          for (var i = 0; i < chinese.length; i++)
+            SubtitleCue(
+              id: 'long-zh-$i',
+              sequence: i + 1,
+              startMs: 1000 + i * 4000,
+              endMs: 4500 + i * 4000,
+              text: chinese[i],
+            ),
+        ],
+      ),
+    ];
+    await tester.pumpWidget(buildApp());
+    await tester.pumpAndSettle();
+    audio.advanceTo(5600);
+    await tester.pumpAndSettle();
+    final active = find.byWidgetPredicate(
+      (w) => w is SubtitleCueCard && w.active,
+    );
+    final transcript = find.byKey(const ValueKey('subtitleTranscriptList'));
+    final paragraph = find.text(longEnglish);
+    expect(tester.getSize(paragraph).width, greaterThan(390 * 0.80));
+    final row = tester.getRect(active);
+    final viewport = tester.getRect(transcript);
+    expect(row.top, greaterThanOrEqualTo(viewport.top - 1));
+    expect(row.bottom, lessThanOrEqualTo(viewport.bottom + 1));
+    expect(tester.takeException(), isNull);
+    await expectLater(
+      find.byType(PlayerPage),
+      matchesGoldenFile('goldens/workspace_long_cue_mobile_light.png'),
+    );
+    final fullHeight = tester.getSize(transcript).height;
+    await tester.tap(find.byTooltip('收合播放器'));
+    await tester.pumpAndSettle();
+    final compactHeight = tester.getSize(transcript).height;
+    expect(compactHeight, greaterThan(fullHeight + 40));
+    debugPrint(
+      'Visual QA: transcript viewport full=$fullHeight compact=$compactHeight gain=${compactHeight - fullHeight}',
+    );
+    final compactRow = tester.getRect(active);
+    final compactViewport = tester.getRect(transcript);
+    expect(compactRow.top, greaterThanOrEqualTo(compactViewport.top - 1));
+    expect(compactRow.bottom, lessThanOrEqualTo(compactViewport.bottom + 1));
+    await expectLater(
+      find.byType(PlayerPage),
+      matchesGoldenFile('goldens/workspace_long_cue_compact_mobile_light.png'),
+    );
+  });
+
+  for (final sample in [
     (name: 'desktop_light', size: const Size(900, 640), mode: ThemeMode.light),
     (name: 'mobile_dark', size: const Size(390, 844), mode: ThemeMode.dark),
   ]) {
@@ -1072,6 +1585,7 @@ void main() {
       tester.view.physicalSize = sample.size;
       addTearDown(tester.view.resetDevicePixelRatio);
       addTearDown(tester.view.resetPhysicalSize);
+      enableLearningNotes = true;
       final english = [
         'Learning a language takes practice.',
         'Consistency is the key to progress.',

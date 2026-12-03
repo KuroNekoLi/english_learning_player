@@ -75,3 +75,7 @@
 - [WP-32.8 CEFR 與個人化學習交棒](agent/wp-32.8-personalized-learning-handoff.md)：schema v21、本機個人化、13 新測試、macOS 隔離操作。
 
 - [WP-32.8.1 ChatGPT 教材生成套件](agent/wp-32.8.1-chatgpt-learning-kit-handoff.md)：可攜 ZIP、31 組 VM/JS parity、真正 importer 驗收、使用方式。
+
+- [WP-32.6.1 Player UI/UX V2 P0 交棒](agent/wp-32.6.1-player-workspace-p0-handoff.md)：三 Tab、四類本句教材、原句定位、全寬字幕、527 PASS／5 SKIP、7 張 Golden 與 Web JS Build。
+
+- [WP-32.6.2 V2.1 真實瀏覽器截圖驗收](agent/v2.1-visual-qa/README.md)。

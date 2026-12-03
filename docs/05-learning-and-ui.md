@@ -84,3 +84,19 @@ bilingualShown
 - 教材列直接顯示字幕語言與來源檔名，並保留下載/同步狀態；摘要由 `MaterialRepository.listMaterials()` 批次讀取，不載入 cue 文字，也不逐列查詢。
 - 使用者可切換「全部教材」和「依字幕分類」。後者依是否有任何字幕軌切成「有字幕」及「無字幕」兩組；資料夾、匯入進度和雲端下載進度仍顯示。分組時以清單呈現以保留分組標題與順序。
 - 視覺沿用 Editorial Theme、`EditorialListRow` 與 `EditorialPageHeading`；保留系統字體縮放和鍵盤/觸控語意。測試與驗收紀錄見 [WP-23 交棒](agent/wp-23-handoff.md) 及 ADR-038。
+
+## 11. WP-32.6.1 Integrated Learning Workspace（P0）
+- 播放頁使用三個可見入口：逐句字幕、單字片語（單字／片語）、文法解析（文法／長難句）。共用單一 PlayerViewModel、AudioEngine 及底部 PlaybackControls；切換 Tab 不 Seek、不 reload、不暫停原音。字幕清單保留 widget 生命週期與跟隨狀態。
+- 既有 LearningNotesPage 支援內嵌與原完整頁；完整教材由更多選項進入。內嵌版預設收合次要篩選、版本與進度控制，仍可展開，錯誤、唯讀及過期提示保留。
+- 字幕行內底線保持 vocabulary/expression 原本的 overlap policy。獨立的本句學習重點選單可進入所有四類經 validated occurrence 索引的教材，不替整個長難句加底線。直接進入時優先顯示選中教材，保留完整分類入口。
+- 教材「定位原文字幕」透過既有 learningClipRangeProvider 驗證帳號、教材 current 版本、軌道 hash、offset 與 occurrence；成功才呼叫 seekTo 並返回字幕、重新跟隨，失敗不跳轉。不取代既有原音片段試聽及復原流程。
+- 精聽或遮蔽時停用教材入口、回到逐句字幕，不透漏答案；帳號切換、教材版本／軌道變動保留既有 guard。
+- 字幕操作列（播放、時間、翻譯、教材、收藏）移至正文上方；收藏仍預留同列空間。自動跟隨 anchor 由 42% 改為 35%，近距離優先確認完整可讀，長距離沿用 WP-06.1 exact lazy-sliver index。
+- P0 維持跨平台單欄；雙欄 adaptive pane、播放器收合及額外閱讀偏好留至後續。驗收見 [WP-32.6.1 交棒](agent/wp-32.6.1-player-workspace-p0-handoff.md)。
+
+## 12. WP-32.6.2 Player UI/UX V2.1
+- 既有字幕樣式保留；未標記 layout v2 的偏好首次升級預設精簡播放器。新選擇依原 local preference 儲存，使用者仍可展開；精聽時必要控制完整顯示。
+- 精簡模式保留進度、速度、上一句、重播、播放／暫停、下一句及展開。模式與精聽在展開時顯示。
+- AppBar 48px、三主 Tab 與語言區 44px 基本觸控目標；語言控制改為分段色塊。字幕卡 44px 操作列、12px metadata、教材 icon 與數量同列（不再浮動），正文保持可自訂字級，預設行高 1.35、間距 8；既有自訂值不重置。
+- 393×661 Chromium fixture：頂部 136、字幕 424、分隔 1、精簡播放器 100 logical px；展開時字幕 359、播放器 165。320×600 仍保持 active cue 完整顯示。
+- 截圖是實際 Chromium 行動 viewport 渲染，不是 Golden 或真實手機 Safari。實體 iPhone 不可用；正式登入／音訊與 iOS Safari 尚待人工驗收。見 [驗收](agent/v2.1-visual-qa/README.md)。

@@ -70,6 +70,21 @@ void main() {
       expect(a.occurrenceIndex, b.occurrenceIndex);
       expect(index.highlights(second.id, 'under fire today. changed'), isEmpty);
       expect(index.highlights('unknown', first.text), isEmpty);
+      final items = index.itemsForCue(first.id, first.text);
+      expect(
+        items.map((h) => h.kind),
+        containsAll([
+          LearningItemKind.expression,
+          LearningItemKind.grammar,
+          LearningItemKind.sentenceAnalysis,
+        ]),
+      );
+      expect(index.itemsForCue(first.id, 'changed'), isEmpty);
+      expect(index.itemsForCue('unknown', first.text), isEmpty);
+      expect(
+        index.itemsForCue(second.id, second.text).map((h) => h.kind),
+        contains(LearningItemKind.vocabulary),
+      );
     },
   );
 

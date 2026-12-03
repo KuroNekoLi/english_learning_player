@@ -1,0 +1,126 @@
+{
+  "browser": "138.0.7204.49",
+  "results": [
+    {
+      "name": "mobile-light",
+      "w": 393,
+      "h": 661,
+      "theme": "light",
+      "compact": {
+        "transcript": {
+          "x": 0,
+          "y": 136,
+          "width": 393,
+          "height": 424
+        },
+        "activeCue": {
+          "x": 16,
+          "y": 240.3,
+          "width": 361,
+          "height": 126
+        },
+        "player": {
+          "x": 0,
+          "y": 561,
+          "width": 393,
+          "height": 100
+        }
+      },
+      "errors": [],
+      "full": {
+        "transcript": {
+          "x": 0,
+          "y": 136,
+          "width": 393,
+          "height": 359
+        },
+        "activeCue": {
+          "x": 16,
+          "y": 217.55,
+          "width": 361,
+          "height": 126
+        },
+        "player": {
+          "x": 0,
+          "y": 496,
+          "width": 393,
+          "height": 165
+        }
+      },
+      "reload": {
+        "transcript": {
+          "x": 0,
+          "y": 136,
+          "width": 393,
+          "height": 359
+        },
+        "activeCue": {
+          "x": 16,
+          "y": 217.55,
+          "width": 361,
+          "height": 126
+        },
+        "player": {
+          "x": 0,
+          "y": 496,
+          "width": 393,
+          "height": 165
+        }
+      }
+    },
+    {
+      "name": "mobile-dark",
+      "w": 390,
+      "h": 650,
+      "theme": "dark",
+      "compact": {
+        "transcript": {
+          "x": 0,
+          "y": 136,
+          "width": 390,
+          "height": 413
+        },
+        "activeCue": {
+          "x": 16,
+          "y": 236.45,
+          "width": 358,
+          "height": 126
+        },
+        "player": {
+          "x": 0,
+          "y": 550,
+          "width": 390,
+          "height": 100
+        }
+      },
+      "errors": []
+    },
+    {
+      "name": "narrow-light",
+      "w": 320,
+      "h": 600,
+      "theme": "light",
+      "compact": {
+        "transcript": {
+          "x": 0,
+          "y": 136,
+          "width": 320,
+          "height": 363
+        },
+        "activeCue": {
+          "x": 16,
+          "y": 202.85,
+          "width": 288,
+          "height": 172
+        },
+        "player": {
+          "x": 0,
+          "y": 500,
+          "width": 320,
+          "height": 100
+        }
+      },
+      "errors": []
+    }
+  ]
+}

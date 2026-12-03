@@ -28,7 +28,7 @@ JSON 是 Phase 5 程式實作的對照基線，不是 runtime 配置。採 Theme
 | Primary button | primary/onPrimary, radius6 | 輕微 overlay | 2px focus、不能被裁 | 明確 pressed overlay | 禁止重覆提交，loading 有語意 |
 | Text/Icon button | textSecondary/primary | surface/activeSubtitle 淺底 | 2px focus | 選中填色＋圖示或文字 | disabled 語意、保留可讀提示 |
 | Language control | 純文字＋分隔或留白 | 淺底 | 個別按鈕焦點 | primary 底線＋selected 語意 | 精聽時禁用全域語言切換 |
-| Transcript row | 無卡片、時間 rail、自然換行 | 淺底、不跳動 | play/translate/bookmark 可分別操作 | 左線＋activeSubtitle＋播放/暫停 icon | 缺字幕/翻譯有文案，無假內容 |
+| Transcript row | 低干擾平面、上方時間與操作列、正文全寬自然換行 | 淺底、不跳動 | play/translate/bookmark 可分別操作 | 左線＋activeSubtitle＋播放/暫停 icon | 缺字幕/翻譯有文案，無假內容 |
 | Player transport | 左倍速、中播放、右學習模式 | Tooltip + 淺底 | Tab/Space/箭頭可用 | 播放 icon 與狀態同步 | duration 未知不可 Seek |
 | List row | 分隔線、標題與 metadata | 淺底 | 可見 focus | 選中語意與顏色 | 缺檔、同步、定位失敗有狀態 |
 | Slider/Switch | semantic track/thumb | hover feedback | 鍵盤與 Semantics value | 明確 on/off、顯示數值 | 禁用時不能改值 |
@@ -74,3 +74,7 @@ WCAG 2.2 AA 作為色彩設計基準（不是已通過完整 WCAG 或 App Store 
 - Flutter Accessibility testing: https://docs.flutter.dev/ui/accessibility/accessibility-testing
 - Flutter Adaptive input: https://docs.flutter.dev/ui/adaptive-responsive/input
 - Apple HIG accessibility: https://developer.apple.com/design/human-interface-guidelines/accessibility
+
+2026-12-03 WP-32.6.1：播放頁加入三 Tab 與內嵌教材；次要篩選漸進揭露、行內底線保留、四類本句教材入口統一。暖白、森林綠、原字型／tokens 不變。7 張 Flutter 實際渲染 Golden 已審查；正式瀏覽器、真機與使用者人工驗收仍未完成。見 [交棒與截圖](agent/wp-32.6.1-player-workspace-p0-handoff.md)。
+
+2026-12-03 WP-32.6.2：手機 V2.1 緊湊密度；44px 局部觸控目標、全寬正文、語言 segmented control、內嵌 icon + count、預設 compact player。保留原字型與色彩。見 [真實 Web fixture 截圖](agent/v2.1-visual-qa/index.html)。

@@ -8,9 +8,10 @@ abstract final class EditorialTypography {
   static TextStyle english(
     BuildContext context, {
     double size = 19,
+    bool useSerif = true,
     double height = 1.45,
   }) => (Theme.of(context).textTheme.bodyLarge ?? const TextStyle()).copyWith(
-    fontFamily: reading,
+    fontFamily: useSerif ? reading : ui,
     fontFamilyFallback: fallback,
     fontSize: size,
     height: height,

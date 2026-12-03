@@ -7,9 +7,11 @@ import 'package:shared_preferences/shared_preferences.dart';
 final class SubtitleStyle {
   const SubtitleStyle({
     this.englishSize = 19,
+    this.useSerif = true,
+    this.compactPlayer = true,
     this.chineseSize = 15,
-    this.lineHeight = 1.45,
-    this.spacing = 12,
+    this.lineHeight = 1.35,
+    this.spacing = 8,
     this.translationOpacity = 1,
     this.readingWidth = 900,
     this.highlightSavedWords = true,
@@ -22,10 +24,15 @@ final class SubtitleStyle {
       spacing,
       translationOpacity,
       readingWidth;
-  final bool highlightSavedWords, highlightLearningContent;
+  final bool highlightSavedWords,
+      highlightLearningContent,
+      useSerif,
+      compactPlayer;
 
   SubtitleStyle copyWith({
     double? englishSize,
+    bool? useSerif,
+    bool? compactPlayer,
     double? chineseSize,
     double? lineHeight,
     double? spacing,
@@ -35,6 +42,8 @@ final class SubtitleStyle {
     bool? highlightLearningContent,
   }) => SubtitleStyle(
     englishSize: englishSize ?? this.englishSize,
+    useSerif: useSerif ?? this.useSerif,
+    compactPlayer: compactPlayer ?? this.compactPlayer,
     chineseSize: chineseSize ?? this.chineseSize,
     lineHeight: lineHeight ?? this.lineHeight,
     spacing: spacing ?? this.spacing,
@@ -47,6 +56,9 @@ final class SubtitleStyle {
 
   Map<String, Object> toJson() => {
     'englishSize': englishSize,
+    'useSerif': useSerif,
+    'compactPlayer': compactPlayer,
+    'playerLayoutVersion': 2,
     'chineseSize': chineseSize,
     'lineHeight': lineHeight,
     'spacing': spacing,
@@ -66,9 +78,12 @@ final class SubtitleStyle {
 
     return SubtitleStyle(
       englishSize: read('englishSize', 19, 14, 32),
+      useSerif: json['useSerif'] != false,
+      compactPlayer:
+          json['playerLayoutVersion'] != 2 || json['compactPlayer'] != false,
       chineseSize: read('chineseSize', 15, 12, 26),
-      lineHeight: read('lineHeight', 1.45, 1.2, 2),
-      spacing: read('spacing', 12, 4, 32),
+      lineHeight: read('lineHeight', 1.35, 1.2, 2),
+      spacing: read('spacing', 8, 4, 32),
       translationOpacity: read('translationOpacity', 1, 0.5, 1),
       readingWidth: read('readingWidth', 900, 480, 1200),
       highlightSavedWords: json['highlightSavedWords'] != false,

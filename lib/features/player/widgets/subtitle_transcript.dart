@@ -63,7 +63,7 @@ final class _SubtitleTranscriptState extends State<SubtitleTranscript> {
   int _anchorIndex = 0;
   int _anchorRevision = 0;
   static const _forwardKey = ValueKey('transcriptForward');
-  static const _alignment = 0.42;
+  static const _alignment = 0.35;
   bool _following = true;
   bool _activeOffscreen = false;
   final _viewportKey = GlobalKey();
@@ -252,6 +252,13 @@ final class _SubtitleTranscriptState extends State<SubtitleTranscript> {
             widget.visibility == SubtitleVisibility.bilingual) &&
         line.translations.any((t) => t.text.trim().isNotEmpty);
     final overridden = _translationOverrides.contains(line.cue.id);
+    final canShowLearning =
+        !widget.intensive &&
+        widget.visibility != SubtitleVisibility.hidden &&
+        widget.visibility != SubtitleVisibility.chineseOnly;
+    final displayedEnglish = line.english
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
     return SubtitleCueCard(
       dictionaryLookup: _dictionaryLookup,
       key: _rowKeys.putIfAbsent(line.cue.id, GlobalKey.new),
@@ -259,15 +266,14 @@ final class _SubtitleTranscriptState extends State<SubtitleTranscript> {
       style: widget.style,
       savedWords: widget.savedWords,
       learningHighlights:
-          widget.intensive ||
-              widget.visibility == SubtitleVisibility.hidden ||
-              widget.visibility == SubtitleVisibility.chineseOnly
-          ? const []
-          : widget.learningIndex?.highlights(
-                  line.cue.id,
-                  line.english.replaceAll(RegExp(r'\s+'), ' ').trim(),
-                ) ??
-                const [],
+          canShowLearning && widget.style.highlightLearningContent
+          ? widget.learningIndex?.highlights(line.cue.id, displayedEnglish) ??
+                const []
+          : const [],
+      learningItems: canShowLearning
+          ? widget.learningIndex?.itemsForCue(line.cue.id, displayedEnglish) ??
+                const []
+          : const [],
       onLearningTap: widget.onLearningTap == null
           ? null
           : (h) {
@@ -402,7 +408,7 @@ final class _SubtitleTranscriptState extends State<SubtitleTranscript> {
       );
       if (!_isCurrentRequest(generation, cueId)) return;
       _animating = false;
-      if (_isCueVisible(cueId)) {
+      if (_isCueReadable(cueId)) {
         _completeScroll(cueId);
         return;
       }

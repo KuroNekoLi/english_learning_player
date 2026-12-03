@@ -42,6 +42,8 @@
 | WP-32.4 | 單字與片語 UI | 32.2,19,20,22 | 學習面板、語境、字典/收藏 | T-LC-06；不覆寫字典 |
 | WP-32.5 | 文法與長難句 UI | 32.4 | 結構拆解與原句 | T-LC-06；分級篩選 |
 | WP-32.6 | 字幕及播放整合 | 32.3,32.5,04,05,20 | span 高亮、clip、精聽 | T-LC-05；WP-31 合併回歸 |
+| WP-32.6.1 | Player UI/UX V2 P0 整合學習工作區 | 06.1,22,32.4,32.5,32.6 | 同一播放器三 Tab、四類教材就近入口、原句定位、全寬字幕與漸進揭露 | T-LC-05/06、T-TRANSCRIPT-01、P0 Widget/Golden、Web JS Build；[交棒](agent/wp-32.6.1-player-workspace-p0-handoff.md) |
+| WP-32.6.2 | Player UI/UX V2.1 Mobile Density | 32.6.1,22 | 精簡預設、字幕卡重整、語言控制、漸進揭露 | 541 PASS、Web 瀏覽器 fixture、手機實機待驗；[交棒](agent/v2.1-visual-qa/README.md) |
 | WP-32.7 | 外部批次生成 | 32.1,32.3 | CodePilot/CLI、manifest、驗證 | T-LC-07；私有素材不得 commit |
 | WP-32.8 | 個人化 | 32.6,32.7 | CEFR 排序、個人狀態、收藏遷移、schema v23（整合後） | T-LC-09 PASS、本機與 macOS 隔離驗收；learner state 跨裝置同步未實作 |
 | WP-32.8.1 | ChatGPT Learning Content Generation Kit | 32.7,32.8 | 可攜 JS/Python、Schema、Skill、Prompt、核准輸出 | T-LC-10 PASS；新對話實際素材試行待驗 |

@@ -39,8 +39,11 @@ final class _SubtitleStyleSheetState extends State<SubtitleStyleSheet> {
                     ),
                   ),
                   TextButton(
-                    onPressed: () =>
-                        setState(() => _style = const SubtitleStyle()),
+                    onPressed: () => setState(
+                      () => _style = SubtitleStyle(
+                        compactPlayer: _style.compactPlayer,
+                      ),
+                    ),
                     child: const Text('恢復預設'),
                   ),
                 ],
@@ -70,6 +73,7 @@ final class _SubtitleStyleSheetState extends State<SubtitleStyleSheet> {
                             style: EditorialTypography.english(
                               context,
                               size: _style.englishSize,
+                              useSerif: _style.useSerif,
                               height: _style.lineHeight,
                             ),
                             children: [
@@ -110,6 +114,26 @@ final class _SubtitleStyleSheetState extends State<SubtitleStyleSheet> {
                 ),
               ),
               const SizedBox(height: 8),
+              const Text('英文閱讀字型'),
+              Wrap(
+                spacing: 8,
+                children: [
+                  ChoiceChip(
+                    label: const Text('襯線'),
+                    selected: _style.useSerif,
+                    onSelected: (_) => setState(
+                      () => _style = _style.copyWith(useSerif: true),
+                    ),
+                  ),
+                  ChoiceChip(
+                    label: const Text('無襯線'),
+                    selected: !_style.useSerif,
+                    onSelected: (_) => setState(
+                      () => _style = _style.copyWith(useSerif: false),
+                    ),
+                  ),
+                ],
+              ),
               _slider(
                 '英文字體',
                 _style.englishSize,
@@ -137,50 +161,59 @@ final class _SubtitleStyleSheetState extends State<SubtitleStyleSheet> {
                 _style.lineHeight.toStringAsFixed(2),
                 (v) => _style.copyWith(lineHeight: v),
               ),
-              _slider(
-                '字幕間距',
-                _style.spacing,
-                4,
-                32,
-                14,
-                '${_style.spacing.round()} px',
-                (v) => _style.copyWith(spacing: v),
-              ),
-              _slider(
-                '翻譯不透明度',
-                _style.translationOpacity,
-                .5,
-                1,
-                10,
-                '${(_style.translationOpacity * 100).round()}%',
-                (v) => _style.copyWith(translationOpacity: v),
-              ),
-              _slider(
-                '最大閱讀寬度',
-                _style.readingWidth,
-                480,
-                1200,
-                24,
-                '${_style.readingWidth.round()} px',
-                (v) => _style.copyWith(readingWidth: v),
-              ),
-              const Text('閱讀寬度在較大的視窗中生效。翻譯顏色會依可讀性調整。'),
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('高亮已收藏單字'),
-                value: _style.highlightSavedWords,
-                onChanged: (v) => setState(
-                  () => _style = _style.copyWith(highlightSavedWords: v),
-                ),
-              ),
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('高亮學習教材'),
-                subtitle: const Text('底線表示可點擊的單字或片語；長按仍可查字典。'),
-                value: _style.highlightLearningContent,
-                onChanged: (v) => setState(
-                  () => _style = _style.copyWith(highlightLearningContent: v),
-                ),
+              ExpansionTile(
+                tilePadding: EdgeInsets.zero,
+                title: const Text('進階閱讀與標註設定'),
+                children: [
+                  _slider(
+                    '字幕間距',
+                    _style.spacing,
+                    4,
+                    32,
+                    14,
+                    '${_style.spacing.round()} px',
+                    (v) => _style.copyWith(spacing: v),
+                  ),
+                  _slider(
+                    '翻譯不透明度',
+                    _style.translationOpacity,
+                    .5,
+                    1,
+                    10,
+                    '${(_style.translationOpacity * 100).round()}%',
+                    (v) => _style.copyWith(translationOpacity: v),
+                  ),
+                  _slider(
+                    '最大閱讀寬度',
+                    _style.readingWidth,
+                    480,
+                    1200,
+                    24,
+                    '${_style.readingWidth.round()} px',
+                    (v) => _style.copyWith(readingWidth: v),
+                  ),
+                  const Text('閱讀寬度在較大的視窗中生效。翻譯顏色會依可讀性調整。'),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('高亮已收藏單字'),
+                    value: _style.highlightSavedWords,
+                    onChanged: (v) => setState(
+                      () => _style = _style.copyWith(highlightSavedWords: v),
+                    ),
+                  ),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('顯示教材底線'),
+                    subtitle: const Text(
+                      '底線表示教材單字／片語，色塊表示已收藏單字。關閉底線後仍可由本句學習重點（書本與數字）查閱教材。',
+                    ),
+                    value: _style.highlightLearningContent,
+                    onChanged: (v) => setState(
+                      () =>
+                          _style = _style.copyWith(highlightLearningContent: v),
+                    ),
+                  ),
+                ],
               ),
               FilledButton(
                 onPressed: () => Navigator.of(context).pop(_style),

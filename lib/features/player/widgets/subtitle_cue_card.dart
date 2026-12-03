@@ -11,6 +11,7 @@ import '../../subtitles/domain/subtitle_timeline.dart';
 import 'playback_time_label.dart';
 import '../subtitle_style.dart';
 import '../../learning_content/domain/learning_playback_index.dart';
+import '../../learning_content/learning_content_repository.dart';
 
 final class SubtitleCueCard extends StatelessWidget {
   const SubtitleCueCard({
@@ -31,6 +32,7 @@ final class SubtitleCueCard extends StatelessWidget {
     required this.onBookmark,
     this.dictionaryLookup,
     this.learningHighlights = const [],
+    this.learningItems,
     this.onLearningTap,
   });
 
@@ -50,10 +52,12 @@ final class SubtitleCueCard extends StatelessWidget {
   final VoidCallback onBookmark;
   final DictionaryLookupCoordinator? dictionaryLookup;
   final List<LearningHighlight> learningHighlights;
+  final List<LearningHighlight>? learningItems;
   final ValueChanged<LearningHighlight>? onLearningTap;
 
   @override
   Widget build(BuildContext context) {
+    final cueItems = learningItems ?? learningHighlights;
     final showEnglish =
         visibility == SubtitleVisibility.englishOnly ||
         visibility == SubtitleVisibility.bilingual;
@@ -74,10 +78,17 @@ final class SubtitleCueCard extends StatelessWidget {
     final colors = Theme.of(context).colorScheme;
     final editorial = EditorialColors.of(context);
     final background = active ? editorial.activeSubtitle : editorial.background;
+    final count = cueItems.map((h) => h.itemId).toSet().length;
+    final controlStyle = IconButton.styleFrom(
+      minimumSize: const Size(44, 44),
+      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      padding: EdgeInsets.zero,
+    );
     return Material(
       color: background,
       animationDuration: Duration.zero,
-      borderRadius: BorderRadius.circular(8),
+      borderRadius: BorderRadius.circular(6),
+      clipBehavior: Clip.antiAlias,
       child: DecoratedBox(
         decoration: BoxDecoration(
           border: Border(
@@ -89,55 +100,166 @@ final class SubtitleCueCard extends StatelessWidget {
         ),
         child: InkWell(
           onTap: onPlay,
-          borderRadius: BorderRadius.circular(8),
+          borderRadius: BorderRadius.circular(6),
           child: Padding(
             padding: EdgeInsets.fromLTRB(
-              4,
-              style.spacing / 2,
-              4,
+              8,
+              style.spacing / 4,
+              8,
               style.spacing / 2,
             ),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                IconButton(
-                  tooltip: playing ? '暫停本句' : '播放本句',
-                  constraints: const BoxConstraints(
-                    minWidth: 48,
-                    minHeight: 48,
-                  ),
-                  onPressed: onPlay,
-                  color: active ? colors.primary : colors.onSurfaceVariant,
-                  icon: Icon(
-                    playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
-                  ),
-                ),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Padding(
-                        padding: const EdgeInsets.only(top: 5, bottom: 2),
+                Row(
+                  children: [
+                    IconButton(
+                      tooltip: playing ? '暫停本句' : '播放本句',
+                      style: controlStyle,
+                      iconSize: 18,
+                      onPressed: onPlay,
+                      color: active ? colors.primary : colors.onSurfaceVariant,
+                      icon: Icon(
+                        playing
+                            ? Icons.pause_rounded
+                            : Icons.play_arrow_rounded,
+                      ),
+                    ),
+                    Expanded(
+                      child: Padding(
+                        padding: const EdgeInsets.only(right: 2),
                         child: Text(
                           active
                               ? '$timeRange · ${playing ? '播放中' : '已暫停'}'
                               : timeRange,
-                          maxLines: 1,
+                          maxLines: 2,
                           overflow: TextOverflow.ellipsis,
                           style: Theme.of(context).textTheme.bodySmall
                               ?.copyWith(
                                 fontSize: 12,
-                                fontWeight: FontWeight.w400,
+                                height: 1.2,
+                                fontWeight: active
+                                    ? FontWeight.w500
+                                    : FontWeight.w400,
                                 color: colors.onSurfaceVariant,
                               ),
                         ),
                       ),
+                    ),
+                    if (onToggleTranslation != null)
+                      IconButton(
+                        tooltip: showChinese ? '隱藏本句翻譯' : '顯示本句翻譯',
+                        onPressed: onToggleTranslation,
+                        color: colors.onSurfaceVariant,
+                        style: controlStyle,
+                        iconSize: 18,
+                        icon: Icon(
+                          showChinese
+                              ? Icons.visibility_off_outlined
+                              : Icons.translate_rounded,
+                        ),
+                      ),
+                    if (showEnglish &&
+                        cueItems.isNotEmpty &&
+                        onLearningTap != null)
+                      PopupMenuButton<LearningHighlight>(
+                        tooltip: '本句學習重點',
+                        padding: EdgeInsets.zero,
+                        onSelected: onLearningTap,
+                        itemBuilder: (_) => [
+                          PopupMenuItem<LearningHighlight>(
+                            enabled: false,
+                            child: Text(
+                              '本句學習重點 · ${cueItems.map((h) => h.itemId).toSet().length} 項',
+                            ),
+                          ),
+                          for (final h in {
+                            for (final h in cueItems)
+                              (h.itemId, h.occurrenceIndex): h,
+                          }.values)
+                            PopupMenuItem(
+                              value: h,
+                              child: Text(switch (h.kind) {
+                                LearningItemKind.grammar => '文法：${h.label}',
+                                LearningItemKind.sentenceAnalysis =>
+                                  '長難句：${h.label}',
+                                _ => h.label,
+                              }),
+                            ),
+                        ],
+                        child: ConstrainedBox(
+                          constraints: const BoxConstraints(
+                            minHeight: 44,
+                            minWidth: 52,
+                          ),
+                          child: Center(
+                            child: DecoratedBox(
+                              decoration: BoxDecoration(
+                                color: colors.primary.withValues(alpha: .08),
+                                borderRadius: BorderRadius.circular(6),
+                              ),
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 6,
+                                  vertical: 4,
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(
+                                      Icons.auto_stories_outlined,
+                                      size: 16,
+                                      color: colors.primary,
+                                    ),
+                                    const SizedBox(width: 4),
+                                    Text(
+                                      '$count',
+                                      style: Theme.of(context)
+                                          .textTheme
+                                          .labelSmall
+                                          ?.copyWith(
+                                            color: colors.primary,
+                                            fontWeight: FontWeight.w500,
+                                          ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    SizedBox(
+                      width: 44,
+                      height: 44,
+                      child: active
+                          ? IconButton(
+                              tooltip: bookmarked ? '移除收藏' : '收藏本句',
+                              onPressed: onBookmark,
+                              color: colors.onSurfaceVariant,
+                              style: controlStyle,
+                              iconSize: 18,
+                              icon: Icon(
+                                bookmarked
+                                    ? Icons.bookmark
+                                    : Icons.bookmark_border,
+                              ),
+                            )
+                          : null,
+                    ),
+                  ],
+                ),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 4),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
                       if (visibility == SubtitleVisibility.hidden)
                         const Text('字幕已遮蔽')
                       else ...[
                         if (showEnglish)
                           Padding(
-                            padding: const EdgeInsets.only(top: 4),
+                            padding: const EdgeInsets.only(top: 0),
                             child: DictionaryWordText(
                               text: line.english
                                   .replaceAll(RegExp(r'\s+'), ' ')
@@ -151,6 +273,7 @@ final class SubtitleCueCard extends StatelessWidget {
                               style: EditorialTypography.english(
                                 context,
                                 size: style.englishSize,
+                                useSerif: style.useSerif,
                                 height: style.lineHeight,
                               ),
                             ),
@@ -176,7 +299,9 @@ final class SubtitleCueCard extends StatelessWidget {
                                   style: EditorialTypography.translation(
                                     context,
                                     size: style.chineseSize,
-                                    height: style.lineHeight,
+                                    height: style.lineHeight < 1.35
+                                        ? 1.35
+                                        : style.lineHeight,
                                     color: readableTranslation(
                                       editorial.textSecondary,
                                       background,
@@ -186,60 +311,6 @@ final class SubtitleCueCard extends StatelessWidget {
                                 ),
                               ),
                       ],
-                    ],
-                  ),
-                ),
-                SizedBox(
-                  width: 48,
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      if (onToggleTranslation != null)
-                        IconButton(
-                          tooltip: showChinese ? '隱藏本句翻譯' : '顯示本句翻譯',
-                          onPressed: onToggleTranslation,
-                          color: colors.onSurfaceVariant,
-                          iconSize: 20,
-                          icon: Icon(
-                            showChinese
-                                ? Icons.visibility_off_outlined
-                                : Icons.translate_rounded,
-                          ),
-                        ),
-                      if (showEnglish &&
-                          learningHighlights.isNotEmpty &&
-                          onLearningTap != null)
-                        PopupMenuButton<LearningHighlight>(
-                          tooltip: '本句學習重點',
-                          icon: const Icon(
-                            Icons.auto_stories_outlined,
-                            size: 20,
-                          ),
-                          onSelected: onLearningTap,
-                          itemBuilder: (_) => [
-                            for (final h in {
-                              for (final h in learningHighlights)
-                                (h.itemId, h.occurrenceIndex): h,
-                            }.values)
-                              PopupMenuItem(value: h, child: Text(h.label)),
-                          ],
-                        ),
-                      SizedBox(
-                        height: EditorialSize.touch,
-                        child: active
-                            ? IconButton(
-                                tooltip: bookmarked ? '移除收藏' : '收藏本句',
-                                onPressed: onBookmark,
-                                color: colors.onSurfaceVariant,
-                                iconSize: 20,
-                                icon: Icon(
-                                  bookmarked
-                                      ? Icons.bookmark
-                                      : Icons.bookmark_border,
-                                ),
-                              )
-                            : null,
-                      ),
                     ],
                   ),
                 ),

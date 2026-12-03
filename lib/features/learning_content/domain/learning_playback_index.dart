@@ -59,7 +59,15 @@ final class CueDisplayText {
 final class LearningPlaybackIndex {
   LearningPlaybackIndex._(this.documentId, this._rows, this._items);
   final String documentId;
-  final Map<String, ({String text, List<LearningHighlight> highlights})> _rows;
+  final Map<
+    String,
+    ({
+      String text,
+      List<LearningHighlight> highlights,
+      List<LearningHighlight> items,
+    })
+  >
+  _rows;
   final Map<String, LearningJson> _items;
 
   static LearningPlaybackIndex? build(
@@ -105,10 +113,6 @@ final class LearningPlaybackIndex {
       final id = item['itemId'] as String;
       items[id] = item;
       final kind = LearningItemKind.values.byName(item['kind'] as String);
-      if (kind != LearningItemKind.vocabulary &&
-          kind != LearningItemKind.expression) {
-        continue;
-      }
       final occurrences = (item['occurrences'] as List<Object?>)
           .cast<LearningJson>();
       for (final (index, occurrence) in occurrences.indexed) {
@@ -142,13 +146,29 @@ final class LearningPlaybackIndex {
     // Resolve overlaps into disjoint intervals. Expression > word; longer
     // occurrence > shorter; stable ID and occurrence order break ties.
     final resolved =
-        <String, ({String text, List<LearningHighlight> highlights})>{};
+        <
+          String,
+          ({
+            String text,
+            List<LearningHighlight> highlights,
+            List<LearningHighlight> items,
+          })
+        >{};
     for (final (ordinal, normalized) in display.entries.map(
       (e) => (e.key, e.value),
     )) {
       final id = doc.source.cues[ordinal].id;
-      final candidates = rows[id];
-      if (candidates == null || candidates.isEmpty) continue;
+      final allItems = rows[id];
+      if (allItems == null || allItems.isEmpty) continue;
+      // Grammar and sentence analysis are discoverable in the cue menu,
+      // without underlining whole sentences or replacing lexical highlights.
+      final candidates = allItems
+          .where(
+            (h) =>
+                h.kind == LearningItemKind.vocabulary ||
+                h.kind == LearningItemKind.expression,
+          )
+          .toList();
       final starts = <int, List<int>>{}, ends = <int, List<int>>{};
       for (final (index, h) in candidates.indexed) {
         starts.putIfAbsent(h.start, () => []).add(index);
@@ -206,6 +226,9 @@ final class LearningPlaybackIndex {
       resolved[id] = (
         text: normalized.text,
         highlights: List.unmodifiable(result),
+        items: List.unmodifiable(
+          {for (final h in allItems) (h.itemId, h.occurrenceIndex): h}.values,
+        ),
       );
     }
     return LearningPlaybackIndex._(
@@ -218,6 +241,11 @@ final class LearningPlaybackIndex {
   List<LearningHighlight> highlights(String cueId, String displayedText) {
     final row = _rows[cueId];
     return row?.text == displayedText ? row!.highlights : const [];
+  }
+
+  List<LearningHighlight> itemsForCue(String cueId, String displayedText) {
+    final row = _rows[cueId];
+    return row?.text == displayedText ? row!.items : const [];
   }
 
   LearningJson? item(String itemId) => _items[itemId];

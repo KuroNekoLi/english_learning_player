@@ -13,10 +13,14 @@ final class PlaybackControls extends StatefulWidget {
     super.key,
     required this.state,
     required this.viewModel,
+    this.compact = true,
+    this.onCompactChanged,
   });
 
   final PlayerViewState state;
   final PlayerViewModel viewModel;
+  final bool compact;
+  final ValueChanged<bool>? onCompactChanged;
 
   @override
   State<PlaybackControls> createState() => _PlaybackControlsState();
@@ -54,7 +58,9 @@ final class _PlaybackControlsState extends State<PlaybackControls> {
     final intensive = learning?.mode == LearningMode.intensive;
     final theme = Theme.of(context);
     final editorial = EditorialColors.of(context);
-    final playSize = MediaQuery.sizeOf(context).width >= EditorialSize.compact
+    final compact = widget.compact && !intensive;
+    final playSize =
+        compact || MediaQuery.sizeOf(context).width >= EditorialSize.compact
         ? EditorialSize.desktopPlay
         : EditorialSize.mobilePlay;
     final timeStyle = theme.textTheme.bodySmall?.copyWith(
@@ -71,14 +77,20 @@ final class _PlaybackControlsState extends State<PlaybackControls> {
         for (final speed in [0.5, 0.75, 0.9, 1.0, 1.25, 1.5, 2.0])
           PopupMenuItem(value: speed, child: Text('$speed×')),
       ],
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 12),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text('${playback?.speed ?? 1.0}×'),
-            const Icon(Icons.expand_more, size: 16),
-          ],
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: 44, minWidth: 44),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 4),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                '${(playback?.speed ?? 1.0).toString().replaceFirst(RegExp(r'\.0$'), '')}×',
+                style: timeStyle,
+              ),
+              const Icon(Icons.expand_more, size: 16),
+            ],
+          ),
         ),
       ),
     );
@@ -191,12 +203,25 @@ final class _PlaybackControlsState extends State<PlaybackControls> {
           Expanded(
             child: Align(
               alignment: Alignment.centerLeft,
-              child: IconButton(
-                tooltip: '下一句 (D / →)',
-                onPressed: state.englishTrack == null
-                    ? null
-                    : () => unawaited(viewModel.nextCue()),
-                icon: const Icon(Icons.skip_next_rounded),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  IconButton(
+                    tooltip: '下一句 (D / →)',
+                    onPressed: state.englishTrack == null
+                        ? null
+                        : () => unawaited(viewModel.nextCue()),
+                    icon: const Icon(Icons.skip_next_rounded),
+                  ),
+                  if (widget.onCompactChanged != null && !intensive)
+                    IconButton(
+                      tooltip: compact ? '展開播放器' : '收合播放器',
+                      onPressed: () => widget.onCompactChanged!(!compact),
+                      icon: Icon(
+                        compact ? Icons.expand_less : Icons.expand_more,
+                      ),
+                    ),
+                ],
               ),
             ),
           ),
@@ -207,7 +232,7 @@ final class _PlaybackControlsState extends State<PlaybackControls> {
     return Material(
       color: Theme.of(context).colorScheme.surfaceContainerLow,
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+        padding: const EdgeInsets.fromLTRB(8, 0, 8, 4),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -242,10 +267,12 @@ final class _PlaybackControlsState extends State<PlaybackControls> {
                   duration == null ? '--:--' : playbackTimeLabel(duration),
                   style: timeStyle,
                 ),
+                if (compact) speedControl,
               ],
             ),
             LayoutBuilder(
               builder: (context, constraints) {
+                if (compact) return primaryControls;
                 final wide =
                     constraints.maxWidth >= EditorialSize.compact &&
                     MediaQuery.textScalerOf(context).scale(12) <= 18;
