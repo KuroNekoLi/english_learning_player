@@ -4,6 +4,7 @@ import 'package:english_learning_player/core/audio/audio_engine.dart';
 import 'package:english_learning_player/core/audio/audio_engine_provider.dart';
 import 'package:english_learning_player/core/audio/audio_media_session_provider.dart';
 import 'package:english_learning_player/core/db/account_scope.dart';
+import 'package:english_learning_player/core/sync/sync_contracts.dart';
 import 'package:english_learning_player/core/db/account_database_providers.dart';
 import 'package:english_learning_player/core/design_system/editorial_theme.dart';
 import 'package:english_learning_player/features/bookmarks/bookmark_dependencies.dart';
@@ -320,6 +321,53 @@ void main() {
       await finish(t);
     },
   );
+  testWidgets(
+    'cloud resume timeout uses local position; late response never seeks',
+    (t) async {
+      final c = await mount(t, cached: true, progressPending: true);
+      progress.localPositions[_material.id] = LocalPlaybackPosition(
+        materialId: _material.id,
+        positionMs: 2300,
+        lastPlayedAtMs: 1,
+      );
+      loader.audio.complete();
+      await tick(t);
+      expect(current(c).isLoading, isTrue);
+      await t.pump(const Duration(seconds: 2));
+      await tick(t);
+      expect(current(c).isReady, isTrue);
+      expect(audio.snapshot.positionMs, 2300);
+      progress.localPositions[_material.id] = LocalPlaybackPosition(
+        materialId: _material.id,
+        positionMs: 5000,
+        lastPlayedAtMs: 2,
+      );
+      loader.progress.complete();
+      loader.subtitles.complete();
+      await finish(t);
+      expect(audio.snapshot.positionMs, 2300);
+    },
+  );
+
+  testWidgets('late consent rejection revokes timed-out playback generation', (
+    t,
+  ) async {
+    final c = await mount(t, cached: true, progressPending: true);
+    loader.audio.complete();
+    await tick(t);
+    await t.pump(const Duration(seconds: 2));
+    await tick(t);
+    expect(current(c).isReady, isTrue);
+    loader.progress.completeError(
+      const SyncFailure(SyncFailureKind.permissionDenied, 'consent_required'),
+    );
+    await tick(t);
+    expect(current(c).status, PlayerLoadStatus.error);
+    expect(audio.snapshot.materialId, isNull);
+    loader.subtitles.complete();
+    await finish(t);
+  });
+
   testWidgets(
     'switching account prevents late source, subtitle and learning publication',
     (t) async {

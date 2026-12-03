@@ -188,13 +188,29 @@ final class PlayerViewModel extends Notifier<PlayerViewState> {
             beforeResume: remoteProgress == null
                 ? null
                 : () async {
-                    final error = await remoteProgress;
-                    // Preserve old local-resume fallback for a transient sync error.
-                    if (error is SyncFailure &&
-                        (error.kind == SyncFailureKind.unauthenticated ||
-                            error.code == 'consent_required')) {
-                      throw error;
-                    }
+                    final waitBudget = ref.read(
+                      playerRemoteResumeBudgetProvider,
+                    );
+                    final error = await remoteProgress!.timeout(
+                      waitBudget,
+                      onTimeout: () {
+                        // A successful audio-source authorization is still
+                        // required. A late auth/consent rejection revokes the
+                        // current generation; no late response may seek it.
+                        unawaited(
+                          remoteProgress!
+                              .then<void>((lateError) async {
+                                if (_isCurrent(generation) &&
+                                    _isResumeAuthorizationFailure(lateError)) {
+                                  await _revokeStartup(material, generation);
+                                }
+                              })
+                              .catchError((Object _, StackTrace _) {}),
+                        );
+                        return null;
+                      },
+                    );
+                    if (_isResumeAuthorizationFailure(error)) throw error!;
                     if (error != null && error is! SyncFailure) throw error;
                   },
             isCurrent: () => _isCurrent(generation),
@@ -306,6 +322,31 @@ final class PlayerViewModel extends Notifier<PlayerViewState> {
         preparation.finalizing = false;
         _previewSubtitles(preparation, generation);
       }
+    }
+  }
+
+  bool _isResumeAuthorizationFailure(Object? error) =>
+      error is SyncFailure &&
+      (error.kind == SyncFailureKind.unauthenticated ||
+          error.code == 'consent_required');
+
+  Future<void> _revokeStartup(LearningMaterial material, int generation) async {
+    if (!_isCurrent(generation)) return;
+    cancelContextualPause();
+    _closingAccount = true;
+    ++_openGeneration;
+    // Fail closed immediately, even if native cleanup is slow.
+    state = PlayerViewState(
+      material: material,
+      status: PlayerLoadStatus.error,
+      subtitlePhase: SubtitleLoadPhase.failed,
+      errorMessage: '雲端播放授權已失效，請重新登入或確認同步權限。',
+    );
+    try {
+      await _learningClip.stop(resumePlaying: false);
+      await Future.wait([_releaseSession(), _audioEngine.unload()]);
+    } finally {
+      _closingAccount = false;
     }
   }
 

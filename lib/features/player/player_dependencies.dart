@@ -89,3 +89,8 @@ final materialPlaybackLoaderProvider = FutureProvider<MaterialPlaybackLoader>((
 final playerSubtitlesProvider = FutureProvider<PlayerSubtitles>((ref) async {
   return PlayerSubtitles(await ref.watch(materialRepositoryProvider.future));
 }, retry: (_, _) => null);
+
+/// Additional time allowed for cloud resume after the audio source is ready.
+final playerRemoteResumeBudgetProvider = Provider<Duration>(
+  (ref) => const Duration(milliseconds: 1500),
+);
