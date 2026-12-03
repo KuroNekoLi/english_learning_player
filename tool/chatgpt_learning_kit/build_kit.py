@@ -43,6 +43,7 @@ def main():
                  *[ROOT/"lib/features/learning_content/domain"/x for x in ["learning_source.dart","learning_document.dart","learning_schema.dart"]],
                  *[ROOT/"lib/features/subtitles/domain"/x for x in ["srt_parser.dart","bilingual_subtitle_splitter.dart","subtitle_models.dart","subtitle_time.dart"]]]
         manifest={"kitVersion":result["result"]["kitVersion"],
+                  "distributionVersion":result["result"]["distributionVersion"],
                   "dartVersion":subprocess.check_output(["dart","--version"],stderr=subprocess.STDOUT,text=True).strip(),
                   "sourceSha256":{str(f.relative_to(ROOT)):sha(f) for f in sources},
                   "distributionSha256":{str(f.relative_to(dest)):sha(f) for f in sorted(dest.rglob("*")) if f.is_file()}}

@@ -18,6 +18,7 @@ MAX_DOC = 2 * 1024 * 1024
 MAX_RESPONSE = 8 * 1024 * 1024
 MAX_REPORT = 64 * 1024 * 1024
 VERSION = "chatgpt-learning-kit-v1"
+DISTRIBUTION_VERSION = "1.2"
 
 
 class KitError(Exception):
@@ -81,7 +82,7 @@ def code(error):
 
 def verify_distribution():
     manifest = decode(read(KIT / "BUILD-MANIFEST.json", MAX_DOC))
-    if manifest["kitVersion"] != VERSION:
+    if manifest["kitVersion"] != VERSION or manifest.get("distributionVersion") != DISTRIBUTION_VERSION:
         fail("kitVersionMismatch")
     files = manifest["distributionSha256"]
     required = {"engine.compiled.js", "engine.cjs", "learning_kit.py",
@@ -192,7 +193,7 @@ def reprepare(job):
 
 def read_manifest(work):
     data = decode(read(work / "manifest.json", MAX_REPORT))
-    if data["kitVersion"] != VERSION or not isinstance(data["jobs"], list):
+    if data["kitVersion"] != VERSION or data.get("distributionVersion") != DISTRIBUTION_VERSION or not isinstance(data["jobs"], list):
         fail("manifestVersion")
     if len(data["jobs"]) > 100:
         fail("batchLimit")
@@ -207,6 +208,36 @@ def jobdir(work, job):
     if path.is_symlink() or not path.is_dir():
         fail("unsafeJobDirectory")
     return path
+
+
+def preflight(args):
+    inputs = args.srt or []
+    if args.root:
+        if inputs or args.chinese:
+            fail("ambiguousPreflightInputs")
+        base = directory(args.root)
+        inputs = []
+        for folder, dirs, names in os.walk(base, followlinks=False):
+            dirs[:] = sorted(d for d in dirs if not (Path(folder)/d).is_symlink())
+            for name in sorted(names):
+                path = Path(folder)/name
+                if path.suffix.lower() == ".srt" and not path.is_symlink():
+                    inputs.append(path)
+                    if len(inputs) > 5000:
+                        fail("preflightFileLimit")
+        inputs.sort()
+    if not 1 <= len(inputs) <= (5000 if args.root else 100) or (args.chinese and len(inputs) != 1):
+        fail("batchLimitOrAmbiguousChinese")
+    zh = source_path(args.chinese) if args.chinese else None
+    rows = []
+    for name in inputs:
+        try:
+            file = source_path(name)
+            row = engine({"action": "preflight", **source_request(file, zh)})
+            rows.append({"input": str(file.relative_to(base)) if args.root else file.name, **row})
+        except Exception as e:
+            rows.append({"input": Path(name).name, "status": "failed", "code": code(e)})
+    return rows
 
 
 def prepare(args):
@@ -246,7 +277,7 @@ def prepare(args):
             plans.append((job, plan))
         except Exception as e:
             errors.append({"input": Path(name).name, "status": "failed", "code": code(e)})
-    manifest = {"kitVersion": VERSION, "generatedAt": stamp, "jobs": jobs}
+    manifest = {"kitVersion": VERSION, "distributionVersion": DISTRIBUTION_VERSION, "generatedAt": stamp, "jobs": jobs}
     if old and manifest != old:
         fail("workManifestConflictUseNewDirectory")
     for job, plan in plans:
@@ -259,7 +290,7 @@ def prepare(args):
     atomic_new(work / "manifest.json", encode(manifest))
     result = [{"jobId": j["jobId"], "output": j["outputName"], "status": "prepared",
                "sentences": p["sentenceCount"], "uncertain": p["uncertainCount"],
-               "chunks": len(j["chunks"])} for j, p in plans] + errors
+               "chunks": len(j["chunks"]), "quality": p["quality"]} for j, p in plans] + errors
     return result
 
 
@@ -373,6 +404,10 @@ def validate(args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     cmds = parser.add_subparsers(dest="action", required=True)
+    q = cmds.add_parser("preflight")
+    q.add_argument("--srt", action="append")
+    q.add_argument("--root")
+    q.add_argument("--chinese")
     p = cmds.add_parser("prepare")
     p.add_argument("--work", required=True)
     p.add_argument("--srt", action="append", required=True)
@@ -399,11 +434,11 @@ def main():
             for field, name in [("schema","learning-v1.schema.json"),("candidateContract","candidate-contract.json")]:
                 if decode(read(KIT / name, MAX_DOC)) != contract[field]:
                     fail("schemaMismatch")
-            results = [{"status":"ready","kitVersion":VERSION,"runtime":"Node.js"}]
+            results = [{"status":"ready","kitVersion":VERSION,"distributionVersion":DISTRIBUTION_VERSION,"runtime":"Node.js"}]
         else:
-            results = {"prepare":prepare,"assemble":assemble,"publish":publish,"validate":validate}[args.action](args)
+            results = {"preflight":preflight,"prepare":prepare,"assemble":assemble,"publish":publish,"validate":validate}[args.action](args)
         print(json.dumps({"results":results}, ensure_ascii=False, indent=2))
-        return 1 if any(row["status"] in ("failed","waitingCandidates") for row in results) else 0
+        return 1 if any(row["status"] in ("failed","waitingCandidates","blocked") for row in results) else 0
     except Exception as e:
         print(json.dumps({"error":code(e)}, ensure_ascii=False), file=sys.stderr)
         return 2

@@ -171,6 +171,8 @@ final class ValidatedLearningDocument {
   }
 }
 
+const qualityAwareEngineVersion = 'codepilot-batch-v2';
+
 final class LearningContentValidator {
   const LearningContentValidator();
 
@@ -198,7 +200,8 @@ final class LearningContentValidator {
   /// Classification is not validation or permission to play stale anchors.
   LearningFreshness freshness(LearningJson json, LearningSource source) {
     final fingerprint = _object(json['source']);
-    if (fingerprint['englishContentHash'] != source.englishContentHash) {
+    if (fingerprint['englishContentHash'] != source.englishContentHash &&
+        fingerprint['englishContentHash'] != source.legacy.englishContentHash) {
       return LearningFreshness.regenerate;
     }
     if (fingerprint['englishAnchorHash'] != source.englishAnchorHash) {
@@ -212,16 +215,31 @@ final class LearningContentValidator {
 
   ValidatedLearningDocument validate(List<int> bytes, LearningSource source) {
     final json = decode(bytes);
+    final qualityAware =
+        _object(json['generation'])['engineVersion'] ==
+        qualityAwareEngineVersion;
     final status = freshness(json, source);
     if (status != LearningFreshness.current) {
       _fail(status.name, 'document.source');
     }
     // Compare with canonical reconstruction, not AI-provided raw coordinates.
     if (!_equal(
-      json['sentences'],
-      source.sentences.map((s) => s.toJson()).toList(),
-    )) {
-      _fail('sentenceOrAnchorMismatch', 'document.sentences');
+          json['sentences'],
+          source.sentences.map((s) => s.toJson()).toList(),
+        ) ||
+        _object(json['source'])['englishContentHash'] !=
+            source.englishContentHash) {
+      if (qualityAware) _fail('sentenceOrAnchorMismatch', 'document.sentences');
+      final legacy = source.legacy;
+      if (!_equal(
+            json['sentences'],
+            legacy.sentences.map((s) => s.toJson()).toList(),
+          ) ||
+          _object(json['source'])['englishContentHash'] !=
+              legacy.englishContentHash) {
+        _fail('sentenceOrAnchorMismatch', 'document.sentences');
+      }
+      source = legacy;
     }
     final document = ValidatedLearningDocument._(json, source);
     final seen = <String>{};
@@ -240,6 +258,9 @@ final class LearningContentValidator {
         final sentence = sentences[o['sentenceId']];
         if (sentence == null) {
           _fail('unknownSentence', 'document.items.occurrences');
+        }
+        if (qualityAware && !sentence.quality.allows(item['kind'] as String)) {
+          _fail('ineligibleSourceOccurrence', 'document.items.occurrences');
         }
         final start = o['start'] as int, end = o['end'] as int;
         if (start >= end ||

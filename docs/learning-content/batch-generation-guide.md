@@ -16,7 +16,7 @@ dart run tool/learning_batch.dart prepare --work "$HOME/learning-batch-work" \
 - manifest.json：每個 job 的選定來源路徑、SHA-256、profile、chunk IDs，無字幕全文；路徑本身仍是私人資料。
 - candidate-contract.json：從 portable v1 schema 派生的模型候選契約。
 - JOB_ID/CHUNK_ID.request.json：core/只讀 context、句子 ID、uncertain、提示指令。包含原始英語字幕，需保護；不包含完整中文原文、原音、時間座標或帳號資訊。
-- prepare-report.json：prepared、skippedCurrent、blocked、failed 等狀態。以檔案為單位，無效 SRT 不阻礙其他檔案。500 inputs/batch、8 MiB/source、最多 256 chunks/job、core 5000 UTF-16 code units、core+context 6000；這是字元上限而非 token 保證。單句過長拒絕，不截斷。
+- prepare-report.json：prepared、skippedCurrent、blocked、failed 等狀態。以檔案為單位，無效 SRT 不阻礙其他檔案。500 inputs/batch、8 MiB/source、最多 256 chunks/job、core 5000 UTF-16 code units、core+context 6000；這是軟性字元預算而非 token 保證；較長但符合 Schema 的完整句子獨立成批，不截斷。單句超過 v1 Schema（20,000 Unicode 字元或 2,000 source spans）才拒絕。
 
 ## 2. CodePilot 生成候選
 

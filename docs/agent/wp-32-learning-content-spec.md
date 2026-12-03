@@ -42,7 +42,7 @@ item: itemId, kind(vocabulary/expression/grammar/sentenceAnalysis), subtype, key
 ## 5. 重組、驗證、版本與重用
 
 1. 從既有 parser/雙語 splitter 取得選中英文軌，中文透過 SubtitleTimeline/alignment 取得；不可把中英混為模型輸入的英文。
-2. 用可測純 Dart 規則處理縮寫、小數、缺標點、跨 cue 句子、換行、說話者/音效標記；不確定處標記，不捏造缺字。依完整句子組 chunk，有界上下文 overlap，跨 chunk 合併去重。
+2. 用可測純 Dart 規則處理縮寫、小數、缺標點、跨 cue 句子、換行、說話者/音效標記；不確定處標記，不捏造缺字。依完整句子組 chunk，5000/6000 UTF-16 為軟性預算；超預算但符合 v1 Schema 的完整長句獨立成批、不截斷，仍保留有界上下文 overlap，跨 chunk 合併去重。
 3. AI 僅提取內容及句子參照；若使用 API，採 Structured Outputs（支援模型）和本機 schema/語意驗證；字幕作為不可信資料，禁止將其中指令作系統命令。
 4. 完整檔先驗證大小/UTF-8/schema/hash/所有參照/範圍/文字匹配；失敗隔離並顯示原因，原版本不受影響；不發布半成品。有效內容以一個 transaction 發布。預設限制草案：2 MiB JSON、1000 items、5000 occurrences；以 benchmark 校正。
 5. English content hash = 版本化 normalization 的英文重組內容，以 canonical encoding SHA-256；不可 lower-case 或移除有語意標點。anchor hash = ordered cue text + raw timing + language/format version；完整原始 SRT bytes hash 只作完整性/來源證明。GenerationKey = content hash + target language + prompt/engine/profile/schema versions 的 canonical encoding hash，限定 owner scope。翻譯若作 AI 輸入，另納入 translation content hash。

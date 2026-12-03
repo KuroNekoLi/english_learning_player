@@ -7,8 +7,12 @@ import 'package:english_learning_player/features/learning_content/domain/learnin
 
 import '../learning_batch/batch_contract.dart';
 
+import 'package:english_learning_player/features/subtitles/domain/srt_parser.dart';
+
 const kitVersion = 'chatgpt-learning-kit-v1';
 const kitProfile = 'chatgpt-general-v1';
+const reconstructionPolicy = 'quality-aware-v2';
+const distributionVersion = '1.2';
 const _validator = LearningContentValidator();
 
 List<int> _sourceBytes(Object? raw) {
@@ -44,6 +48,80 @@ LearningJson _counts(ValidatedLearningDocument doc) {
   };
 }
 
+LearningJson _preflight(LearningSource source, List<int> rawBytes) {
+  final counts = <String, int>{};
+  final origins = <String, int>{};
+  var maxLength = 0;
+  var blocked = 0, ambiguous = 0, lexical = 0, grammar = 0;
+  var totalChars = 0, ambiguousChars = 0;
+  var schemaExceeded = false;
+  for (final s in source.sentences) {
+    if (s.text.length > maxLength) maxLength = s.text.length;
+    totalChars += s.text.length;
+    if (!s.quality.lexicalEligible) blocked++;
+    if (s.quality.lexicalEligible) lexical++;
+    if (s.quality.grammarEligible) grammar++;
+    if (s.quality.issues.contains(SentenceQualityIssue.fallbackBoundary) ||
+        s.quality.issues.contains(SentenceQualityIssue.excessiveLength) &&
+            s.uncertain) {
+      ambiguous++;
+      ambiguousChars += s.text.length;
+    }
+    if (s.text.runes.length > 20000 || s.spans.length > 2000) {
+      schemaExceeded = true;
+    }
+    origins.update(s.quality.origin.name, (v) => v + 1, ifAbsent: () => 1);
+    for (final issue in s.quality.issues) {
+      counts.update(issue.name, (v) => v + 1, ifAbsent: () => 1);
+    }
+  }
+  final raw = const SrtParser().parse(rawBytes);
+  final parserWarnings = <String, int>{};
+  for (final warning in raw.warnings) {
+    parserWarnings.update(warning.code, (v) => v + 1, ifAbsent: () => 1);
+  }
+  final mixedFirstLines = raw.cues.where((cue) {
+    final first = cue.text.split('\n').first.trim();
+    return RegExp(r'[A-Za-z]').hasMatch(first) &&
+        RegExp(r'[\u3400-\u9fff]').hasMatch(first);
+  }).length;
+  final reasons = <String>[
+    if (schemaExceeded) 'sentenceExceedsSchemaLimit',
+    if (source.sentences.length > 20000) 'tooManySentences',
+    if (lexical == 0) 'noEligibleEnglish',
+    if (ambiguous > 0 &&
+        (ambiguous * 4 >= source.sentences.length ||
+            ambiguousChars * 4 >= totalChars))
+      'severeBoundaryUncertainty',
+  ];
+  return {
+    'status': reasons.isNotEmpty
+        ? 'blocked'
+        : (counts.isNotEmpty ||
+              parserWarnings.isNotEmpty ||
+              mixedFirstLines > 0 ||
+              source.cues.length != raw.cues.length)
+        ? 'reviewRequired'
+        : 'ready',
+    'reasons': reasons,
+    'cueCount': source.cues.length,
+    'rawCueCount': raw.cues.length,
+    'mixedFirstLineCues': mixedFirstLines,
+    'parserWarnings': parserWarnings,
+    'sentenceCount': source.sentences.length,
+    'maxSentenceUtf16': maxLength,
+    'qualityIssues': counts,
+    'origins': origins,
+    'excludedSentences': blocked,
+    'lexicalEligibleSentences': lexical,
+    'grammarEligibleSentences': grammar,
+    'ambiguousBoundarySentences': ambiguous,
+    'ambiguousBoundaryUtf16': ambiguousChars,
+    'totalUtf16': totalChars,
+    'originNote': 'Unmarked text is unknown provenance; SRT alone cannot verify original audio language.',
+  };
+}
+
 /// File-free boundary shared by VM and JS. The original App implementation
 /// remains the source of truth; no alternate parser, serializer or validator.
 LearningJson runKit(LearningJson request) {
@@ -52,6 +130,7 @@ LearningJson runKit(LearningJson request) {
     closed(request, {'action'});
     return {
       'kitVersion': kitVersion,
+      'distributionVersion': distributionVersion,
       'schema': jsonDecode(learningSchemaJson),
       'candidateContract': candidateContract(
         asObject(jsonDecode(learningSchemaJson)),
@@ -61,6 +140,8 @@ LearningJson runKit(LearningJson request) {
   final common = {'action', 'srtBase64'};
   final optional = {'chineseBase64', 'profile', 'modelId'};
   switch (action) {
+    case 'preflight':
+      closed(request, common, {'chineseBase64'});
     case 'prepare':
       closed(request, common, optional);
     case 'assemble':
@@ -79,7 +160,43 @@ LearningJson runKit(LearningJson request) {
   final zh = request.containsKey('chineseBase64')
       ? _sourceBytes(request['chineseBase64'])
       : null;
-  final source = LearningSource.fromSrt(bytes, chineseBytes: zh);
+  late final LearningSource source;
+  try {
+    source = LearningSource.fromSrt(bytes, chineseBytes: zh);
+  } on FormatException catch (e) {
+    if (action != 'preflight') rethrow;
+    final warnings = <String, int>{};
+    try {
+      for (final warning in const SrtParser().parse(bytes).warnings) {
+        warnings.update(warning.code, (v) => v + 1, ifAbsent: () => 1);
+      }
+    } on SubtitleParseException catch (parseError) {
+      warnings[parseError.code] = 1;
+    }
+    return {
+      'kitVersion': kitVersion,
+      'status': 'blocked',
+      'sourceSha256': sha256.convert(bytes).toString(),
+      'reasons': [e.message.toString()],
+      'parserWarnings': warnings,
+    };
+  } on SubtitleParseException catch (e) {
+    if (action != 'preflight') batchFail('invalidSourceOrJson');
+    return {
+      'kitVersion': kitVersion,
+      'status': 'blocked',
+      'sourceSha256': sha256.convert(bytes).toString(),
+      'reasons': [e.code],
+      'parserWarnings': {e.code: 1},
+    };
+  }
+  if (action == 'preflight') {
+    return {
+      'kitVersion': kitVersion,
+      'source': source.toJson(),
+      ..._preflight(source, bytes),
+    };
+  }
   if (action == 'validate') {
     final raw = asString(request['documentBase64']);
     if (raw.length > (maxLearningBytes * 4 ~/ 3) + 4) batchFail('payloadLimit');
@@ -93,12 +210,17 @@ LearningJson runKit(LearningJson request) {
     }
     return {
       'kitVersion': kitVersion,
-      'source': source.toJson(),
+      'source': doc.source.toJson(),
       'sha256': sha256.convert(body).toString(),
       ..._counts(doc),
     };
   }
+  final quality = _preflight(source, bytes);
+  final reasons = asArray(quality['reasons']);
+  if (reasons.isNotEmpty) batchFail(asString(reasons.first));
   final profile = BatchProfile(
+    engineVersion: qualityAwareEngineVersion,
+    promptVersion: 'learning-prompt-v2',
     analysisProfile: request.containsKey('profile')
         ? asString(request['profile'])
         : kitProfile,
@@ -108,6 +230,7 @@ LearningJson runKit(LearningJson request) {
   );
   final jobId = learningHash([
     kitVersion,
+    reconstructionPolicy,
     source.originalBytesHash,
     zh == null ? null : sha256.convert(zh).toString(),
     canonical(profile.identity),
@@ -122,6 +245,7 @@ LearningJson runKit(LearningJson request) {
       'chunks': [for (final c in chunks) c.request()],
       'sentenceCount': source.sentences.length,
       'uncertainCount': source.sentences.where((s) => s.uncertain).length,
+      'quality': quality,
     };
   }
   if (request['jobId'] != jobId) batchFail('sourceOrPlanChanged');
@@ -142,6 +266,7 @@ LearningJson runKit(LearningJson request) {
     responses: byChunk,
     profile: profile,
     generatedAt: asString(request['generatedAt']),
+    enforceQuality: true,
   );
   final output = utf8.encode(
     '${const JsonEncoder.withIndent('  ').convert(canonical(doc.json))}\n',

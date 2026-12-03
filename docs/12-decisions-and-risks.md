@@ -363,3 +363,5 @@ WP-32.8.1：直接重用純 Dart 編譯 JS，Python 管理檔案與審查，不�
 WP-32 與 WP-30/31 主線整合：schema v23，依實際表/欄位存在性補齊兩分支 v19–22 migration，保留既有資料及學習 outbox backfill；按需下載政策維持主線，不恢復全量音檔自動下載。學習同步置於字幕下載後；兩分支 v21/v22 模擬磁碟升級測試通過。
 
 WP-32.3.1（使用者核准，取代 WP-32.3 遠端 immutable policy）：current 固定路徑，Owner 覆寫/刪除，Reader 唯讀。本機歷史保留，v24 觀察表支援刪除偵測；Storage/Firestore 無跨服務交易，驗 hash + conditional commit + retry，仍可能因競爭或永久中斷需要權威來源重發。舊遠端 hash path 不 fallback，舊 App 需升級。詳見 [交棒](agent/wp-32.3.1-mutable-learning-sync-handoff.md)。
+
+WP-32.8.1 v1.1：生成 chunk 軟性預算，不因符合 Schema 的長句而拒絕整份 SRT；保留真正 schema/resource 安全限制。不確定長句避免整段文法解析。35 組 parity、503 regression PASS；詳見 WP-32.8.1 handoff。

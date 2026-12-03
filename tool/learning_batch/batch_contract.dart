@@ -23,7 +23,7 @@ than once, give its zero-based matchIndex among exact non-overlapping matches.
 Use stable lowercase semantic keys across chunks, distinguishing word senses.
 If a semantic item repeats, reconcile its metadata exactly across responses.
 Distinguish generated examples, rewrites and incorrect examples from source text.
-For uncertain sentences avoid asserting unsupported grammar. Empty items are allowed
+Respect quality.eligibleKinds for every occurrence. Never anchor translated, mixed-language,\nuncertain-transcription or language-neutral passages. Unknown origin is not proof\nof original English audio. For ambiguous boundaries use only eligible lexical content. Empty items are allowed
 when no useful content exists. Use topics sparingly. A human reviews the result.
 ''';
 
@@ -62,18 +62,28 @@ Object? canonical(Object? value) => switch (value) {
 };
 
 final class BatchProfile {
-  BatchProfile({this.analysisProfile = 'general', this.modelId}) {
-    for (final value in [analysisProfile, ?modelId]) {
+  BatchProfile({
+    this.analysisProfile = 'general',
+    this.modelId,
+    this.engineVersion = batchEngineVersion,
+    this.promptVersion = batchPromptVersion,
+  }) {
+    for (final value in [
+      analysisProfile,
+      engineVersion,
+      promptVersion,
+      ?modelId,
+    ]) {
       if (value.trim().isEmpty || value.runes.length > 128) {
         batchFail('invalidProfile');
       }
     }
   }
-  final String analysisProfile;
+  final String analysisProfile, engineVersion, promptVersion;
   final String? modelId;
   LearningJson get identity => {
-    'engineVersion': batchEngineVersion,
-    'promptVersion': batchPromptVersion,
+    'engineVersion': engineVersion,
+    'promptVersion': promptVersion,
     'analysisProfile': analysisProfile,
     'modelId': ?modelId,
   };
@@ -82,8 +92,8 @@ final class BatchProfile {
     'generatedAt': generatedAt,
   };
   bool matches(LearningJson generation) =>
-      generation['engineVersion'] == batchEngineVersion &&
-      generation['promptVersion'] == batchPromptVersion &&
+      generation['engineVersion'] == engineVersion &&
+      generation['promptVersion'] == promptVersion &&
       generation['analysisProfile'] == analysisProfile &&
       generation['modelId'] == modelId;
 }
@@ -108,11 +118,13 @@ final class BatchChunk {
     'sentenceId': s.id,
     'text': s.text,
     'uncertain': s.uncertain,
+    'quality': s.quality.toJson(),
   };
 }
 
-/// Bound character count, never split a reconstructed sentence. At most one
-/// adjacent context sentence on each side, only if it fits the budget.
+/// Soft character budget; a longer schema-valid sentence gets its own chunk.
+/// Never split a reconstructed sentence. Adjacent context is included only
+/// when it fits the normal budget. The v1 source contract remains bounded.
 List<BatchChunk> makeChunks(
   LearningSource source,
   String jobId, {
@@ -132,10 +144,16 @@ List<BatchChunk> makeChunks(
     var chars = 0;
     while (cursor < sentences.length) {
       final length = sentences[cursor].text.length;
-      if (length > coreBudget) batchFail('sentenceExceedsChunkBudget');
-      if (chars + length > coreBudget) break;
+      // Schema limits are Unicode scalar counts, not the UTF-16 budget.
+      // These are hard compatibility gates, unlike the batching target.
+      if (sentences[cursor].text.runes.length > 20000 ||
+          sentences[cursor].spans.length > 2000) {
+        batchFail('sentenceExceedsSchemaLimit');
+      }
+      if (cursor > start && chars + length > coreBudget) break;
       chars += length;
       cursor++;
+      if (chars > coreBudget) break;
     }
     final context = <LearningSentence>[];
     if (start > 0 && chars + sentences[start - 1].text.length <= budget) {
@@ -269,6 +287,7 @@ ValidatedLearningDocument assembleBatch({
   required Map<String, LearningJson> responses,
   required BatchProfile profile,
   required String generatedAt,
+  bool enforceQuality = false,
 }) {
   if (responses.length != chunks.length ||
       chunks.any((c) => !responses.containsKey(c.id))) {
@@ -319,6 +338,14 @@ ValidatedLearningDocument assembleBatch({
         batchFail('occurrenceLimit');
       }
       for (final rawOccurrence in occurrences) {
+        if (enforceQuality) {
+          final candidate = asObject(rawOccurrence);
+          final sentence = core[candidate['sentenceId']];
+          if (sentence != null &&
+              !sentence.quality.allows(asString(item['kind']))) {
+            batchFail('ineligibleSourceOccurrence');
+          }
+        }
         final o = resolveCandidateOccurrence(
           asObject(rawOccurrence),
           core,

@@ -43,6 +43,13 @@ final class BilingualSubtitleSplitter {
           // Standalone English terms can occur inside a Chinese translation.
           chineseLines.add(line);
           lastLanguageLines = chineseLines;
+        } else if (lastLanguageLines == null &&
+            RegExp(r'^[\s\d.,%+\-–—:;!?$€£¥()]+$').hasMatch(line) &&
+            lines.skip(1).any(_han.hasMatch)) {
+          // A numeric leading line in an English-first bilingual cue is
+          // language-neutral, not missing English. Preserve its exact text.
+          englishLines.add(line);
+          lastLanguageLines = englishLines;
         } else if (lastLanguageLines != null) {
           lastLanguageLines.add(line);
         } else {

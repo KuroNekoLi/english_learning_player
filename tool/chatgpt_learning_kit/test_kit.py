@@ -131,6 +131,36 @@ def main():
         bad=copy.deepcopy(request)
         list(bad["responses"].values())[-1]["items"][0]["meaningZhTw"]="衝突"
         assert_status(pair(bad),"conflictingItemMetadata")
+        # Oversized but schema-valid reconstructed sentence: never split or truncate.
+        big_text="We agree because "+"word "*1500+"the evidence is strong."
+        big_source=("1\n00:00:00,000 --> 00:00:02,000\n"+big_text+"\n").encode()
+        big_word=copy.deepcopy(word)
+        big_word["occurrences"]=[{"sentenceId":"s0","matchedText":"agree"}]
+        _,big_doc=roundtrip(big_source,[big_word],["oversized sentence"])
+        assert decode(big_doc)["sentences"][0]["text"]==big_text
+        excessive=("1\n00:00:00,000 --> 00:00:02,000\nWe agree "+"word "*5000+".").encode()
+        assert_status(pair({"action":"prepare","srtBase64":b64(excessive)}),"sentenceExceedsSchemaLimit")
+        # v1.2 source quality parity and exact no-rewrite number handling.
+        numeric=("1\n00:00:00,000 --> 00:00:02,000\nWe counted them.\n我們數過了。\n\n"
+                 "2\n00:00:02,000 --> 00:00:04,000\n93.\n九十三。\n\n"
+                 "3\n00:00:04,000 --> 00:00:06,000\nThe answer was correct.\n答案正確。\n").encode()
+        report=pair({"action":"preflight","srtBase64":b64(numeric)})["result"]
+        assert report["status"]=="reviewRequired" and report["excludedSentences"]==1
+        plan=pair({"action":"prepare","srtBase64":b64(numeric)})["result"]
+        assert plan["chunks"][0]["coreSentences"][1]["text"]=="93."
+        assert plan["chunks"][0]["coreSentences"][1]["quality"]["eligibleKinds"]==[]
+        _,numeric_doc=roundtrip(numeric,[],["numeric"])
+        assert decode(numeric_doc)["sentences"][1]["text"]=="93."
+        malformed=b"1\n00:00:99,000 --> 00:00:02,000\nBad."
+        assert pair({"action":"preflight","srtBase64":b64(malformed)})["result"]["status"]=="blocked"
+        marked=("1\n00:00:00,000 --> 00:00:02,000\n[Spoken Chinese, translated:] We agree.\n\n"
+                "2\n00:00:02,000 --> 00:00:04,000\nWe agree with the proposal.").encode()
+        mp=pair({"action":"prepare","srtBase64":b64(marked)})["result"]
+        mc=mp["chunks"][0]["chunkId"]
+        mi=copy.deepcopy(word)
+        mi["occurrences"]=[{"sentenceId":"s0","matchedText":"agree"}]
+        assert_status(pair({"action":"assemble","srtBase64":b64(marked),"jobId":mp["jobId"],
+            "generatedAt":STAMP,"responses":{mc:{"chunkId":mc,"topics":[],"items":[mi]}}}),"ineligibleSourceOccurrence")
         print("PASS native VM/compiled JS parity",checked,"protocol cases")
         # Actual CLI outside the repository, no Flutter invocation.
         src=root/"sources";src.mkdir()

@@ -100,9 +100,46 @@ void main() {
       makeChunks(source, 'test', budget: 44, coreBudget: 35).map((c) => c.id),
       chunks.map((c) => c.id),
     );
+    final oversized = makeChunks(source, 'test', budget: 20, coreBudget: 20);
+    expect(oversized.expand((c) => c.core), source.sentences);
+    for (final c in oversized.where(
+      (c) => c.core.any((s) => s.text.length > 20),
+    )) {
+      expect(c.core, hasLength(1));
+      expect(c.context, isEmpty);
+    }
+  });
+
+  test('T-LC-10 oversized sentence gets a singleton chunk without truncation', () {
+    final long = 'A ${List.filled(1500, 'word').join(' ')}.';
+    final text =
+        '1\n00:00:00,000 --> 00:00:02,000\nWe agree.\n\n'
+        '2\n00:00:02,000 --> 00:00:04,000\n$long\n\n'
+        '3\n00:00:04,000 --> 00:00:06,000\nWe agree.';
+    final src = LearningSource.fromSrt(utf8.encode(text));
+    final chunks = makeChunks(src, 'oversized');
+    expect(chunks.expand((c) => c.core), src.sentences);
+    expect(chunks, hasLength(3));
+    expect(chunks[1].core.single.text, long);
+    expect(chunks[1].context, isEmpty);
     expect(
-      () => makeChunks(source, 'test', budget: 20, coreBudget: 20),
-      throwsA(isA<BatchException>()),
+      makeChunks(src, 'oversized').map((c) => c.id),
+      chunks.map((c) => c.id),
+    );
+    final invalid = LearningSource.fromSrt(
+      utf8.encode(
+        '1\n00:00:00,000 --> 00:00:02,000\nA ${List.filled(5000, 'word').join(' ')}.',
+      ),
+    );
+    expect(
+      () => makeChunks(invalid, 'invalid'),
+      throwsA(
+        isA<BatchException>().having(
+          (e) => e.code,
+          'code',
+          'sentenceExceedsSchemaLimit',
+        ),
+      ),
     );
   });
 
