@@ -335,7 +335,10 @@ void main() {
         tester.element(find.byType(PlayerPage)),
       );
       await drainClipEvents(tester, container);
-      final data = rows(await journal.export());
+      final all = rows(await journal.export());
+      final clipTrace = all.singleWhere((r) => r['event'] == 'tap')['trace'];
+      final data = all.where((r) => r['trace'] == clipTrace).toList();
+      expect(all.any((r) => r['event'] == 'startup_ready'), isTrue);
       expect(data.first['event'], 'tap');
       expect(data.first['word'], 'come under fire');
       expect(data.first['title'], material.title);

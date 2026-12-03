@@ -37,6 +37,49 @@ void main() {
   });
   tearDown(() => PlaybackDiagnostics.installTestJournal(null));
 
+  test(
+    'startup stages have independent identity and redact raw error details',
+    () async {
+      final trace = PlaybackDiagnostics.beginStartup(
+        materialId: 'fixture',
+        title: 'BBC fixture',
+        generation: 1,
+      )!;
+      expect(await trace.stage('source', () async => 7), 7);
+      await expectLater(
+        trace.stage<void>('load', () async {
+          throw StateError('https://example.invalid/private?token=secret');
+        }),
+        throwsStateError,
+      );
+      final next = PlaybackDiagnostics.beginStartup(
+        materialId: 'fixture',
+        title: 'BBC fixture',
+        generation: 2,
+      )!;
+      trace.event('late_unwanted');
+      next.event('startup_ready', {'outcome': 'ready'});
+      next.close();
+      final data = rows(await journal.export());
+      expect(
+        data
+            .where((r) => r['event'] == 'startup_stage_end')
+            .map((r) => r['outcome']),
+        ['ok', 'error'],
+      );
+      expect(
+        data.where((r) => r['event'] == 'startup_cancelled').single['trace'],
+        trace.id,
+      );
+      expect(
+        data.where((r) => r['event'] == 'startup_ready').single['trace'],
+        next.id,
+      );
+      expect(store.content, isNot(contains('token=secret')));
+      expect(store.content, isNot(contains('late_unwanted')));
+    },
+  );
+
   test('journal survives restart, trims seven-day retention and row limit', () async {
     store.content =
         '${jsonEncode({'utc': '2026-11-20T00:00:00Z', 'event': 'expired'})}\ninvalid';

@@ -13,6 +13,7 @@ import '../../progress/services/playback_progress_recorder.dart';
 final class PlayerSessionResources {
   LearningSession? learning;
   bool previewSuspended = false;
+  Future<void> _closeTail = Future.value();
   PlaybackProgressRecorder? _progress;
   StreamSubscription<PlaybackSnapshot>? _playbackSubscription;
   StreamSubscription<LearningSessionState>? _learningSubscription;
@@ -71,17 +72,36 @@ final class PlayerSessionResources {
     await _progress?.onLifecycleExit(positionMs: snapshot.positionMs);
   }
 
-  Future<void> close(CheckpointState finalState) async {
+  Future<void> close(CheckpointState finalState) {
     final recorder = _progress;
     final snapshots = _playbackSubscription;
     _progress = null;
     _playbackSubscription = null;
     final releaseLearning = closeLearning();
-    await snapshots?.cancel();
-    await Future.wait([
+    final previous = _closeTail;
+    final current = Future.wait<void>([
+      previous,
       releaseLearning,
-      if (recorder != null) recorder.dispose(finalState: finalState),
-    ]);
+      () async {
+        await snapshots?.cancel();
+        await recorder?.dispose(finalState: finalState);
+      }(),
+    ]).then<void>((_) {});
+
+    _closeTail = current;
+    // A later close must wait for this close, but a completed failure
+    // should not poison future retries.
+    unawaited(
+      current.then<void>(
+        (_) {
+          if (identical(_closeTail, current)) _closeTail = Future.value();
+        },
+        onError: (Object _, StackTrace _) {
+          if (identical(_closeTail, current)) _closeTail = Future.value();
+        },
+      ),
+    );
+    return current;
   }
 
   Future<void> closeLearning() async {

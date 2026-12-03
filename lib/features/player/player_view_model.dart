@@ -17,6 +17,7 @@ import '../subtitles/domain/subtitle_timeline.dart';
 import '../../features/learning/domain/learning_session.dart';
 import '../../features/learning/learning_session_provider.dart';
 import '../../features/bookmarks/bookmark_dependencies.dart';
+import '../../features/bookmarks/domain/bookmark.dart';
 import '../../features/bookmarks/bookmark_list_view_model.dart';
 import '../library/domain/audio_import_source.dart';
 import '../library/library_dependencies.dart';
@@ -32,6 +33,7 @@ import 'services/learning_clip_playback.dart';
 import 'services/player_bookmarks.dart';
 import 'services/player_playback_startup.dart';
 import 'services/player_session_resources.dart';
+import 'services/owned_source_deadline.dart';
 
 import 'player_view_state.dart';
 
@@ -57,6 +59,7 @@ final class PlayerViewModel extends Notifier<PlayerViewState> {
   LearningSession? get _session => _resources.learning;
   MaterialPlaybackBundle? _bundle;
   int _openGeneration = 0;
+  PlaybackTrace? _startupTrace;
   int _learningAttempt = 0;
   bool _disposed = false;
   bool _closingAccount = false;
@@ -66,6 +69,7 @@ final class PlayerViewModel extends Notifier<PlayerViewState> {
 
   PlayerBookmarkIndex _bookmarks = const {};
   bool _togglingBookmark = false;
+  int _bookmarkAttempt = 0;
 
   @override
   PlayerViewState build() {
@@ -117,10 +121,28 @@ final class PlayerViewModel extends Notifier<PlayerViewState> {
     );
     _ProgressivePreparation? preparation;
     final started = Stopwatch()..start();
-    await _releaseSession(finalProgressState: CheckpointState.stopped);
+    if (kDebugMode) {
+      _startupTrace?.event('startup_cancelled', {'reason': 'superseded'});
+      _startupTrace?.close();
+      _startupTrace = PlaybackDiagnostics.beginStartup(
+        materialId: material.id,
+        title: material.title,
+        generation: generation,
+      );
+    }
+    final trace = kDebugMode ? _startupTrace : null;
     try {
+      await traceStartupStage(
+        trace,
+        'previous_session_release',
+        () => _releaseSession(finalProgressState: CheckpointState.stopped),
+      );
       if (!_isCurrent(generation)) return;
-      final loader = await ref.read(materialPlaybackLoaderProvider.future);
+      final loader = await traceStartupStage(
+        trace,
+        'loader_provider',
+        () => ref.read(materialPlaybackLoaderProvider.future),
+      );
       if (!_isCurrent(generation)) return;
       final progressive = loader is ProgressivePlaybackLoader ? loader : null;
       Future<Object?>? remoteProgress;
@@ -129,7 +151,10 @@ final class PlayerViewModel extends Notifier<PlayerViewState> {
         // Stop the previous material while the new source is being resolved.
         if (_audioEngine.snapshot.playing) await _audioEngine.pause();
         if (!_isCurrent(generation)) return;
-        preparation = _ProgressivePreparation(clock: started);
+        preparation = _ProgressivePreparation(
+          clock: started,
+          diagnostics: trace,
+        );
         state = state.copyWith(
           learningSyncing: true,
           learningSyncFailed: false,
@@ -153,14 +178,27 @@ final class PlayerViewModel extends Notifier<PlayerViewState> {
           ),
         );
         if (!material.hasOfflineAudio || material.cloudAudioUpdateAvailable) {
-          remoteProgress = progressive
-              .refreshProgress(material)
-              .then<Object?>(
+          remoteProgress =
+              traceStartupStage(
+                trace,
+                'remote_progress_refresh',
+                () => progressive.refreshProgress(material),
+              ).then<Object?>(
                 (_) => null,
                 onError: (Object error, StackTrace stack) => error,
               );
         }
-        final source = await progressive.openAudio(material);
+        final source = await traceStartupStage(
+          trace,
+          'audio_source_open',
+          () => awaitOwnedSource(
+            progressive.openAudio(material),
+            budget: ref.read(playerSourceOpenBudgetProvider),
+            release: (source) async {
+              await source.release?.call();
+            },
+          ),
+        );
         if (!_isCurrent(generation)) {
           await source.release?.call();
           return;
@@ -171,7 +209,17 @@ final class PlayerViewModel extends Notifier<PlayerViewState> {
           subtitleTracks: const [],
         );
       } else {
-        bundle = await loader.load(material);
+        bundle = await traceStartupStage(
+          trace,
+          'legacy_bundle_load',
+          () => awaitOwnedSource(
+            loader.load(material),
+            budget: ref.read(playerSourceOpenBudgetProvider),
+            release: (bundle) async {
+              await bundle.source.release?.call();
+            },
+          ),
+        );
         if (!_isCurrent(generation)) {
           await bundle.source.release?.call();
           return;
@@ -181,6 +229,7 @@ final class PlayerViewModel extends Notifier<PlayerViewState> {
       final progressRepository = await PlayerPlaybackStartup(_audioEngine)
           .prepare(
             bundle,
+            diagnostics: trace,
             mediaSession: () => ref.read(audioMediaSessionProvider.future),
             progressRepository: () =>
                 ref.read(progressRepositoryProvider.future),
@@ -194,6 +243,11 @@ final class PlayerViewModel extends Notifier<PlayerViewState> {
                     final error = await remoteProgress!.timeout(
                       waitBudget,
                       onTimeout: () {
+                        if (kDebugMode) {
+                          trace?.event('startup_resume_timeout', {
+                            'outcome': 'local_fallback',
+                          });
+                        }
                         // A successful audio-source authorization is still
                         // required. A late auth/consent rejection revokes the
                         // current generation; no late response may seek it.
@@ -218,9 +272,17 @@ final class PlayerViewModel extends Notifier<PlayerViewState> {
       if (progressRepository == null || !_isCurrent(generation)) return;
       _markOpenTiming('audioPrepared', started, generation);
       if (preparation != null) {
-        await preparation.localDone.future;
+        await traceStartupStage(
+          trace,
+          'local_subtitles_join',
+          () => preparation!.localDone.future,
+        );
         if (initialCueId != null && _englishTrack(preparation.tracks) == null) {
-          await preparation.subtitles;
+          await traceStartupStage(
+            trace,
+            'requested_cue_subtitles',
+            () => preparation!.subtitles,
+          );
         }
         if (!_isCurrent(generation)) return;
         preparation.finalizing = true;
@@ -235,28 +297,34 @@ final class PlayerViewModel extends Notifier<PlayerViewState> {
       if (durationMs != null &&
           durationMs > 0 &&
           material.durationMs != durationMs) {
-        final materials = await ref.read(materialRepositoryProvider.future);
-        if (!_isCurrent(generation)) return;
-        await materials.saveDuration(
-          materialId: material.id,
-          durationMs: durationMs,
-        );
-        ref.invalidate(libraryViewModelProvider);
+        unawaited(_persistDuration(material, durationMs, generation, trace));
       }
-      await _loadBookmarkAnchors(
-        material.id,
-        bundle.subtitleTracks,
-        generation,
+      // Bookmark metadata is independent of transport readiness.
+      unawaited(
+        _refreshBookmarkAnchors(
+          material.id,
+          bundle.subtitleTracks,
+          generation,
+          trace,
+        ),
       );
       if (!_isCurrent(generation)) return;
-      await _createSession(generation);
+      await traceStartupStage(
+        trace,
+        'learning_session_create',
+        () => _createSession(generation),
+      );
       if (!_isCurrent(generation)) return;
-      await _resources.startProgress(
-        audio: _audioEngine,
-        repository: progressRepository,
-        material: material,
-        isCurrent: () => _isCurrent(generation),
-        onPlayback: _updatePlayback,
+      await traceStartupStage(
+        trace,
+        'progress_recorder_start',
+        () => _resources.startProgress(
+          audio: _audioEngine,
+          repository: progressRepository,
+          material: material,
+          isCurrent: () => _isCurrent(generation),
+          onPlayback: _updatePlayback,
+        ),
       );
       if (!_isCurrent(generation)) return;
       state = state.copyWith(
@@ -282,6 +350,7 @@ final class PlayerViewModel extends Notifier<PlayerViewState> {
         _markOpenTiming('subtitleVisible', started, generation);
       }
       _markOpenTiming('playbackReady', started, generation);
+      if (kDebugMode) trace?.event('startup_ready', {'outcome': 'ready'});
       if (preparation != null) {
         preparation.finalizing = false;
         // If the cloud finished during session setup, attach the first verified
@@ -305,8 +374,20 @@ final class PlayerViewModel extends Notifier<PlayerViewState> {
         await _runAudioCommand(_audioEngine.play);
       }
     } catch (error) {
+      if (kDebugMode) {
+        trace?.event('startup_error', {
+          'outcome': 'error',
+          'type': error.runtimeType.toString(),
+        });
+      }
       if (!_isCurrent(generation)) return;
-      final message = error is MaterialPlaybackException
+      if (_isResumeAuthorizationFailure(error)) {
+        await _revokeStartup(material, generation);
+        return;
+      }
+      final message = error is TimeoutException
+          ? '音訊來源準備逾時，請確認網路後重試。'
+          : error is MaterialPlaybackException
           ? error.message
           : material.hasOfflineAudio && !material.cloudAudioUpdateAvailable
           ? '無法載入本機音訊，請檢查檔案後重試。'
@@ -321,6 +402,14 @@ final class PlayerViewModel extends Notifier<PlayerViewState> {
       if (preparation != null) {
         preparation.finalizing = false;
         _previewSubtitles(preparation, generation);
+      }
+    } finally {
+      if (kDebugMode) {
+        if (!_isCurrent(generation)) {
+          trace?.event('startup_cancelled', {'reason': 'generation_changed'});
+        }
+        trace?.close();
+        if (identical(_startupTrace, trace)) _startupTrace = null;
       }
     }
   }
@@ -415,7 +504,11 @@ final class PlayerViewModel extends Notifier<PlayerViewState> {
     int generation,
   ) async {
     try {
-      pending.tracks = await loader.readSubtitles(material);
+      pending.tracks = await traceStartupStage(
+        pending.diagnostics,
+        'local_subtitle_read',
+        () => loader.readSubtitles(material),
+      );
       _markOpenTiming('localSubtitleRead', pending.clock, generation);
       _previewSubtitles(pending, generation);
       if (_englishTrack(pending.tracks) != null) {
@@ -1035,6 +1128,7 @@ final class PlayerViewModel extends Notifier<PlayerViewState> {
     final cue = state.learning?.currentCue;
     if (_closingAccount ||
         _togglingBookmark ||
+        state.bookmarkPhase == BookmarkLoadPhase.loading ||
         material == null ||
         track == null ||
         cue == null) {
@@ -1044,12 +1138,39 @@ final class PlayerViewModel extends Notifier<PlayerViewState> {
     final key = PlayerBookmarks.key(track, cue);
     _togglingBookmark = true;
     try {
+      if (state.bookmarkPhase == BookmarkLoadPhase.failed) {
+        await _refreshBookmarkAnchors(
+          material.id,
+          state.subtitleTracks,
+          generation,
+          null,
+        );
+        if (!_isCurrent(generation) ||
+            state.bookmarkPhase != BookmarkLoadPhase.ready) {
+          return;
+        }
+      }
       final service = PlayerBookmarks(
         await ref.read(bookmarkRepositoryProvider.future),
       );
-      if (!_isCurrent(generation)) return;
+      if (!_isCurrent(generation) ||
+          !identical(state.englishTrack, track) ||
+          state.bookmarkPhase != BookmarkLoadPhase.ready) {
+        return;
+      }
+      final attempt = _bookmarkAttempt;
       final saved = await service.toggle(material, track, cue, _bookmarks[key]);
       if (!_isCurrent(generation)) return;
+      if (attempt != _bookmarkAttempt) {
+        ref.invalidate(bookmarkListViewModelProvider);
+        await _refreshBookmarkAnchors(
+          material.id,
+          state.subtitleTracks,
+          generation,
+          null,
+        );
+        return;
+      }
       _bookmarks = Map.unmodifiable({
         for (final entry in _bookmarks.entries)
           if (entry.key != key) entry.key: entry.value,
@@ -1105,7 +1226,7 @@ final class PlayerViewModel extends Notifier<PlayerViewState> {
       source: current.source,
       subtitleTracks: tracks,
     );
-    await _loadBookmarkAnchors(material.id, tracks, generation);
+    unawaited(_refreshBookmarkAnchors(material.id, tracks, generation, null));
     if (!_isCurrent(generation)) return false;
     _bundle = bundle;
     await _createSession(generation, wasIntensive: wasIntensive);
@@ -1156,17 +1277,71 @@ final class PlayerViewModel extends Notifier<PlayerViewState> {
     );
   }
 
+  Future<void> _persistDuration(
+    LearningMaterial material,
+    int durationMs,
+    int generation,
+    PlaybackTrace? trace,
+  ) async {
+    try {
+      await traceStartupStage(trace, 'duration_metadata_save', () async {
+        final materials = await ref.read(materialRepositoryProvider.future);
+        if (!_isCurrent(generation)) return;
+        await materials.saveDuration(
+          materialId: material.id,
+          durationMs: durationMs,
+        );
+        if (_isCurrent(generation)) ref.invalidate(libraryViewModelProvider);
+      });
+    } catch (_) {
+      // Metadata can be refreshed on the next open.
+    }
+  }
+
+  Future<void> _refreshBookmarkAnchors(
+    String materialId,
+    List<SubtitleTrack> tracks,
+    int generation,
+    PlaybackTrace? trace,
+  ) async {
+    if (!_isCurrent(generation)) return;
+    final attempt = ++_bookmarkAttempt;
+    bool current() => _isCurrent(generation) && attempt == _bookmarkAttempt;
+    state = state.copyWith(bookmarkPhase: BookmarkLoadPhase.loading);
+    try {
+      final bookmarks = await traceStartupStage(
+        trace,
+        'bookmark_load',
+        () async {
+          final service = PlayerBookmarks(
+            await ref.read(bookmarkRepositoryProvider.future),
+          );
+          if (!current()) return const <(String, int, String), Bookmark>{};
+          return service.load(materialId, tracks);
+        },
+      );
+      if (!current()) return;
+      _bookmarks = bookmarks;
+      state = state.copyWith(
+        bookmarkPhase: BookmarkLoadPhase.ready,
+        isCurrentCueBookmarked: _isBookmarked(
+          state.learning?.currentCue,
+          state.englishTrack,
+        ),
+      );
+    } catch (_) {
+      if (current()) {
+        state = state.copyWith(bookmarkPhase: BookmarkLoadPhase.failed);
+      }
+    }
+  }
+
   Future<void> _loadBookmarkAnchors(
     String materialId,
     List<SubtitleTrack> tracks,
     int generation,
   ) async {
-    final service = PlayerBookmarks(
-      await ref.read(bookmarkRepositoryProvider.future),
-    );
-    if (!_isCurrent(generation)) return;
-    final bookmarks = await service.load(materialId, tracks);
-    if (_isCurrent(generation)) _bookmarks = bookmarks;
+    await _refreshBookmarkAnchors(materialId, tracks, generation, null);
   }
 
   bool _isBookmarked(SubtitleCue? cue, SubtitleTrack? track) =>
@@ -1200,6 +1375,7 @@ final class PlayerViewModel extends Notifier<PlayerViewState> {
 
   /// Finish pending progress on the current account, then unload its media.
   Future<void> closeForAccountChange() async {
+    _cancelStartupTrace('account_changed');
     cancelContextualPause();
     _closingAccount = true;
     _openGeneration++;
@@ -1222,11 +1398,20 @@ final class PlayerViewModel extends Notifier<PlayerViewState> {
   }
 
   Future<void> _disposeResources() async {
+    _cancelStartupTrace('disposed');
     cancelContextualPause();
     _disposed = true;
     _openGeneration++;
     await _learningClip.stop(resumePlaying: false);
     await _releaseSession(finalProgressState: CheckpointState.paused);
+  }
+
+  void _cancelStartupTrace(String reason) {
+    if (kDebugMode) {
+      _startupTrace?.event('startup_cancelled', {'reason': reason});
+      _startupTrace?.close();
+      _startupTrace = null;
+    }
   }
 
   bool _isCurrent(int generation) =>
@@ -1238,9 +1423,10 @@ final class PlayerViewModel extends Notifier<PlayerViewState> {
 }
 
 final class _ProgressivePreparation {
-  _ProgressivePreparation({Stopwatch? clock})
+  _ProgressivePreparation({Stopwatch? clock, this.diagnostics})
     : clock = clock ?? (Stopwatch()..start());
   final Stopwatch clock;
+  final PlaybackTrace? diagnostics;
   final localDone = Completer<void>();
   late final Future<void> subtitles;
   List<SubtitleTrack> tracks = const [];

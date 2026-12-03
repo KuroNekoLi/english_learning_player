@@ -88,3 +88,5 @@
 
 - [WP-32.6.5 Player V2.4 Instant Open & Progressive Loading](agent/wp-32.6.5-progressive-qa/README.md)：分區載入、兩輪截圖、全量回歸與正式發布驗收。
 - [WP-32.6.6 Playback Diagnostics](agent/wp-32.6.6-playback-diagnostics.md)：Debug 原音追蹤、按台灣時間及教材/單字查詢、Release 排除。
+
+- [WP-32.6.7 Playback Reliability & Resource Lifecycle Hardening](agent/wp-32.6.7-playback-reliability-hardening.md)：實作、測試、Debug 操作及未驗收限制。

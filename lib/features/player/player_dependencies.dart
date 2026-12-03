@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/db/account_database_providers.dart';
 import '../../core/audio/audio_engine.dart';
+import '../../core/diagnostics/playback_diagnostics.dart';
 import '../../core/media_cache/media_cache_playback_gateway.dart';
 import '../library/library_dependencies.dart';
 import '../sync/firebase_sync_dependencies.dart';
@@ -29,6 +30,7 @@ final materialPlaybackLoaderProvider = FutureProvider<MaterialPlaybackLoader>((
   }
 
   Future<MediaSource?> remote(String id, {required bool hydrate}) async {
+    final trace = PlaybackDiagnostics.startupFor(id);
     final cache = gateway;
     if (cache == null) return null;
     final generation = cache.generation(scope.ownerId);
@@ -36,26 +38,38 @@ final materialPlaybackLoaderProvider = FutureProvider<MaterialPlaybackLoader>((
         current() && cache.generation(scope.ownerId) == generation;
     final runtime = await runtimeForScope();
     if (!sameSession() || runtime == null) return null;
-    final descriptor = await runtime.openPlaybackDescriptor(
-      id,
-      hydrate: hydrate,
+    final descriptor = await traceStartupStage(
+      trace,
+      'remote_descriptor',
+      () => runtime.openPlaybackDescriptor(id, hydrate: hydrate),
     );
     if (!sameSession() || descriptor == null) return null;
-    return cache.open(
-      descriptor,
-      isCurrent: (d) async =>
-          sameSession() && await runtime.isPlaybackCurrent(d) && sameSession(),
-      refresh: (d) async {
-        if (!sameSession()) return null;
-        final next = await runtime.refreshPlaybackDescriptor(d);
-        return sameSession() ? next : null;
-      },
+    return traceStartupStage(
+      trace,
+      'cache_gateway_open',
+      () => cache.open(
+        descriptor,
+        isCurrent: (d) async =>
+            sameSession() &&
+            await runtime.isPlaybackCurrent(d) &&
+            sameSession(),
+        refresh: (d) async {
+          if (!sameSession()) return null;
+          final next = await runtime.refreshPlaybackDescriptor(d);
+          return sameSession() ? next : null;
+        },
+      ),
     );
   }
 
   Future<Uri?> stream(String id, {required bool hydrate}) async {
+    final trace = PlaybackDiagnostics.startupFor(id);
     final runtime = await runtimeForScope();
-    final uri = await runtime?.openStream(id, hydrate: hydrate);
+    final uri = await traceStartupStage(
+      trace,
+      'remote_stream_uri',
+      () async => await runtime?.openStream(id, hydrate: hydrate),
+    );
     return current() ? uri : null;
   }
 
@@ -93,4 +107,10 @@ final playerSubtitlesProvider = FutureProvider<PlayerSubtitles>((ref) async {
 /// Additional time allowed for cloud resume after the audio source is ready.
 final playerRemoteResumeBudgetProvider = Provider<Duration>(
   (ref) => const Duration(milliseconds: 1500),
+);
+
+/// Deadline for obtaining a source descriptor/cache lease, before the audio
+/// engine takes ownership. Native decoder cancellation is a separate concern.
+final playerSourceOpenBudgetProvider = Provider<Duration>(
+  (ref) => const Duration(seconds: 20),
 );

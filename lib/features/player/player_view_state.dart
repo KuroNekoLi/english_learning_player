@@ -6,6 +6,8 @@ import '../subtitles/domain/subtitle_timeline.dart';
 
 enum PlayerLoadStatus { idle, loading, ready, error }
 
+enum BookmarkLoadPhase { loading, ready, failed }
+
 /// Subtitle availability is independent of audio transport readiness.
 enum SubtitleLoadPhase {
   readingLocal,
@@ -28,6 +30,7 @@ final class PlayerViewState {
     this.subtitleTracks = const [],
     this.errorMessage,
     this.isCurrentCueBookmarked = false,
+    this.bookmarkPhase = BookmarkLoadPhase.ready,
     this.learningClipKey,
     this.subtitlePhase = SubtitleLoadPhase.readingLocal,
     this.learningSyncing = false,
@@ -45,6 +48,7 @@ final class PlayerViewState {
   final List<SubtitleTrack> subtitleTracks;
   final String? errorMessage;
   final bool isCurrentCueBookmarked;
+  final BookmarkLoadPhase bookmarkPhase;
   final String? learningClipKey;
   final SubtitleLoadPhase subtitlePhase;
   final bool learningSyncing, learningSyncFailed;
@@ -72,6 +76,7 @@ final class PlayerViewState {
     bool clearEnglishTrack = false,
     bool clearError = false,
     bool? isCurrentCueBookmarked,
+    BookmarkLoadPhase? bookmarkPhase,
     String? learningClipKey,
     bool clearLearningClip = false,
     SubtitleLoadPhase? subtitlePhase,
@@ -95,6 +100,7 @@ final class PlayerViewState {
     englishTrack: clearEnglishTrack ? null : englishTrack ?? this.englishTrack,
     subtitleTracks: subtitleTracks ?? this.subtitleTracks,
     errorMessage: clearError ? null : errorMessage ?? this.errorMessage,
+    bookmarkPhase: bookmarkPhase ?? this.bookmarkPhase,
     isCurrentCueBookmarked:
         isCurrentCueBookmarked ?? this.isCurrentCueBookmarked,
   );

@@ -1,7 +1,9 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:drift/native.dart';
 import 'package:english_learning_player/core/db/account_database_manager.dart';
+import 'package:english_learning_player/core/db/account_database_service.dart';
 import 'package:english_learning_player/core/db/account_database_opener.dart';
 import 'package:english_learning_player/core/db/account_database_providers.dart';
 import 'package:english_learning_player/core/db/account_scope.dart';
@@ -115,6 +117,41 @@ void main() {
       await manager.dispose();
     },
   );
+  test(
+    'disk profiles are isolated and previous account data survives reopen',
+    () async {
+      final root = await Directory.systemTemp.createTemp('elp-db-manager-');
+      addTearDown(() => root.delete(recursive: true));
+      final opener = AccountDatabaseService(supportDirectory: root);
+      final manager = AccountDatabaseManager(opener.openDatabase);
+      addTearDown(manager.dispose);
+      final owner = await manager.select(a);
+      await owner.customStatement('CREATE TABLE fixture_marker (value TEXT)');
+      await owner.customStatement(
+        "INSERT INTO fixture_marker VALUES ('owner')",
+      );
+      final reader = await manager.select(
+        AccountScope('reader-a', cloudUid: 'a'),
+      );
+      final marker = await reader
+          .customSelect(
+            "SELECT name FROM sqlite_master WHERE name = 'fixture_marker'",
+          )
+          .get();
+      expect(marker, isEmpty);
+      final restored = await manager.select(a);
+      expect(restored, isNot(same(owner)));
+      expect(
+        (await restored
+                .customSelect('SELECT value FROM fixture_marker')
+                .getSingle())
+            .read<String>('value'),
+        'owner',
+      );
+      await manager.dispose();
+    },
+  );
+
   test('provider invalidation does not close and reopen account DB', () async {
     final opener = _Opener();
     final container = ProviderContainer(

@@ -10,6 +10,7 @@ parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--at", required=True, help="Asia/Taipei: YYYY-MM-DD HH:MM or HH:MM (today)")
 parser.add_argument("--title", default="", help="Case-insensitive article substring")
 parser.add_argument("--word", default="", help="Case-insensitive learning item substring")
+parser.add_argument("--kind", choices=["all", "startup", "clip"], default="all", help="Trace type")
 parser.add_argument("--minutes", type=int, default=5, help="Window in minutes, before and after")
 parser.add_argument("--file", type=Path, help="Explicit JSONL file (including pasted Web export)")
 args = parser.parse_args()
@@ -46,16 +47,19 @@ for path in paths:
         except (ValueError, KeyError, TypeError):
             continue
     for trace, events in traces.items():
-        tap = next(((dt, r) for dt, r in events if r.get("event") == "tap"), None)
+        tap = next(((dt, r) for dt, r in events if r.get("event") in ("tap", "startup_begin")), None)
         if not tap:
             continue
         dt, row = tap
+        kind = "startup" if row.get("event") == "startup_begin" else "clip"
+        if args.kind != "all" and args.kind != kind:
+            continue
         if (abs((dt-at).total_seconds()) > args.minutes*60
                 or args.title.casefold() not in row.get("title", "").casefold()
                 or args.word.casefold() not in row.get("word", "").casefold()):
             continue
         matches += 1
-        print(f"TRACE {trace} | {dt.isoformat()} | {row.get('title')} | {row.get('word')}")
+        print(f"TRACE {trace} | {kind} | {dt.isoformat()} | {row.get('title')} | {row.get('word', '')}")
         for dt, event in events:
             print(json.dumps({"taipei": dt.isoformat(), **event}, ensure_ascii=False))
 if not matches:

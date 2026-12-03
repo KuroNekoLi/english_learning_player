@@ -25,6 +25,7 @@ final class SubtitleTranscript extends StatefulWidget {
     this.onLearningCueTap,
     this.followSuspended = false,
     this.transportReady = true,
+    this.bookmarkReady = true,
     required this.materialId,
     required this.materialTitle,
     required this.visibility,
@@ -46,6 +47,7 @@ final class SubtitleTranscript extends StatefulWidget {
   onLearningCueTap;
   final bool followSuspended;
   final bool transportReady;
+  final bool bookmarkReady;
   final String materialId;
   final String materialTitle;
   final SubtitleVisibility visibility;
@@ -338,7 +340,7 @@ final class _SubtitleTranscriptState extends State<SubtitleTranscript> {
                 unawaited(widget.onPlayCue(line.cue.id));
               }
             },
-      onBookmark: !widget.transportReady
+      onBookmark: !widget.transportReady || !widget.bookmarkReady
           ? null
           : () => unawaited(widget.onBookmark()),
     );

@@ -43,6 +43,7 @@ final class NativeCachePlaybackGateway implements MediaCachePlaybackGateway {
     )
     refresh,
   }) async {
+    final trace = PlaybackDiagnostics.startupFor(descriptor.materialId);
     final profile = descriptor.profileId;
     final epoch = _epochs[profile] ?? 0;
     Future<bool> guard(RemotePlaybackDescriptor d) async =>
@@ -74,7 +75,7 @@ final class NativeCachePlaybackGateway implements MediaCachePlaybackGateway {
     if (_unsupported.contains(key)) return direct();
     NativeMediaCache cache;
     try {
-      cache = await _instance();
+      cache = await traceStartupStage(trace, 'cache_instance', _instance);
     } on Exception {
       // Cache-directory creation is optional; authorization is not.
       _cache = null;
@@ -85,7 +86,11 @@ final class NativeCachePlaybackGateway implements MediaCachePlaybackGateway {
     }
     try {
       await cache.manager.reactivateScope(profile);
-      final lease = await cache.manager.open(descriptor, guard);
+      final lease = await traceStartupStage(
+        trace,
+        'cache_lease',
+        () => cache.manager.open(descriptor, guard),
+      );
       if (lease == null) {
         throw StateError('Cache lease unavailable or revoked');
       }
@@ -117,40 +122,44 @@ final class NativeCachePlaybackGateway implements MediaCachePlaybackGateway {
           _budgets[identity] = budget;
           if (_budgets.length > 32) _budgets.remove(_budgets.keys.first);
         }
-        loopback = await LoopbackMediaGateway.start(
-          source,
-          budget: budget,
-          chunkBytes: cache.manager.chunkBytes,
-          diagnostic: kDebugMode
-              ? (event) {
-                  PlaybackDiagnostics.eventFor(
-                    descriptor.materialId,
-                    'gateway',
-                    {
-                      'rangeEvent': event['event'],
-                      for (final key in [
-                        'generation',
-                        'id',
-                        'requestGeneration',
-                        'start',
-                        'end',
-                        'active',
-                        'method',
-                        'status',
-                        'sent',
-                        'cancelled',
-                        'failure',
-                        'type',
-                        'oldRequests',
-                      ])
-                        if (event.containsKey(key)) key: event[key],
-                      'originRequests': cache.reader.originRequests,
-                      'originBytes': cache.reader.originBytes,
-                      'cacheHitBytes': cache.reader.hitBytes,
-                    },
-                  );
-                }
-              : null,
+        loopback = await traceStartupStage<LoopbackMediaGateway>(
+          trace,
+          'loopback_start',
+          () => LoopbackMediaGateway.start(
+            source,
+            budget: budget,
+            chunkBytes: cache.manager.chunkBytes,
+            diagnostic: kDebugMode
+                ? (event) {
+                    PlaybackDiagnostics.eventFor(
+                      descriptor.materialId,
+                      'gateway',
+                      {
+                        'rangeEvent': event['event'],
+                        for (final key in [
+                          'generation',
+                          'id',
+                          'requestGeneration',
+                          'start',
+                          'end',
+                          'active',
+                          'method',
+                          'status',
+                          'sent',
+                          'cancelled',
+                          'failure',
+                          'type',
+                          'oldRequests',
+                        ])
+                          if (event.containsKey(key)) key: event[key],
+                        'originRequests': cache.reader.originRequests,
+                        'originBytes': cache.reader.originBytes,
+                        'cacheHitBytes': cache.reader.hitBytes,
+                      },
+                    );
+                  }
+                : null,
+          ),
         );
         if (!await guard(descriptor)) {
           throw StateError('Playback authorization changed');

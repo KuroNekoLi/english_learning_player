@@ -602,6 +602,9 @@ final class _PlayerPageState extends ConsumerState<PlayerPage>
                                           onPlayCue: viewModel.playCue,
                                           onTogglePlayback:
                                               viewModel.togglePlayback,
+                                          bookmarkReady:
+                                              state.bookmarkPhase !=
+                                              BookmarkLoadPhase.loading,
                                           onBookmark: viewModel.toggleBookmark,
                                         );
                                       },

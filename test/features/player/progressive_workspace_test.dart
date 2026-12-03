@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:english_learning_player/core/audio/audio_engine.dart';
 import 'package:english_learning_player/core/audio/audio_engine_provider.dart';
 import 'package:english_learning_player/core/audio/audio_media_session_provider.dart';
+import 'package:english_learning_player/core/audio/audio_media_session_port.dart';
+import 'package:english_learning_player/features/bookmarks/bookmark_repository.dart';
 import 'package:english_learning_player/core/db/account_scope.dart';
 import 'package:english_learning_player/core/sync/sync_contracts.dart';
 import 'package:english_learning_player/core/db/account_database_providers.dart';
@@ -86,17 +88,24 @@ final class _ControlledLoader implements ProgressivePlaybackLoader {
   Completer<void> subtitles = Completer<void>();
   Completer<void> learning = Completer<void>();
   Completer<void> progress = Completer<void>();
-  int opens = 0, subtitleCalls = 0, learningCalls = 0;
+  int opens = 0, subtitleCalls = 0, learningCalls = 0, released = 0;
   @override
   Future<MaterialPlaybackBundle> load(LearningMaterial m) =>
       throw StateError('legacy path used');
   @override
-  Future<List<SubtitleTrack>> readSubtitles(LearningMaterial m) async => tracks;
+  Future<List<SubtitleTrack>> readSubtitles(LearningMaterial m) async =>
+      tracks.where((track) => track.materialId == m.id).toList();
   @override
   Future<MediaSource> openAudio(LearningMaterial m) async {
     opens++;
     await audio.future;
-    return MediaSource(materialId: m.id, uri: _uri);
+    return MediaSource(
+      materialId: m.id,
+      uri: _uri,
+      release: () {
+        released++;
+      },
+    );
   }
 
   @override
@@ -137,6 +146,9 @@ void main() {
     WidgetTester tester, {
     required bool cached,
     bool progressPending = false,
+    Completer<AudioMediaSessionPort>? mediaPending,
+    Completer<BookmarkRepository>? bookmarksPending,
+    Duration sourceBudget = const Duration(seconds: 20),
     double width = 393,
     double height = 661,
   }) async {
@@ -152,13 +164,18 @@ void main() {
           accountScopeProvider.overrideWith((ref) => ref.watch(_scope)),
           audioEngineProvider.overrideWithValue(audio),
           audioMediaSessionProvider.overrideWith(
-            (ref) async => FakeAudioMediaSession(),
+            (ref) async => mediaPending == null
+                ? FakeAudioMediaSession()
+                : await mediaPending.future,
           ),
           progressRepositoryProvider.overrideWith((ref) async => progress),
           bookmarkRepositoryProvider.overrideWith(
-            (ref) async => FakeBookmarkRepository(),
+            (ref) async => bookmarksPending == null
+                ? FakeBookmarkRepository()
+                : await bookmarksPending.future,
           ),
           materialPlaybackLoaderProvider.overrideWith((ref) async => loader),
+          playerSourceOpenBudgetProvider.overrideWithValue(sourceBudget),
           savedDictionaryWordsProvider.overrideWith((ref) async => []),
           learningPlaybackIndexProvider.overrideWith((ref, key) async => null),
           learningNotesProvider.overrideWith(
@@ -366,6 +383,94 @@ void main() {
     expect(audio.snapshot.materialId, isNull);
     loader.subtitles.complete();
     await finish(t);
+  });
+
+  testWidgets(
+    'source deadline retains subtitles and releases late source before retry',
+    (t) async {
+      final c = await mount(
+        t,
+        cached: true,
+        sourceBudget: const Duration(milliseconds: 500),
+      );
+      final oldSource = loader.audio;
+      await t.pump(const Duration(seconds: 1));
+      await tick(t);
+      expect(current(c).status, PlayerLoadStatus.error);
+      expect(current(c).timeline, isNotNull);
+      expect(loader.released, 0);
+      loader.audio = Completer<void>()..complete();
+      await t.tap(find.byTooltip('重試音訊'));
+      await tick(t);
+      expect(current(c).isReady, isTrue);
+      oldSource.complete();
+      await tick(t);
+      expect(loader.released, 1);
+      expect(audio.snapshot.materialId, _material.id);
+      loader.subtitles.complete();
+      await finish(t);
+    },
+  );
+
+  testWidgets(
+    'slow system media and failed bookmark initialization do not block audio',
+    (t) async {
+      final media = Completer<AudioMediaSessionPort>();
+      final bookmarks = Completer<BookmarkRepository>();
+      final c = await mount(
+        t,
+        cached: true,
+        mediaPending: media,
+        bookmarksPending: bookmarks,
+      );
+      loader.audio.complete();
+      await tick(t);
+      expect(current(c).isReady, isTrue);
+      expect(current(c).bookmarkPhase, BookmarkLoadPhase.loading);
+      expect(playButton(t).onPressed, isNotNull);
+      bookmarks.completeError(StateError('fixture unavailable'));
+      media.complete(FakeAudioMediaSession());
+      await tick(t);
+      expect(current(c).isReady, isTrue);
+      expect(current(c).bookmarkPhase, BookmarkLoadPhase.failed);
+      loader.subtitles.complete();
+      await finish(t);
+    },
+  );
+
+  testWidgets('30 rapid material opens keep only the latest generation', (
+    t,
+  ) async {
+    final c = await mount(t, cached: false);
+    final vm = c.read(playerViewModelProvider.notifier);
+    final opens = <Future<void>>[];
+    for (var i = 1; i <= 30; i++) {
+      final material = LearningMaterial(
+        id: 'lesson-$i',
+        ownerId: _material.ownerId,
+        title: 'Fixture $i',
+        audioAssetId: 'audio-$i',
+        status: MaterialStatus.cloudReady,
+        createdAt: _material.createdAt,
+        hasOfflineAudio: false,
+        durationMs: 60000,
+      );
+      opens.add(vm.open(material));
+      await tick(t);
+    }
+    expect(current(c).material?.id, 'lesson-30');
+    loader.audio.complete();
+    loader.subtitles.complete();
+    loader.learning.complete();
+    await tick(t);
+    await Future.wait(opens);
+    expect(current(c).isReady, isTrue);
+    expect(current(c).material?.id, 'lesson-30');
+    expect(audio.snapshot.materialId, 'lesson-30');
+    expect(loader.released, loader.opens - 1);
+    await t.pumpWidget(const SizedBox.shrink());
+    await tick(t);
+    expect(t.takeException(), isNull);
   });
 
   testWidgets(

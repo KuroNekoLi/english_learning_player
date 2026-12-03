@@ -114,6 +114,7 @@ final class PlaybackJournal {
 final class PlaybackDiagnostics {
   static PlaybackJournal? _journal;
   static final _active = <String, PlaybackTrace>{};
+  static final _startupActive = <String, PlaybackTrace>{};
   static final _sources = <String, String>{};
   static int _sequence = 0;
   static PlaybackJournal get _debugJournal =>
@@ -146,6 +147,35 @@ final class PlaybackDiagnostics {
     return trace;
   }
 
+  /// Distinct from a clip trace. Stage events are bound to this open attempt.
+  static PlaybackTrace? beginStartup({
+    required String materialId,
+    required String title,
+    required int generation,
+  }) {
+    if (!kDebugMode) return null;
+    final previous = _startupActive[materialId];
+    previous?.event('startup_cancelled', {'reason': 'superseded'});
+    previous?.close();
+    final trace = PlaybackTrace._(
+      materialId,
+      '${DateTime.now().microsecondsSinceEpoch}-${++_sequence}',
+      _debugJournal,
+    );
+    _startupActive[materialId] = trace;
+    trace.event('startup_begin', {
+      'title': _bounded(title, 300),
+      'generation': generation,
+      'schema': 2,
+      'platform': kIsWeb ? 'web' : defaultTargetPlatform.name,
+    });
+    return trace;
+  }
+
+  /// Capture at entry; do not look up a later generation after awaiting.
+  static PlaybackTrace? startupFor(String materialId) =>
+      kDebugMode ? _startupActive[materialId] : null;
+
   static String _bounded(String value, int max) {
     final clean = value.replaceAll(RegExp(r'[\x00-\x1f\x7f]'), ' ');
     return clean.length <= max ? clean : clean.substring(0, max);
@@ -166,12 +196,15 @@ final class PlaybackDiagnostics {
   ) {
     if (!kDebugMode || materialId == null) return;
     _active[materialId]?.event(event, data);
+    // Lower-level events correlate by material; stage events use a specific trace.
+    _startupActive[materialId]?.event(event, data);
   }
 
   @visibleForTesting
   static void installTestJournal(PlaybackJournal? journal) {
     if (!kDebugMode) return;
     _active.clear();
+    _startupActive.clear();
     _sources.clear();
     _journal = journal;
   }
@@ -204,6 +237,35 @@ final class PlaybackTrace {
       'event': name,
       ...data,
     });
+    if (name.startsWith('startup_')) {
+      // Console excludes the title and all raw error/request content.
+      debugPrint(
+        'ELP_STARTUP trace=$id event=$name stage=${data['stage'] ?? '-'} '
+        'elapsedMs=${_clock.elapsedMilliseconds} outcome=${data['outcome'] ?? '-'}',
+      );
+    }
+  }
+
+  Future<T> stage<T>(String name, Future<T> Function() action) async {
+    final clock = Stopwatch()..start();
+    event('startup_stage_begin', {'stage': name});
+    try {
+      final result = await action();
+      event('startup_stage_end', {
+        'stage': name,
+        'durationMs': clock.elapsedMilliseconds,
+        'outcome': 'ok',
+      });
+      return result;
+    } catch (error) {
+      event('startup_stage_end', {
+        'stage': name,
+        'durationMs': clock.elapsedMilliseconds,
+        'outcome': 'error',
+        'type': error.runtimeType.toString(),
+      });
+      rethrow;
+    }
   }
 
   void snapshot(String name, PlaybackSnapshot s, {bool sample = false}) {
@@ -243,6 +305,16 @@ final class PlaybackTrace {
     if (identical(PlaybackDiagnostics._active[materialId], this)) {
       PlaybackDiagnostics._active.remove(materialId);
     }
+    if (identical(PlaybackDiagnostics._startupActive[materialId], this)) {
+      PlaybackDiagnostics._startupActive.remove(materialId);
+    }
     unawaited(journal.flush());
   }
 }
+
+/// Release calls only the original operation; no journal or clock is created.
+Future<T> traceStartupStage<T>(
+  PlaybackTrace? trace,
+  String name,
+  Future<T> Function() action,
+) => kDebugMode && trace != null ? trace.stage(name, action) : action();
