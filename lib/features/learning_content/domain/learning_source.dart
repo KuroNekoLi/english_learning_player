@@ -43,11 +43,68 @@ final class LearningSpan {
   };
 }
 
+enum SentenceOrigin { unknown, translatedFromChinese, mixedLanguage }
+
+enum SentenceQualityIssue {
+  incompleteOrAmbiguous,
+  fallbackBoundary,
+  uncertainTranscription,
+  translatedFromChinese,
+  mixedLanguage,
+  languageNeutral,
+  excessiveLength,
+}
+
+final class SentenceQuality {
+  SentenceQuality(this.origin, Iterable<SentenceQualityIssue> issues)
+    : issues = Set.unmodifiable(issues);
+  final SentenceOrigin origin;
+  final Set<SentenceQualityIssue> issues;
+  bool get lexicalEligible => !issues.any(
+    (i) => {
+      SentenceQualityIssue.uncertainTranscription,
+      SentenceQualityIssue.translatedFromChinese,
+      SentenceQualityIssue.mixedLanguage,
+      SentenceQualityIssue.languageNeutral,
+    }.contains(i),
+  );
+  bool get grammarEligible => lexicalEligible && issues.isEmpty;
+  bool allows(String kind) => switch (kind) {
+    'vocabulary' || 'expression' => lexicalEligible,
+    'grammar' || 'sentenceAnalysis' => grammarEligible,
+    _ => false,
+  };
+  Map<String, Object> toJson() => {
+    'origin': origin.name,
+    'issues': issues.map((i) => i.name).toList()..sort(),
+    'eligibleKinds': [
+      for (final k in [
+        'vocabulary',
+        'expression',
+        'grammar',
+        'sentenceAnalysis',
+      ])
+        if (allows(k)) k,
+    ],
+  };
+}
+
 final class LearningSentence {
-  LearningSentence(this.id, this.text, this.uncertain, List<LearningSpan> spans)
-    : spans = List.unmodifiable(spans);
+  LearningSentence(
+    this.id,
+    this.text,
+    this.uncertain,
+    List<LearningSpan> spans, {
+    SentenceQuality? quality,
+  }) : spans = List.unmodifiable(spans),
+       quality =
+           quality ??
+           SentenceQuality(SentenceOrigin.unknown, [
+             if (uncertain) SentenceQualityIssue.incompleteOrAmbiguous,
+           ]);
   final String id, text;
   final bool uncertain;
+  final SentenceQuality quality;
   final List<LearningSpan> spans;
   Map<String, Object> toJson() => {
     'sentenceId': id,
@@ -113,12 +170,15 @@ final class LearningSource {
   LearningSource._(
     List<SubtitleCue> english,
     List<SubtitleCue>? chinese,
-    List<int> originalBytes,
-  ) : cues = List.unmodifiable(english),
-      sentences = List.unmodifiable(_reconstruct(english)),
-      englishAnchorHash = _anchorHash('en', english),
-      chineseAnchorHash = chinese == null ? null : _anchorHash('zh', chinese),
-      originalBytesHash = sha256.convert(originalBytes).toString() {
+    List<int> originalBytes, {
+    this.legacyMode = false,
+  }) : _originalBytes = List.unmodifiable(originalBytes),
+       _chinese = chinese == null ? null : List.unmodifiable(chinese),
+       cues = List.unmodifiable(english),
+       sentences = List.unmodifiable(_reconstruct(english, legacy: legacyMode)),
+       englishAnchorHash = _anchorHash('en', english),
+       chineseAnchorHash = chinese == null ? null : _anchorHash('zh', chinese),
+       originalBytesHash = sha256.convert(originalBytes).toString() {
     if (sentences.isEmpty) throw const FormatException('emptyEnglishSource');
   }
 
@@ -157,6 +217,13 @@ final class LearningSource {
     return LearningSource._(english, chinese, bytes);
   }
 
+  final List<int> _originalBytes;
+  final List<SubtitleCue>? _chinese;
+  final bool legacyMode;
+  // Preserve the old v1 reconstruction for exact verification of old sidecars.
+  late final LearningSource legacy = legacyMode
+      ? this
+      : LearningSource._(cues, _chinese, _originalBytes, legacyMode: true);
   final List<SubtitleCue> cues;
   final List<LearningSentence> sentences;
   final String englishAnchorHash, originalBytesHash;
@@ -212,7 +279,7 @@ String _anchorHash(String language, List<SubtitleCue> cues) => learningHash([
 ]);
 void _checkEnglish(List<SubtitleCue> cues) {
   if (cues.isEmpty ||
-      !cues.any((cue) => RegExp(r'[A-Za-z]').hasMatch(cue.text)) ||
+      !cues.any((cue) => RegExp(r'[A-Za-z0-9]').hasMatch(cue.text)) ||
       cues.any(
         (cue) =>
             cue.startMs < 0 ||
@@ -238,24 +305,80 @@ bool _endsSentence(String token) =>
     !_abbreviation.hasMatch(token) &&
     !_initialism.hasMatch(token);
 
-List<LearningSentence> _reconstruct(List<SubtitleCue> cues) {
+// Legacy sentence boundaries stay unchanged for existing sidecars.
+// A dotted time inside a compound is not necessarily a sentence ending.
+final _embeddedTime = RegExp(
+  r'(?:^|[^A-Za-z])(?:a\.m\.|p\.m\.)["”’\)\]]*$',
+  caseSensitive: false,
+);
+final _sentenceStarter = RegExp(
+  r'^(?:I|We|He|She|They|It|The|This|That|These|Those|Then|And|But|So|What|Why|How|When|Where|Yes|No)\b',
+);
+final _translation = RegExp(
+  r'\[\s*(?:spoken\s+chinese|translated\s+from\s+chinese|chinese\s+(?:speech|translation))\b[^\]]*\]',
+  caseSensitive: false,
+);
+final _anyBracket = RegExp(r'\[[^\]]+\]');
+final _neutralCue = RegExp(r'^[\s\d.,%+\-–—:;!?$€£¥()]+$');
+final _mixed = RegExp(
+  r'[\u3040-\u30ff\u0400-\u04ff\uac00-\ud7af\u3400-\u9fff]',
+);
+
+List<LearningSentence> _reconstruct(
+  List<SubtitleCue> cues, {
+  required bool legacy,
+}) {
   final result = <LearningSentence>[];
   var words = <String>[], spans = <LearningSpan>[];
   var uncertain = false;
+  var fallbackCarry = false;
+  var chars = 0;
   SubtitleCue? previous;
-  void flush({bool incomplete = false}) {
+  void flush({bool incomplete = false, bool fallback = false}) {
     if (words.isEmpty) return;
+    final text = words.join(' ');
+    final cueTexts = legacy
+        ? <String>{}
+        : spans.map((s) => cues[s.cueOrdinal].text).toSet();
+    final translated = !legacy && cueTexts.any(_translation.hasMatch);
+    final mixed = !legacy && cueTexts.any(_mixed.hasMatch);
+    // Conservative cue-level exclusion: a sentence may cross a marked cue.
+    final marked = !legacy && cueTexts.any(_anyBracket.hasMatch);
+    final issues = <SentenceQualityIssue>[
+      if (uncertain || incomplete) SentenceQualityIssue.incompleteOrAmbiguous,
+      if (!legacy && (fallback || fallbackCarry))
+        SentenceQualityIssue.fallbackBoundary,
+      if (translated) SentenceQualityIssue.translatedFromChinese,
+      if (mixed) SentenceQualityIssue.mixedLanguage,
+      if (marked && !translated) SentenceQualityIssue.uncertainTranscription,
+      if (!legacy && !RegExp(r'[A-Za-z]').hasMatch(text))
+        SentenceQualityIssue.languageNeutral,
+      if (!legacy && text.length > 1000) SentenceQualityIssue.excessiveLength,
+    ];
     result.add(
       LearningSentence(
         's${result.length}',
-        words.join(' '),
-        uncertain || incomplete,
+        text,
+        uncertain ||
+            incomplete ||
+            (!legacy &&
+                (fallback || fallbackCarry || translated || mixed || marked)),
         spans,
+        quality: SentenceQuality(
+          translated
+              ? SentenceOrigin.translatedFromChinese
+              : mixed
+              ? SentenceOrigin.mixedLanguage
+              : SentenceOrigin.unknown,
+          issues,
+        ),
       ),
     );
     words = [];
     spans = [];
     uncertain = false;
+    chars = 0;
+    fallbackCarry = fallback;
   }
 
   for (var i = 0; i < cues.length; i++) {
@@ -268,6 +391,12 @@ List<LearningSentence> _reconstruct(List<SubtitleCue> cues) {
         uncertain = true;
       }
     }
+    final neutral = !legacy && _neutralCue.hasMatch(cue.text);
+    if (neutral) flush(incomplete: true);
+    // Bound long unpunctuated multi-cue runs without inventing punctuation.
+    if (!legacy && words.isNotEmpty && chars >= 800) {
+      flush(incomplete: true, fallback: true);
+    }
     var lineStart = 0;
     for (final line in cue.text.split('\n')) {
       if (_marker.hasMatch(line)) {
@@ -277,8 +406,11 @@ List<LearningSentence> _reconstruct(List<SubtitleCue> cues) {
           flush(incomplete: true);
           uncertain = true;
         }
-        for (final token in _words.allMatches(line)) {
+        final tokens = _words.allMatches(line).toList(growable: false);
+        for (var index = 0; index < tokens.length; index++) {
+          final token = tokens[index];
           words.add(token.group(0)!);
+          chars += token.end - token.start + 1;
           _appendSpan(
             spans,
             i,
@@ -286,11 +418,39 @@ List<LearningSentence> _reconstruct(List<SubtitleCue> cues) {
             lineStart + token.start,
             lineStart + token.end,
           );
-          if (_endsSentence(token.group(0)!)) flush();
+          final word = token.group(0)!;
+          final bare = word.replaceFirst(RegExp(r'''["'”’)\]]+$'''), '');
+          final contextual =
+              _embeddedTime.hasMatch(word) ||
+              (_initialism.hasMatch(bare) &&
+                  !{'e.g.', 'i.e.'}.contains(bare.toLowerCase())) ||
+              bare.toLowerCase() == 'etc.';
+          if (!legacy && contextual) {
+            // Look ahead in the same cue or the next cue. Dotted times
+            // followed by a lowercase noun are not sentence endings.
+            final following = index + 1 < tokens.length
+                ? tokens[index + 1].group(0)!
+                : (lineStart + line.length + 1 < cue.text.length
+                      ? _words
+                            .firstMatch(
+                              cue.text.substring(lineStart + line.length + 1),
+                            )
+                            ?.group(0)
+                      : i + 1 < cues.length
+                      ? _words.firstMatch(cues[i + 1].text)?.group(0)
+                      : null);
+            if (following == null || _sentenceStarter.hasMatch(following)) {
+              // Heuristic boundary; do not treat it as verified grammar.
+              flush(incomplete: following != null);
+            }
+          } else if (_endsSentence(legacy ? word : bare)) {
+            flush();
+          }
         }
       }
       lineStart += line.length + 1;
     }
+    if (neutral) flush();
     previous = cue;
   }
   flush(incomplete: true);

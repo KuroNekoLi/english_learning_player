@@ -342,3 +342,5 @@ WP-32.8：learner state 與 generated immutable revisions 分離，owner/materia
 WP-32.8.1：直接重用純 Dart 編譯 JS，Python 管理檔案與審查，不維護第二套 parser。修正 JS integral number runtimeType parity；Python 拒絕 lexical float/duplicate keys。一般 ChatGPT 需 Python/Node、附件工具，不能保證所有對話可執行。優先 WP-32.10，暫緩 WP-32.9。詳見 [交棒](agent/wp-32.8.1-chatgpt-learning-kit-handoff.md)。
 
 WP-32 與 WP-30/31 主線整合：schema v23，依實際表/欄位存在性補齊兩分支 v19–22 migration，保留既有資料及學習 outbox backfill；按需下載政策維持主線，不恢復全量音檔自動下載。學習同步置於字幕下載後；兩分支 v21/v22 模擬磁碟升級測試通過。
+
+WP-32.8.1 v1.1：生成 chunk 軟性預算，不因符合 Schema 的長句而拒絕整份 SRT；保留真正 schema/resource 安全限制。不確定長句避免整段文法解析。35 組 parity、503 regression PASS；詳見 WP-32.8.1 handoff。
