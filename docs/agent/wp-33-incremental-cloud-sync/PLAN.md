@@ -8,9 +8,9 @@
 | WP-33.3 目錄增量 | 完成（驗收有保留項） | 已新增 Admin trigger journal 和 REST `runQuery` transport、單筆目錄 upsert/delete、feature flag；Rules/Functions Emulator 通過。Runtime delta E2E、分頁失敗注入仍待 WP-33.8。 |
 | WP-33.4 Hydration | 部分完成 | 變更事件按教材/集合合併 hydration；播放啟動仍直接驗證當前字幕與進度。未實作瀏覽器可見項 P1 / 近期項 P2 排程；範圍與限制見 TEST_REPORT。 |
 | WP-33.5 排程 | 部分完成 | 已有啟動/opt-in/resume/網路恢復觸發、閒置退避（5 秒→最多 5 分鐘）、reconciliation（2→最多 15 分鐘）及抖動；Outbox 新增不是即時通知，等待自調整本機佇列輪詢。 |
-| WP-33.6 一致性 | 待決策 | failure matrix、帳號切換和舊客戶端測試通過；進度衝突沿既有 ADR。 |
-| WP-33.7 診斷 | 待決策 | 擴充既有匿名診斷，Release 不顯示敏感 debug 訊息。 |
-| WP-33.8 回歸與效能 | 待決策 | 100–10,000 合成量級 Fake 與 Emulator 分開報告；回歸和跨平台靜態/建置檢查完成。 |
+| WP-33.6 一致性 | 部分完成 | 完成 failure matrix 及 tombstone/cursor/trigger 恢復說明；以既有 Outbox、Learning current 與 scope 防護為基礎。跨裝置、強制終止、混版及播放中故障注入仍未完成。 |
+| WP-33.7 診斷 | 部分完成 | 增加 Debug 聚合 run trace（runId/trigger/mode/cursor timestamp/journal pages/events/hydration/ACK/duration/safe failure）。Firestore 全部讀寫、Storage/cache、retry、catalog 與 playback 指標尚未完整接線。 |
+| WP-33.8 回歸與效能 | 部分完成 | Full Flutter regression 627 passed / 5 skipped、分析 0 issues；baseline 已有 100–10k Fake/SQLite。delta 無變更數字目前只有 8-query code-path 推算，未完成 Runtime benchmark / Emulator 成本及跨平台 build。 |
 | WP-33.9 遷移與審查 | 待決策 | Feature flag/fallback/backfill/index/rollback 設計；正式雲端動作保留人工授權。 |
 
 ## 工作規則
