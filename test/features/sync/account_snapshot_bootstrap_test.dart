@@ -1,0 +1,345 @@
+import 'package:drift/native.dart';
+import 'package:drift/drift.dart' show Variable;
+import 'package:english_learning_player/core/db/account_scope.dart';
+import 'package:english_learning_player/core/db/local_database.dart';
+import 'package:english_learning_player/core/sync/progress_policy.dart';
+import 'package:english_learning_player/features/progress/domain/progress_models.dart';
+import 'package:english_learning_player/features/library/data/sqlite_material_repository.dart';
+import 'package:english_learning_player/features/progress/data/sqlite_progress_repository.dart';
+import 'package:english_learning_player/features/sync/domain/progress_snapshot.dart';
+import 'package:english_learning_player/features/sync/data/sqlite_sync_v2_store.dart';
+import 'package:english_learning_player/features/sync/domain/account_snapshot.dart';
+import 'package:english_learning_player/features/sync/domain/sync_state.dart';
+import 'package:english_learning_player/features/sync/domain/sync_v2_catalog_event.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+void main() {
+  late LocalDatabase database;
+  late AccountScope scope;
+  late SqliteMaterialRepository repository;
+  late SqliteSyncV2Store store;
+
+  setUp(() {
+    database = LocalDatabase(NativeDatabase.memory());
+    scope = AccountScope('local-profile', cloudUid: 'firebase-owner');
+    repository = SqliteMaterialRepository(scope: scope, database: database);
+    store = SqliteSyncV2Store(
+      database: database,
+      scope: scope,
+      projectId: 'snapshot-test',
+    );
+  });
+
+  tearDown(() => database.close());
+
+  AccountSnapshot snapshot() => AccountSnapshot.fromDocument({
+    'schemaVersion': 1,
+    'epoch': 3,
+    'revision': 17,
+    'highWater': 17,
+    'folders': [
+      {
+        'id': 'unit-a',
+        'name': 'Unit A',
+        'parentId': null,
+        'libraryFields': {
+          'folderName': {'revision': 2, 'opId': 'remote-folder-op'},
+        },
+      },
+    ],
+    'materials': [
+      {
+        'id': 'lesson-1',
+        'displayName': 'Lesson One',
+        'sourceFileName': 'lesson.m4a',
+        'assetId': 'asset-1',
+        'sha256': 'a' * 64,
+        'byteLength': 1200,
+        'mediaType': 'audio/mp4',
+        'revision': 11,
+        'folderIds': ['unit-a'],
+        'libraryFields': {
+          'materialTitle': {'revision': 4, 'opId': 'remote-title-op'},
+          'materialFolders': {'revision': 5, 'opId': 'remote-move-op'},
+        },
+        'subtitleTracks': [
+          {
+            'languageTag': 'en',
+            'sha256': 'b' * 64,
+            'byteLength': 220,
+            'revision': 2,
+            'offsetMs': 0,
+            'cueProjection': 'original',
+          },
+        ],
+        'learningManifest': {
+          'documentId': 'learning-document',
+          'sha256': 'c' * 64,
+          'byteLength': 500,
+        },
+      },
+    ],
+    'standaloneSubtitles': [],
+    'tombstones': [
+      {'scope': 'materials', 'id': 'old-lesson', 'revision': 9},
+    ],
+  });
+
+  test(
+    'snapshot metadata and its high-water commit in one transaction',
+    () async {
+      final before = await store.read();
+      expect(before, isNull);
+
+      await repository.applyAccountSnapshot(
+        projectId: 'snapshot-test',
+        snapshot: snapshot(),
+        initializedAtMs: 100,
+      );
+
+      final catalog = await repository.cloudCatalog();
+      expect(catalog, hasLength(1));
+      expect(catalog.single.materialId, 'lesson-1');
+      expect(catalog.single.title, 'Lesson One');
+      expect(
+        catalog.single.storagePath,
+        contains('firebase-owner/assets/asset-1'),
+      );
+      final state = await store.read();
+      expect(state?.epoch, 3);
+      expect(state?.catalogRevision, 17);
+      expect(
+        store.matches(
+          state!,
+          const SyncState(
+            epoch: 3,
+            catalogRevision: 17,
+            progressRevision: 0,
+            wordBankRevision: 0,
+            catalogReady: true,
+            progressReady: true,
+          ),
+        ),
+        isTrue,
+      );
+      final manifests = await database
+          .customSelect(
+            'SELECT scope, entity_id FROM sync_v2_manifest_catalog ORDER BY scope',
+          )
+          .get();
+      expect(manifests.map((row) => row.read<String>('scope')), [
+        'learning',
+        'subtitles',
+      ]);
+      final tombstones = await database
+          .customSelect('SELECT entity_id, revision FROM sync_v2_tombstones')
+          .getSingle();
+      expect(tombstones.read<String>('entity_id'), 'old-lesson');
+      expect(tombstones.read<int>('revision'), 9);
+    },
+  );
+
+  test('invalid snapshot cannot initialize its cursor', () async {
+    expect(
+      () => AccountSnapshot.fromDocument({
+        'schemaVersion': 1,
+        'epoch': 1,
+        'revision': 1,
+        'highWater': 1,
+        'folders': [],
+        'materials': [
+          {
+            'id': 'bad',
+            'displayName': 'Bad',
+            'sourceFileName': null,
+            'assetId': 'asset',
+            'sha256': 'invalid',
+            'byteLength': 1,
+            'mediaType': 'audio/mp4',
+            'revision': 1,
+            'folderIds': [],
+            'subtitleTracks': [],
+            'learningManifest': null,
+          },
+        ],
+        'standaloneSubtitles': [],
+        'tombstones': [],
+      }),
+      throwsA(isA<Exception>()),
+    );
+    expect(await store.read(), isNull);
+    expect(await repository.cloudCatalog(), isEmpty);
+  });
+
+  test(
+    'sparse progress imports only present entries and preserves local outbox',
+    () async {
+      await repository.applyAccountSnapshot(
+        projectId: 'snapshot-test',
+        snapshot: snapshot(),
+        initializedAtMs: 100,
+      );
+      final progress = SqliteProgressRepository(scope: scope, db: database);
+      await progress.recordCheckpoint(
+        stream: (
+          ownerId: scope.ownerId,
+          materialId: 'lesson-1',
+          deviceId: 'local-device',
+          sessionId: 'local-session',
+        ),
+        positionMs: 99,
+        state: CheckpointState.paused,
+        nowMs: 110,
+      );
+      final queuedBefore =
+          (await database
+                  .customSelect(
+                    "SELECT COUNT(*) AS count FROM sync_outbox WHERE entity_type = 'progress'",
+                  )
+                  .getSingle())
+              .read<int>('count');
+      expect(queuedBefore, 1);
+
+      await progress.applySparseProgressSnapshot(
+        projectId: 'snapshot-test',
+        epoch: 3,
+        snapshot: SparseProgressSnapshot(
+          epoch: 3,
+          revision: 2,
+          entries: [
+            CanonicalProgress(
+              checkpoint: ProgressCheckpoint(
+                stream: (
+                  ownerId: scope.cloudUid,
+                  materialId: 'lesson-1',
+                  deviceId: 'remote-device',
+                  sessionId: 'remote-session',
+                ),
+                positionMs: 800,
+                state: CheckpointState.paused,
+                sequence: 4,
+                baseRevision: 2,
+              ),
+              revision: 2,
+            ),
+          ],
+        ),
+        nowMs: 120,
+      );
+
+      expect((await progress.canonical('lesson-1'))?.revision, 2);
+      final queuedAfter =
+          (await database
+                  .customSelect(
+                    "SELECT COUNT(*) AS count FROM sync_outbox WHERE entity_type = 'progress'",
+                  )
+                  .getSingle())
+              .read<int>('count');
+      expect(queuedAfter, queuedBefore);
+      expect((await store.read())?.progressRevision, 2);
+    },
+  );
+
+  test('delete delta preserves local material, advances once, and rejects sequence gaps', () async {
+    await repository.applyAccountSnapshot(
+      projectId: 'snapshot-test',
+      snapshot: snapshot(),
+      initializedAtMs: 100,
+    );
+    const deletion = SyncV2CatalogEvent(
+      eventId: 'e18',
+      epoch: 3,
+      sequence: 18,
+      scope: 'materials',
+      entityId: 'lesson-1',
+      operation: 'delete',
+      payload: {'scope': 'materials', 'id': 'lesson-1', 'operation': 'delete'},
+    );
+    await repository.applySyncV2CatalogEvent(
+      projectId: 'snapshot-test',
+      event: deletion,
+      nowMs: 200,
+    );
+    expect(await repository.cloudCatalog(), isEmpty);
+    final localMaterial = await database
+        .customSelect(
+          "SELECT id FROM materials WHERE owner_id = ? AND id = 'lesson-1'",
+          variables: [Variable.withString(scope.ownerId)],
+        )
+        .getSingleOrNull();
+    expect(localMaterial, isNotNull);
+    expect((await store.read())?.catalogRevision, 18);
+
+    expect(
+      await repository.applySyncV2CatalogEvent(
+        projectId: 'snapshot-test',
+        event: deletion,
+        nowMs: 210,
+      ),
+      isNull,
+    );
+    await expectLater(
+      repository.applySyncV2CatalogEvent(
+        projectId: 'snapshot-test',
+        event: const SyncV2CatalogEvent(
+          eventId: 'e20',
+          epoch: 3,
+          sequence: 20,
+          scope: 'materials',
+          entityId: 'lesson-2',
+          operation: 'delete',
+          payload: {
+            'scope': 'materials',
+            'id': 'lesson-2',
+            'operation': 'delete',
+          },
+        ),
+        nowMs: 220,
+      ),
+      throwsA(isA<Exception>()),
+    );
+    expect((await store.read())?.catalogRevision, 18);
+  });
+
+  test(
+    'library materialDeleted upsert removes cloud catalog membership',
+    () async {
+      await repository.applyAccountSnapshot(
+        projectId: 'snapshot-test',
+        snapshot: snapshot(),
+        initializedAtMs: 100,
+      );
+      await repository.applySyncV2CatalogEvent(
+        projectId: 'snapshot-test',
+        event: const SyncV2CatalogEvent(
+          eventId: 'e18-library-delete',
+          epoch: 3,
+          sequence: 18,
+          scope: 'library',
+          entityId: 'lesson-1',
+          operation: 'upsert',
+          payload: {
+            'scope': 'library',
+            'entity': {
+              'field': 'materialDeleted',
+              'entityId': 'lesson-1',
+              'value': '1',
+              'revision': 18,
+              'opId': 'remote-delete-op',
+            },
+          },
+        ),
+        nowMs: 200,
+      );
+      expect(await repository.cloudCatalog(), isEmpty);
+      final localMaterial = await database
+          .customSelect(
+            "SELECT id FROM materials WHERE owner_id = ? AND id = 'lesson-1'",
+            variables: [Variable.withString(scope.ownerId)],
+          )
+          .getSingleOrNull();
+      expect(localMaterial, isNotNull);
+      expect((await store.read())?.catalogRevision, 18);
+    },
+  );
+}

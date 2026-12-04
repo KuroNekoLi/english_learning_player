@@ -13,6 +13,11 @@ import 'package:english_learning_player/features/library/data/sqlite_library_fol
 import 'package:english_learning_player/features/library/data/sqlite_library_changes.dart';
 import 'package:english_learning_player/features/library/material_repository.dart';
 import 'package:english_learning_player/features/sync/data/firebase_documents.dart';
+import 'package:english_learning_player/features/sync/data/firebase_account_snapshot_transport.dart';
+import 'package:english_learning_player/features/sync/data/firebase_sync_state_transport.dart';
+import 'package:english_learning_player/features/sync/data/firebase_sync_v2_catalog_transport.dart';
+import 'package:english_learning_player/features/sync/data/firebase_progress_snapshot_transport.dart';
+import 'package:english_learning_player/features/sync/data/sqlite_sync_v2_store.dart';
 import 'package:english_learning_player/features/sync/data/firebase_library_sync.dart';
 import 'package:english_learning_player/core/db/account_database_service.dart';
 import 'package:english_learning_player/core/db/account_scope.dart';
@@ -45,6 +50,121 @@ import 'package:flutter_test/flutter_test.dart';
 import '../../fakes/fake_cloud_sync.dart';
 
 void main() {
+  test('Firebase Emulator Runtime: missing snapshot is one GET and never falls back to full catalog reads', () async {
+    final endpoint = FirebaseEndpoint(
+      project: 'demo-english-learning-player',
+      bucket: 'demo-english-learning-player.appspot.com',
+      apiKey: 'fake-api-key',
+      emulatorHost: '127.0.0.1',
+    );
+    final http = _RecordingFirebaseHttp();
+    addTearDown(http.close);
+    final session = FirebaseAccountSession(endpoint, http);
+    final credential = ProviderIdToken(
+      jsonEncode({
+        'sub': 'snapshot-not-ready-${DateTime.now().microsecondsSinceEpoch}',
+        'email': 'snapshot-not-ready@example.test',
+        'email_verified': true,
+      }),
+    );
+    final uid = (await session.signInWithProvider(
+      SocialProvider.google,
+      () async => credential,
+    ))!;
+    final scope = AccountScope(uid);
+    final database = LocalDatabase(NativeDatabase.memory());
+    addTearDown(database.close);
+    final repository = SqliteMaterialRepository(
+      scope: scope,
+      database: database,
+    );
+    final consent = FakeSyncConsentProvider();
+    final transport = FirebaseMaterialTransport(endpoint, session, http);
+    final supportDirectory = await Directory.systemTemp.createTemp(
+      'elp-snapshot-runtime-',
+    );
+    final files = AccountDatabaseService(supportDirectory: supportDirectory);
+    addTearDown(() => supportDirectory.delete(recursive: true));
+    final progress = SqliteProgressRepository(scope: scope, db: database);
+    final runtime = FirebaseSyncRuntime(
+      uid: uid,
+      scopeId: uid,
+      isReadOnly: true,
+      hasDueMedia: (_) async => false,
+      transport: transport,
+      downloader: CloudMaterialDownloadService(
+        scope: scope,
+        identityProvider: session,
+        consentProvider: consent,
+        transport: transport,
+        repository: repository,
+        mediaStore: AppMediaStore(storage: files, scope: scope),
+      ),
+      consent: consent,
+      repository: repository,
+      subtitles: FirebaseSubtitleSync(
+        uid: uid,
+        localOwnerUid: uid,
+        documents: transport.documents,
+        objects: transport.objects,
+        repository: repository,
+        consent: consent,
+      ),
+      progress: progress,
+      progressTransport: null,
+      progressCoordinator: null,
+      accountSnapshotTransport: FirestoreAccountSnapshotTransport(
+        documents: transport.documents,
+        session: session,
+      ),
+      syncStateTransport: FirebaseSyncStateTransport(transport.documents),
+      syncV2Store: SqliteSyncV2Store(
+        database: database,
+        scope: scope,
+        projectId: endpoint.project,
+      ),
+      syncV2CatalogTransport: FirebaseSyncV2CatalogTransport(
+        transport.documents,
+      ),
+      progressSnapshotTransport: FirebaseProgressSnapshotTransport(
+        documents: transport.documents,
+        session: session,
+      ),
+    );
+
+    http.reset();
+    await expectLater(
+      runtime.refresh(triggerSource: 'startup'),
+      throwsA(
+        isA<SyncFailure>().having(
+          (error) => error.code,
+          'code',
+          'account_snapshot_not_ready',
+        ),
+      ),
+    );
+    expect(http.requests, hasLength(1));
+    expect(http.requests.single.$1, 'GET');
+    expect(
+      http.requests.single.$2.path,
+      endsWith('/users/$uid/snapshots/catalog'),
+    );
+    expect(
+      http.requests.any((request) => request.$2.path.endsWith(':runQuery')),
+      isFalse,
+    );
+    expect(
+      http.requests.any(
+        (request) => request.$2.host == 'firebasestorage.googleapis.com',
+      ),
+      isFalse,
+    );
+    final cursor = await database
+        .customSelect('SELECT * FROM sync_v2_account_state')
+        .get();
+    expect(cursor, isEmpty);
+  }, skip: Platform.environment['ELP_RUN_FIREBASE_TEST'] != '1');
+
   test('Firebase emulator: word bank converges across devices and preserves a removal', () async {
     final endpoint = FirebaseEndpoint(
       project: 'demo-english-learning-player',
@@ -794,6 +914,39 @@ void main() {
       );
       expect(await phoneProgress.unresolvedCandidates(materialId), isEmpty);
 
+      // Playback can create a checkpoint before this device finishes
+      // publishing the corresponding material document. Progress is owned by
+      // the account and must not fail just because catalog publication lags.
+      const pendingMaterialId = 'material-not-published-yet';
+      await _insertLocalProgressMaterialFixture(
+        senderDb,
+        ownerId: uid,
+        materialId: pendingMaterialId,
+        nowMs: now.millisecondsSinceEpoch,
+      );
+      await macProgress.recordCheckpoint(
+        stream: (
+          ownerId: uid,
+          materialId: pendingMaterialId,
+          deviceId: 'mac',
+          sessionId: 'pending-material-session',
+        ),
+        positionMs: 900,
+        state: CheckpointState.paused,
+        nowMs: now.millisecondsSinceEpoch,
+      );
+      expect(
+        await syncProgress(macProgress, sender, macTransport),
+        ProgressSyncRunResult.committed,
+      );
+      expect(
+        (await macTransport.canonical(
+          uid,
+          pendingMaterialId,
+        ))?.checkpoint.positionMs,
+        900,
+      );
+
       final previousTracks = await receiverRepository.listSubtitleTracks(
         materialId,
       );
@@ -1018,6 +1171,32 @@ void main() {
   }, skip: Platform.environment['ELP_RUN_FIREBASE_TEST'] != '1');
 }
 
+Future<void> _insertLocalProgressMaterialFixture(
+  LocalDatabase db, {
+  required String ownerId,
+  required String materialId,
+  required int nowMs,
+}) async {
+  final assetId = 'asset-$materialId';
+  final sha256 = 'a' * 64;
+  await db.customStatement(
+    '''
+    INSERT INTO media_assets
+      (owner_id, id, sha256, byte_length, media_type, relative_path, created_at_ms)
+    VALUES (?, ?, ?, 1, 'audio/mp4', ?, ?)
+    ''',
+    [ownerId, assetId, sha256, 'fixture/$assetId.m4a', nowMs],
+  );
+  await db.customStatement(
+    '''
+    INSERT INTO materials
+      (owner_id, id, audio_asset_id, title, source_file_name, status, created_at_ms)
+    VALUES (?, ?, ?, ?, ?, 'localReady', ?)
+    ''',
+    [ownerId, materialId, assetId, 'Pending catalog publication', null, nowMs],
+  );
+}
+
 Future<void> _insertBackfillSubtitleFixture(LocalDatabase db) async {
   const owner = 'local-default';
   await db.customStatement(
@@ -1083,4 +1262,40 @@ Future<void> _insertBackfillSubtitleFixture(LocalDatabase db) async {
       [owner, cue.track, cue.id, index, index, cue.start, cue.end, cue.text],
     );
   }
+}
+
+final class _RecordingFirebaseHttp extends FirebaseHttp {
+  _RecordingFirebaseHttp() : super.platform();
+
+  final FirebaseHttp _inner = FirebaseHttp();
+  final requests = <(String, Uri)>[];
+
+  void reset() => requests.clear();
+
+  @override
+  Future<FirebaseResponse> send(
+    String method,
+    Uri uri, {
+    Future<String> Function()? authorization,
+    String? contentType,
+    Map<String, String> headers = const {},
+    List<int>? bytes,
+    Stream<List<int>>? body,
+    int? length,
+  }) async {
+    requests.add((method, uri));
+    return _inner.send(
+      method,
+      uri,
+      authorization: authorization,
+      contentType: contentType,
+      headers: headers,
+      bytes: bytes,
+      body: body,
+      length: length,
+    );
+  }
+
+  @override
+  void close() => _inner.close();
 }

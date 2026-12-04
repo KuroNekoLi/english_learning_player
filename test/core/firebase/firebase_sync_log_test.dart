@@ -1,12 +1,40 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:english_learning_player/core/firebase/firebase_sync_log.dart';
+import 'package:english_learning_player/core/firebase/firebase_http.dart';
 
 void main() {
   group('FirebaseSyncLog request diagnostics', () {
+    test('extracts only a safe Firebase service error enum', () {
+      expect(
+        safeFirebaseServiceErrorCode(
+          utf8.encode(
+            jsonEncode({
+              'error': {
+                'status': 'INVALID_ARGUMENT',
+                'message': 'private account detail',
+              },
+            }),
+          ),
+        ),
+        'INVALID_ARGUMENT',
+      );
+      expect(
+        safeFirebaseServiceErrorCode(
+          utf8.encode(
+            jsonEncode({
+              'error': {'status': 'private-account-detail'},
+            }),
+          ),
+        ),
+        isNull,
+      );
+    });
+
     test('classifies Firestore document collections separately', () {
       final cases = {
         '/v1/projects/p/databases/(default)/documents/users/u/materials':
@@ -157,5 +185,28 @@ void main() {
         expect(messages.join('\n'), contains('writeRequests=0'));
       },
     );
+
+    test('reports a successful partial run when a request failed', () async {
+      final messages = <String>[];
+      final previousDebugPrint = debugPrint;
+      debugPrint = (message, {wrapWidth}) {
+        if (message != null) messages.add(message);
+      };
+      addTearDown(() => debugPrint = previousDebugPrint);
+
+      await FirebaseSyncLog.run('automatic', () async {
+        final trace = FirebaseSyncLog.request(
+          'POST',
+          Uri.https('us-central1-project.cloudfunctions.net', '/progress'),
+          bytes: const [1],
+        );
+        trace.headers(400);
+      });
+
+      expect(
+        messages.singleWhere((line) => line.contains('ELP_SYNC_RUN finish')),
+        contains('result=partial'),
+      );
+    });
   });
 }

@@ -24,6 +24,7 @@ import '../library/library_dependencies.dart';
 import '../library/library_view_model.dart';
 import '../library/material_repository.dart';
 import '../progress/progress_dependencies.dart';
+import '../sync/firebase_sync_dependencies.dart';
 import '../subtitles/domain/subtitle_models.dart';
 import '../subtitles/services/subtitle_import_service.dart';
 import '../subtitles/subtitle_dependencies.dart';
@@ -326,6 +327,8 @@ final class PlayerViewModel extends Notifier<PlayerViewState> {
           material: material,
           isCurrent: () => _isCurrent(generation),
           onPlayback: _updatePlayback,
+          onPriorityCheckpoint: () =>
+              _flushProgressToCloud(scope.ownerId, scope.cloudUid),
         ),
       );
       if (!_isCurrent(generation)) return;
@@ -938,6 +941,10 @@ final class PlayerViewModel extends Notifier<PlayerViewState> {
         material: resume.material,
         isCurrent: () => _isCurrent(resume.generation),
         onPlayback: _updatePlayback,
+        onPriorityCheckpoint: () {
+          final scope = ref.read(accountScopeProvider);
+          return _flushProgressToCloud(scope.ownerId, scope.cloudUid);
+        },
       );
       if (!_isCurrent(resume.generation)) return;
       state = state.copyWith(
@@ -1372,6 +1379,22 @@ final class PlayerViewModel extends Notifier<PlayerViewState> {
       if (_isCurrent(generation)) {
         state = state.copyWith(errorMessage: '播放操作失敗，請重試。');
       }
+    }
+  }
+
+  Future<void> _flushProgressToCloud(String ownerId, String cloudUid) async {
+    if (!ref.mounted) return;
+    try {
+      final runtime = await ref.read(firebaseSyncRuntimeProvider.future);
+      if (!ref.mounted ||
+          runtime == null ||
+          runtime.scopeId != ownerId ||
+          runtime.uid != cloudUid) {
+        return;
+      }
+      await runtime.syncProgress(force: true);
+    } catch (_) {
+      // The durable local progress outbox remains queued for the next poll.
     }
   }
 

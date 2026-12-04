@@ -5,34 +5,78 @@ const { getFirestore, FieldValue } = require('firebase-admin/firestore');
 const { getStorage } = require('firebase-admin/storage');
 const { onCall, HttpsError } = require('firebase-functions/v2/https');
 const { onDocumentWritten } = require('firebase-functions/v2/firestore');
-const { defineString } = require('firebase-functions/params');
+const { defineBoolean, defineString } = require('firebase-functions/params');
 const { isReadOnlyLogin, isGoogleOwner, readerEmail } = require('./access.cjs');
 const { createMediaPlaybackHandler, verifiedMediaPath } = require('./media-playback.cjs');
 const { createJournalWriter } = require('./sync-delta.cjs');
+const { createCatalogProjector } = require('./catalog-projector.cjs');
+const { createProgressSnapshotProjector } = require('./progress-snapshot.cjs');
 
 initializeApp();
 
 const deltaWriter = createJournalWriter({ db: getFirestore(), FieldValue });
+const catalogProjector = createCatalogProjector({ db: getFirestore(), FieldValue });
+const accountSnapshotEnabled = defineBoolean('ELP_ACCOUNT_SNAPSHOT_ENABLED', { default: false });
+const progressSnapshotProjector = createProgressSnapshotProjector({ db: getFirestore(), FieldValue });
+const progressSnapshotEnabled = defineBoolean('ELP_PROGRESS_SNAPSHOT_ENABLED', { default: false });
 const deltaRegion = process.env.ELP_PROGRESS_REGION || 'us-central1';
+
+function catalogMutation(event, scope, id) {
+  const before = event.data?.before;
+  const after = event.data?.after;
+  if (!before || !after) throw new Error('Missing catalog source snapshots.');
+  const source = after.exists ? after : before;
+  return {
+    scope,
+    id,
+    operation: after.exists ? 'upsert' : 'delete',
+    entity: source.data(),
+  };
+}
+
+async function projectCatalogWhenEnabled(event, scope, id) {
+  if (!accountSnapshotEnabled.value()) return null;
+  return catalogProjector(event, catalogMutation(event, scope, id));
+}
 
 exports.journalMaterialChange = onDocumentWritten({
   document: 'users/{uid}/materials/{materialId}', region: deltaRegion, retry: true,
 }, (event) => deltaWriter(event, 'materials', event.params.materialId, event.params.materialId));
+exports.projectCatalogMaterialChange = onDocumentWritten({
+  document: 'users/{uid}/materials/{materialId}', region: deltaRegion, retry: true,
+}, (event) => projectCatalogWhenEnabled(event, 'materials', event.params.materialId));
 exports.journalSubtitleChange = onDocumentWritten({
   document: 'users/{uid}/materials/{materialId}/subtitleTracks/{language}', region: deltaRegion, retry: true,
 }, (event) => deltaWriter(event, 'subtitles', `${event.params.materialId}:${event.params.language}`, event.params.materialId));
+exports.projectCatalogSubtitleChange = onDocumentWritten({
+  document: 'users/{uid}/materials/{materialId}/subtitleTracks/{language}', region: deltaRegion, retry: true,
+}, (event) => projectCatalogWhenEnabled(event, 'subtitles', `${event.params.materialId}:${event.params.language}`));
 exports.journalLearningChange = onDocumentWritten({
   document: 'users/{uid}/materials/{materialId}/learningDocuments/{documentId}', region: deltaRegion, retry: true,
 }, (event) => deltaWriter(event, 'learning', `${event.params.materialId}:${event.params.documentId}`, event.params.materialId));
+exports.projectCatalogLearningChange = onDocumentWritten({
+  document: 'users/{uid}/materials/{materialId}/learningDocuments/{documentId}', region: deltaRegion, retry: true,
+}, (event) => event.params.documentId === 'current'
+  ? projectCatalogWhenEnabled(event, 'learning', `${event.params.materialId}:current`)
+  : null);
 exports.journalStandaloneSubtitleChange = onDocumentWritten({
   document: 'users/{uid}/standaloneSubtitleFiles/{fileId}', region: deltaRegion, retry: true,
 }, (event) => deltaWriter(event, 'standaloneSubtitles', event.params.fileId));
+exports.projectCatalogStandaloneSubtitleChange = onDocumentWritten({
+  document: 'users/{uid}/standaloneSubtitleFiles/{fileId}', region: deltaRegion, retry: true,
+}, (event) => projectCatalogWhenEnabled(event, 'standaloneSubtitles', event.params.fileId));
 exports.journalLibraryChange = onDocumentWritten({
   document: 'users/{uid}/libraryChanges/{changeId}', region: deltaRegion, retry: true,
 }, (event) => deltaWriter(event, 'library', event.params.changeId));
+exports.projectCatalogLibraryChange = onDocumentWritten({
+  document: 'users/{uid}/libraryChanges/{changeId}', region: deltaRegion, retry: true,
+}, (event) => projectCatalogWhenEnabled(event, 'library', event.params.changeId));
 exports.journalProgressChange = onDocumentWritten({
   document: 'users/{uid}/progress/{materialId}', region: deltaRegion, retry: true,
 }, (event) => deltaWriter(event, 'progress', event.params.materialId, event.params.materialId));
+exports.projectProgressSparseSnapshot = onDocumentWritten({
+  document: 'users/{uid}/progress/{materialId}', region: deltaRegion, retry: true,
+}, (event) => progressSnapshotEnabled.value() ? progressSnapshotProjector(event) : null);
 exports.journalWordBankChange = onDocumentWritten({
   document: 'users/{uid}/wordBank/{word}', region: deltaRegion, retry: true,
 }, (event) => deltaWriter(event, 'wordBank', event.params.word));
@@ -125,7 +169,6 @@ exports.syncProgress = onCall({
   const { opId, payloadHash } = request.data;
   const db = getFirestore();
   const user = db.collection('users').doc(uid);
-  const material = user.collection('materials').doc(checkpoint.materialId);
   const canonical = user.collection('progress').doc(checkpoint.materialId);
   const receipt = user.collection('progressReceipts').doc(opId);
   const streamId = hash(JSON.stringify([checkpoint.deviceId, checkpoint.sessionId]));
@@ -140,9 +183,6 @@ exports.syncProgress = onCall({
         throw new HttpsError('invalid-argument', 'Operation ID was already used.');
       }
       return previous.result;
-    }
-    if (!(await tx.get(material)).exists) {
-      throw new HttpsError('failed-precondition', 'Publish the material first.');
     }
     const current = (await tx.get(canonical)).data();
     const highWater = (await tx.get(stream)).data()?.sequence ?? 0;

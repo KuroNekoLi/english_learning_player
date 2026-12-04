@@ -1,5 +1,6 @@
 import '../../../core/sync/progress_policy.dart';
 import '../domain/progress_models.dart';
+import '../../sync/domain/progress_snapshot.dart';
 
 final class PendingProgressOperation {
   const PendingProgressOperation({
@@ -65,4 +66,13 @@ abstract interface class ProgressRepository {
   Future<void> waitForAuthentication(String opId, DateTime now);
   Future<void> resumeAuthenticated(DateTime now);
   Future<void> retryNeedsAttention(String opId, DateTime now);
+}
+
+abstract interface class SparseProgressSnapshotImporter {
+  Future<void> applySparseProgressSnapshot({
+    required String projectId,
+    required int epoch,
+    required SparseProgressSnapshot snapshot,
+    required int nowMs,
+  });
 }

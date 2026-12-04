@@ -21,6 +21,22 @@ service cloud.firestore {
       return isOwner(uid) && !isReadOnlyReader();
     }
 
+    match /users/{uid}/snapshots/{snapshotId} {
+      allow get: if canReadOwner(uid);
+      allow list, write: if false;
+    }
+
+    match /users/{uid}/syncV2/state {
+      allow get: if canReadOwner(uid);
+      allow list, write: if false;
+    }
+
+    match /users/{uid}/syncV2/{journal}/{nested=**} {
+      allow read: if canReadOwner(uid)
+        && journal in ['catalogEvents', 'progressEvents', 'wordBankEvents', 'wordContextEvents'];
+      allow write: if false;
+    }
+
     function validAsset(uid, assetId) {
       let data = request.resource.data;
       return data.keys().hasOnly([
@@ -48,7 +64,7 @@ service cloud.firestore {
       return data.keys().hasOnly([
           'schemaVersion', 'ownerId', 'materialId', 'title', 'audioAssetId',
           'assetSha256', 'byteLength', 'mediaType', 'storagePath', 'opId',
-          'payloadHash', 'status'
+          'payloadHash', 'status', 'sourceFileName'
         ])
         && data.keys().hasAll([
           'schemaVersion', 'ownerId', 'materialId', 'title', 'audioAssetId',
@@ -59,6 +75,9 @@ service cloud.firestore {
         && data.ownerId == uid
         && data.materialId == materialId
         && data.title is string && data.title.size() > 0 && data.title.size() <= 500
+        && (data.get('sourceFileName', null) == null
+          || (data.sourceFileName is string && data.sourceFileName.size() > 0
+            && data.sourceFileName.size() <= 1024))
         && data.audioAssetId is string && data.audioAssetId.size() > 0
         && data.assetSha256 is string && data.assetSha256.matches('^[a-f0-9]{64}$')
         && data.byteLength is int && data.byteLength > 0

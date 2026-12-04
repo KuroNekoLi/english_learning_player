@@ -2156,6 +2156,7 @@ final class _FakeMaterialRepository implements MaterialRepository {
     required StoredAudioAsset asset,
     required String sourceKey,
     required String title,
+    String? sourceFileName,
     required String materialId,
     required DateTime createdAt,
   }) => throw UnsupportedError('Not needed in bookmark playback test.');

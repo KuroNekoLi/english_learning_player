@@ -7,6 +7,7 @@ import '../../../core/db/account_scope.dart';
 import '../../../core/db/local_database.dart';
 import '../../../core/sync/progress_policy.dart';
 import '../../../core/sync/sync_contracts.dart';
+import '../../sync/domain/progress_snapshot.dart';
 import '../domain/progress_models.dart';
 import 'progress_repository.dart';
 import 'progress_payload_codec.dart';
@@ -14,7 +15,8 @@ import 'sqlite_progress_positions.dart';
 import 'sqlite_playback_resume_state.dart';
 import 'sqlite_progress_queue.dart';
 
-final class SqliteProgressRepository implements ProgressRepository {
+final class SqliteProgressRepository
+    implements ProgressRepository, SparseProgressSnapshotImporter {
   SqliteProgressRepository({required this._scope, required this._db});
 
   final AccountScope _scope;
@@ -104,7 +106,15 @@ final class SqliteProgressRepository implements ProgressRepository {
         baseRevision: baseRevision,
       );
       final payload = encodeProgressCheckpoint(checkpoint);
-      await _insertOutbox(stream, payload, nowMs, operation: 'writeProgress');
+      final queuedSame = await _hasEquivalentQueuedProgress(stream, checkpoint);
+      final canonical = await _positions.canonical(stream.materialId);
+      final alreadyCanonical =
+          canonical != null &&
+          canonical.checkpoint.positionMs == checkpoint.positionMs &&
+          canonical.checkpoint.state == checkpoint.state;
+      if (!queuedSame && !alreadyCanonical) {
+        await _insertOutbox(stream, payload, nowMs, operation: 'writeProgress');
+      }
       await _resume.recordLocal(checkpoint, nowMs);
       await _db.customStatement(
         '''
@@ -157,6 +167,107 @@ final class SqliteProgressRepository implements ProgressRepository {
       if (current != null && current.revision >= revision) return;
       await _positions.upsertCanonical(checkpoint, revision, nowMs);
       await _resume.applyRemoteCanonical(checkpoint, revision, nowMs);
+    });
+  }
+
+  @override
+  Future<void> applySparseProgressSnapshot({
+    required String projectId,
+    required int epoch,
+    required SparseProgressSnapshot snapshot,
+    required int nowMs,
+  }) async {
+    if (projectId.isEmpty || epoch != snapshot.epoch || nowMs <= 0) {
+      throw ArgumentError('Invalid sparse progress snapshot scope.');
+    }
+    await _db.transaction(() async {
+      final state = await _db
+          .customSelect(
+            '''
+        SELECT epoch, progress_revision FROM sync_v2_account_state
+        WHERE project_id = ? AND local_uid = ? AND cloud_owner_uid = ?
+        ''',
+            variables: [
+              Variable.withString(projectId),
+              Variable.withString(_scope.ownerId),
+              Variable.withString(_scope.cloudUid),
+            ],
+          )
+          .getSingleOrNull();
+      if (state == null || state.read<int>('epoch') != epoch) {
+        throw const SyncFailure(
+          SyncFailureKind.transient,
+          'sync_v2_epoch_changed',
+        );
+      }
+      final localRevision = state.read<int>('progress_revision');
+      if (snapshot.revision < localRevision) {
+        throw const SyncFailure(
+          SyncFailureKind.transient,
+          'progress_snapshot_stale',
+        );
+      }
+      final present = <String>{};
+      for (final entry in snapshot.entries) {
+        final source = entry.checkpoint;
+        if (source.stream.ownerId != _scope.cloudUid) {
+          throw const SyncFailure(
+            SyncFailureKind.invalidData,
+            'invalid_progress_snapshot',
+          );
+        }
+        present.add(source.stream.materialId);
+        final checkpoint = ProgressCheckpoint(
+          stream: (
+            ownerId: _scope.ownerId,
+            materialId: source.stream.materialId,
+            deviceId: source.stream.deviceId,
+            sessionId: source.stream.sessionId,
+          ),
+          positionMs: source.positionMs,
+          state: source.state,
+          sequence: source.sequence,
+          baseRevision: source.baseRevision,
+        );
+        final current = await canonical(source.stream.materialId);
+        if (current != null && current.revision >= entry.revision) continue;
+        await _positions.upsertCanonical(checkpoint, entry.revision, nowMs);
+        await _resume.applyRemoteCanonical(checkpoint, entry.revision, nowMs);
+      }
+      final existing = await _db
+          .customSelect(
+            'SELECT material_id FROM playback_progress WHERE owner_id = ?',
+            variables: [Variable.withString(_scope.ownerId)],
+          )
+          .get();
+      for (final row in existing) {
+        final materialId = row.read<String>('material_id');
+        if (present.contains(materialId)) continue;
+        await _db.customStatement(
+          'DELETE FROM playback_progress WHERE owner_id = ? AND material_id = ?',
+          [_scope.ownerId, materialId],
+        );
+        await _db.customStatement(
+          '''DELETE FROM playback_resume_state
+             WHERE owner_id = ? AND material_id = ? AND sync_state = 'synced' ''',
+          [_scope.ownerId, materialId],
+        );
+      }
+      await _db.customStatement(
+        '''
+        UPDATE sync_v2_account_state SET progress_revision = ?
+        WHERE project_id = ? AND local_uid = ? AND cloud_owner_uid = ?
+          AND epoch = ? AND progress_revision = ?
+        ''',
+        [
+          snapshot.revision,
+          projectId,
+          _scope.ownerId,
+          _scope.cloudUid,
+          epoch,
+          localRevision,
+        ],
+      );
     });
   }
 
@@ -408,6 +519,53 @@ final class SqliteProgressRepository implements ProgressRepository {
     int nowMs, {
     required String operation,
   }) async {
+    if (operation == 'writeProgress') {
+      final queued = await _db
+          .customSelect(
+            '''SELECT op_id, payload_json FROM sync_outbox
+        WHERE owner_id = ? AND entity_type = 'progress' AND entity_id = ?
+          AND operation = 'writeProgress' AND state = 'queued'
+        ORDER BY created_at_ms, op_id''',
+            variables: [
+              Variable.withString(stream.ownerId),
+              Variable.withString(stream.materialId),
+            ],
+          )
+          .get();
+      final sameStream = queued
+          .where((row) {
+            final previous = jsonDecode(
+              row.read<String>('payload_json'),
+            ) as Map<String, dynamic>;
+            return previous['deviceId'] == stream.deviceId &&
+                previous['sessionId'] == stream.sessionId;
+          })
+          .toList(growable: false);
+      if (sameStream.isNotEmpty) {
+        final opId = sameStream.first.read<String>('op_id');
+        await _db.customStatement(
+          '''UPDATE sync_outbox SET payload_json = ?, payload_hash = ?, attempts = 0,
+            next_retry_at_ms = ?, state = 'queued', lease_until_ms = NULL,
+            last_error = NULL, updated_at_ms = ?
+            WHERE owner_id = ? AND op_id = ?''',
+          [
+            payload,
+            hashProgressPayload(payload),
+            nowMs,
+            nowMs,
+            stream.ownerId,
+            opId,
+          ],
+        );
+        for (final duplicate in sameStream.skip(1)) {
+          await _db.customStatement(
+            'DELETE FROM sync_outbox WHERE owner_id = ? AND op_id = ? AND state = \'queued\'',
+            [stream.ownerId, duplicate.read<String>('op_id')],
+          );
+        }
+        return;
+      }
+    }
     await _db.customStatement(
       '''INSERT INTO sync_outbox
       (owner_id, op_id, entity_type, entity_id, operation, payload_version,
@@ -425,6 +583,32 @@ final class SqliteProgressRepository implements ProgressRepository {
         nowMs,
       ],
     );
+  }
+
+  Future<bool> _hasEquivalentQueuedProgress(
+    ProgressStream stream,
+    ProgressCheckpoint checkpoint,
+  ) async {
+    final rows = await _db
+        .customSelect(
+          '''SELECT payload_json FROM sync_outbox
+      WHERE owner_id = ? AND entity_type = 'progress' AND entity_id = ?
+        AND operation = 'writeProgress' AND state = 'queued'
+      ORDER BY created_at_ms DESC LIMIT 1''',
+          variables: [
+            Variable.withString(stream.ownerId),
+            Variable.withString(stream.materialId),
+          ],
+        )
+        .get();
+    if (rows.isEmpty) return false;
+    final previous = jsonDecode(
+      rows.single.read<String>('payload_json'),
+    ) as Map<String, dynamic>;
+    return previous['deviceId'] == stream.deviceId &&
+        previous['sessionId'] == stream.sessionId &&
+        previous['positionMs'] == checkpoint.positionMs &&
+        previous['state'] == checkpoint.state.name;
   }
 
   void _checkOwner(String ownerId) {

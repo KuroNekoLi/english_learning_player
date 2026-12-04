@@ -327,7 +327,7 @@ void main() {
           .customSelect('PRAGMA user_version')
           .getSingle();
       expect(rows.single.read<String>('op_id'), 'op');
-      expect(version.read<int>('user_version'), 27);
+      expect(version.read<int>('user_version'), 29);
       await upgraded.customSelect('SELECT * FROM sync_delta_cursor').get();
       await upgraded.customSelect('SELECT * FROM sync_delta_inbox').get();
       await upgraded.customSelect('SELECT * FROM sync_delta_state').get();

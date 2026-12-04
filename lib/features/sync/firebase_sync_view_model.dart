@@ -209,13 +209,22 @@ final class FirebaseSyncViewModel extends Notifier<FirebaseSyncViewState> {
           refreshCatalog &&
           current.wordBank != null &&
           await current.requiresWordBankFullRefresh();
+      final wordBankHighWater = refreshWordBank
+          ? await current.captureWordBankHighWater()
+          : null;
       final wordBankIssue = await _syncWordBank(
         current,
         refresh: refreshWordBank,
       );
       if (!await _canPresent(current) || !_currentPass(owner, pass)) return;
       if (refreshWordBank && wordBankIssue == null) {
-        await current.markWordBankFullRefreshSuccessful();
+        await current.markWordBankFullRefreshSuccessful(
+          highWater: wordBankHighWater!,
+        );
+      } else if (refreshWordBank) {
+        await current.markWordBankFullRefreshFailed(
+          highWater: wordBankHighWater!,
+        );
       }
       if (wordBankIssue != null && !state.busy) {
         state = state.copyWith(
@@ -388,10 +397,25 @@ final class FirebaseSyncViewModel extends Notifier<FirebaseSyncViewState> {
           await _observeQueue(current, owner, pass);
           if (!await _canPresent(current) || !_currentPass(owner, pass)) return;
           _phase(owner, pass, SyncPhase.wordBank);
-          final wordBankIssue = await _syncWordBank(current, refresh: true);
+          final refreshWordBank =
+              current.wordBank != null &&
+              await current.requiresWordBankFullRefresh();
+          final wordBankHighWater = refreshWordBank
+              ? await current.captureWordBankHighWater()
+              : null;
+          final wordBankIssue = await _syncWordBank(
+            current,
+            refresh: refreshWordBank,
+          );
           if (!await _canPresent(current) || !_currentPass(owner, pass)) return;
-          if (wordBankIssue == null && current.wordBank != null) {
-            await current.markWordBankFullRefreshSuccessful();
+          if (wordBankIssue == null && refreshWordBank) {
+            await current.markWordBankFullRefreshSuccessful(
+              highWater: wordBankHighWater!,
+            );
+          } else if (refreshWordBank) {
+            await current.markWordBankFullRefreshFailed(
+              highWater: wordBankHighWater!,
+            );
           }
           _phase(owner, pass, SyncPhase.media);
           var result = await current.sync(
@@ -409,7 +433,7 @@ final class FirebaseSyncViewModel extends Notifier<FirebaseSyncViewState> {
           if (result == SyncRunResult.idle) {
             resultPhase = SyncPhase.progress;
             _phase(owner, pass, resultPhase);
-            result = await current.syncProgress();
+            result = await current.syncProgress(force: true);
           }
           if (!await _canPresent(current) || !_currentPass(owner, pass)) return;
           ref.invalidate(libraryViewModelProvider);

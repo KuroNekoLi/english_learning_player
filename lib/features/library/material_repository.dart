@@ -14,6 +14,7 @@ final class LearningMaterial {
     required this.id,
     required this.ownerId,
     required this.title,
+    this.sourceFileName,
     required this.audioAssetId,
     required this.status,
     required this.createdAt,
@@ -30,6 +31,7 @@ final class LearningMaterial {
   final String id;
   final String ownerId;
   final String title;
+  final String? sourceFileName;
   final String audioAssetId;
   final MaterialStatus status;
   final DateTime createdAt;
@@ -72,6 +74,7 @@ abstract interface class MaterialRepository {
     required StoredAudioAsset asset,
     required String sourceKey,
     required String title,
+    String? sourceFileName,
     required String materialId,
     required DateTime createdAt,
   });

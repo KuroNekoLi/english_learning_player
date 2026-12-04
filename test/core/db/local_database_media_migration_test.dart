@@ -13,6 +13,60 @@ import 'package:flutter_test/flutter_test.dart';
 void main() {
   driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
 
+  test('schema v27 adds source filename without losing materials', () async {
+    final root = await Directory.systemTemp.createTemp('elp-source-name-v27-');
+    addTearDown(() => root.delete(recursive: true));
+    final scope = AccountScope('source-name-v27-owner');
+    final storage = AccountDatabaseService(supportDirectory: root);
+    var database = await storage.open(scope);
+    var repository = SqliteMaterialRepository(scope: scope, database: database);
+    final previous =
+        (await AudioImportService(
+              repository: repository,
+              mediaStore: AppMediaStore(storage: storage, scope: scope),
+            ).importAudio(
+              AudioImportSource(
+                sourceKey: 'pre-v28-source',
+                name: 'original-name.m4a',
+                openRead: () => Stream.value([1, 2, 3]),
+              ),
+            ))
+            .material;
+    await database.customStatement(
+      'ALTER TABLE materials DROP COLUMN source_file_name',
+    );
+    await database.customStatement('PRAGMA user_version = 27');
+    await repository.close();
+
+    database = await storage.open(scope);
+    repository = SqliteMaterialRepository(scope: scope, database: database);
+    addTearDown(repository.close);
+    final migrated = (await repository.listMaterials()).single;
+    expect(migrated.id, previous.id);
+    expect(migrated.title, 'original-name');
+    expect(migrated.sourceFileName, isNull);
+
+    final added =
+        (await AudioImportService(
+              repository: repository,
+              mediaStore: AppMediaStore(storage: storage, scope: scope),
+            ).importAudio(
+              AudioImportSource(
+                sourceKey: 'post-v28-source',
+                name: 'new-original.m4a',
+                openRead: () => Stream.value([4, 5, 6]),
+              ),
+            ))
+            .material;
+    expect(added.sourceFileName, 'new-original.m4a');
+    expect(
+      (await repository.listMaterials())
+          .singleWhere((m) => m.id == added.id)
+          .sourceFileName,
+      'new-original.m4a',
+    );
+  });
+
   test(
     'schema v20 adds persistent media duration without losing materials',
     () async {

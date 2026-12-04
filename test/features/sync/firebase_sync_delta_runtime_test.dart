@@ -8,14 +8,24 @@ import 'package:english_learning_player/core/files/media_store.dart';
 import 'package:english_learning_player/core/firebase/firebase_endpoint.dart';
 import 'package:english_learning_player/core/sync/sync_contracts.dart';
 import 'package:english_learning_player/core/sync/sync_delta_event.dart';
+import 'package:english_learning_player/core/sync/progress_policy.dart';
 import 'package:english_learning_player/features/auth/data/firebase_identity_session.dart';
 import 'package:english_learning_player/features/library/data/sqlite_material_repository.dart';
 import 'package:english_learning_player/features/library/material_repository.dart';
 import 'package:english_learning_player/features/progress/data/progress_repository.dart';
+import 'package:english_learning_player/features/progress/data/sqlite_progress_repository.dart';
+import 'package:english_learning_player/features/progress/services/progress_sync_coordinator.dart';
+import 'package:english_learning_player/features/progress/domain/progress_models.dart';
 import 'package:english_learning_player/features/sync/data/firebase_material_transport.dart';
 import 'package:english_learning_player/features/sync/data/firebase_subtitle_sync.dart';
+import 'package:english_learning_player/features/sync/data/firebase_sync_state_transport.dart';
+import 'package:english_learning_player/features/sync/data/firebase_sync_v2_catalog_transport.dart';
+import 'package:english_learning_player/features/sync/data/firebase_progress_snapshot_transport.dart';
 import 'package:english_learning_player/features/sync/data/sqlite_sync_delta_store.dart';
+import 'package:english_learning_player/features/sync/data/sqlite_sync_v2_store.dart';
+import 'package:english_learning_player/features/sync/domain/account_snapshot.dart';
 import 'package:english_learning_player/features/sync/services/cloud_material_download_service.dart';
+import 'package:english_learning_player/features/sync/services/cloud_sync_coordinator.dart';
 import 'package:english_learning_player/features/sync/services/firebase_sync_runtime.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -107,6 +117,188 @@ void main() {
 
   tearDown(() async => database.close());
 
+  test('snapshot bootstrap avoids legacy reads and ten idle polls each issue one Sync State GET', () async {
+    final account = AccountScope(localUid, cloudUid: ownerUid);
+    final v2Store = SqliteSyncV2Store(
+      database: database,
+      scope: account,
+      projectId: project,
+    );
+    final snapshotTransport = _SnapshotTransport()..fail = true;
+    final v2Runtime = FirebaseSyncRuntime(
+      uid: ownerUid,
+      scopeId: localUid,
+      isReadOnly: true,
+      deltaStore: deltaStore,
+      accountSnapshotTransport: snapshotTransport,
+      syncStateTransport: FirebaseSyncStateTransport(
+        runtime.transport.documents,
+      ),
+      syncV2Store: v2Store,
+      syncV2CatalogTransport: FirebaseSyncV2CatalogTransport(
+        runtime.transport.documents,
+      ),
+      progressSnapshotTransport: FirebaseProgressSnapshotTransport(
+        documents: runtime.transport.documents,
+        session: _Session(),
+      ),
+      hasDueMedia: (_) async => false,
+      transport: runtime.transport,
+      downloader: runtime.downloader,
+      consent: runtime.consent,
+      repository: runtime.repository,
+      subtitles: runtime.subtitles,
+      progress: SqliteProgressRepository(scope: account, db: database),
+      progressTransport: null,
+      progressCoordinator: null,
+    );
+
+    await expectLater(
+      v2Runtime.refresh(),
+      throwsA(
+        isA<SyncFailure>().having(
+          (error) => error.code,
+          'code',
+          'account_snapshot_not_ready',
+        ),
+      ),
+    );
+    expect(http.requests, isEmpty);
+    expect(await v2Store.read(), isNull);
+    snapshotTransport.fail = false;
+    final initial = await v2Runtime.refresh();
+    expect(initial.map((item) => item.materialId), ['snapshot-material']);
+    expect(http.requests, isEmpty);
+    expect(await v2Store.read(), isNotNull);
+
+    http.resetCounters();
+    for (var round = 0; round < 10; round++) {
+      final catalog = await v2Runtime.refresh(triggerSource: 'automatic');
+      expect(catalog.map((item) => item.materialId), ['snapshot-material']);
+      expect(http.requests, hasLength(round + 1));
+      final request = http.requests.last;
+      expect(request.$1, 'GET');
+      expect(request.$2.pathSegments, [
+        'v1',
+        'projects',
+        project,
+        'databases',
+        '(default)',
+        'documents',
+        'users',
+        ownerUid,
+        'syncV2',
+        'state',
+      ]);
+    }
+    expect(http.requests, hasLength(10));
+
+    http.resetCounters();
+    http.syncStateCatalogRevision = 18;
+    http.includeV2CatalogEvent = true;
+    final changed = await v2Runtime.refresh(triggerSource: 'automatic');
+    expect(changed, hasLength(1));
+    expect(changed.single.title, 'Updated from payload');
+    expect((await v2Store.read())?.catalogRevision, 18);
+    expect(http.requests, hasLength(2));
+    expect(http.requests[0].$1, 'GET');
+    expect(http.requests[1].$1, 'POST');
+    expect(http.requests[1].$2.path, endsWith('/catalogEvents/items:runQuery'));
+    expect(
+      http.requests.any(
+        (request) => request.$2.path.endsWith('/materials/snapshot-material'),
+      ),
+      isFalse,
+    );
+
+    http.resetCounters();
+    http.syncStateProgressRevision = 2;
+    http.includeV2CatalogEvent = false;
+    await v2Runtime.refresh(triggerSource: 'automatic');
+    expect(http.requests, hasLength(2));
+    expect(http.requests[0].$2.path, endsWith('/syncV2/state'));
+    expect(http.requests[1].$2.path, endsWith('/snapshots/progress'));
+    expect(
+      await (v2Runtime.progress as SqliteProgressRepository).canonical(
+        'snapshot-material',
+      ),
+      isNotNull,
+    );
+    expect((await v2Store.read())?.progressRevision, 2);
+  });
+
+  test('automatic progress uploads are throttled to 120 seconds and priority flush bypasses the delay', () async {
+    final scope = AccountScope(localUid, cloudUid: ownerUid);
+    await database.customStatement(
+      '''INSERT INTO media_assets
+      (owner_id, id, sha256, byte_length, media_type, relative_path, created_at_ms)
+      VALUES (?, 'progress-asset', ?, 1, 'audio/mp4', 'progress.m4a', 1)''',
+      [localUid, 'a' * 64],
+    );
+    await database.customStatement(
+      '''INSERT INTO materials
+      (owner_id, id, audio_asset_id, title, status, created_at_ms)
+      VALUES (?, 'progress-lesson', 'progress-asset', 'Progress', 'localReady', 1)''',
+      [localUid],
+    );
+    final localProgress = SqliteProgressRepository(scope: scope, db: database);
+    final remote = _CountingProgressTransport();
+    var syncClock = DateTime.utc(2026, 12, 4);
+    final coordinator = ProgressSyncCoordinator(
+      scope: scope,
+      repository: localProgress,
+      identityProvider: _Session(),
+      consentProvider: const _Consent(),
+      transport: remote,
+      clock: () => syncClock,
+      random: () => 0.5,
+    );
+    final progressRuntime = FirebaseSyncRuntime(
+      uid: ownerUid,
+      scopeId: localUid,
+      isReadOnly: false,
+      hasDueMedia: (_) async => false,
+      transport: runtime.transport,
+      coordinator: null,
+      downloader: runtime.downloader,
+      consent: runtime.consent,
+      repository: runtime.repository,
+      subtitles: runtime.subtitles,
+      progress: localProgress,
+      progressTransport: null,
+      progressCoordinator: coordinator,
+    );
+    final time = DateTime.utc(2026, 12, 4).millisecondsSinceEpoch;
+    final stream = (
+      ownerId: localUid,
+      materialId: 'progress-lesson',
+      deviceId: 'device',
+      sessionId: 'session',
+    );
+    await localProgress.recordCheckpoint(
+      stream: stream,
+      positionMs: 15000,
+      state: CheckpointState.playing,
+      nowMs: time,
+    );
+    expect(await progressRuntime.syncProgress(), SyncRunResult.uploaded);
+    expect(remote.calls, 1);
+    await localProgress.recordCheckpoint(
+      stream: stream,
+      positionMs: 30000,
+      state: CheckpointState.playing,
+      nowMs: time + 15000,
+    );
+    syncClock = syncClock.add(const Duration(seconds: 15));
+    expect(await progressRuntime.syncProgress(), SyncRunResult.idle);
+    expect(remote.calls, 1);
+    expect(
+      await progressRuntime.syncProgress(force: true),
+      SyncRunResult.uploaded,
+    );
+    expect(remote.calls, 2);
+  });
+
   test(
     'uninitialized word bank scopes do not force a full catalog retry',
     () async {
@@ -129,7 +321,9 @@ void main() {
       );
       expect(await runtime.requiresWordBankFullRefresh(), isTrue);
 
-      await runtime.markWordBankFullRefreshSuccessful();
+      await runtime.markWordBankFullRefreshSuccessful(
+        highWater: {'wordBank': null, 'wordContexts': null},
+      );
       expect(await runtime.requiresWordBankFullRefresh(), isFalse);
     },
   );
@@ -325,6 +519,9 @@ final class _EmptyHttp extends FirebaseHttp {
   final requests = <(String, Uri)>[];
   bool includeMaterialEvent = false;
   bool invalidMaterialDocument = false;
+  bool includeV2CatalogEvent = false;
+  int syncStateCatalogRevision = 17;
+  int syncStateProgressRevision = 0;
   bool _materialEventReturned = false;
   int requestBytes = 0;
   int responseBytes = 0;
@@ -348,6 +545,10 @@ final class _EmptyHttp extends FirebaseHttp {
   }) async {
     requests.add((method, uri));
     requestBytes += bytes?.length ?? 0;
+    if (method == 'POST' &&
+        uri.path.endsWith('/catalogEvents/items:runQuery')) {
+      return _response(includeV2CatalogEvent ? _v2CatalogEvent() : '[]');
+    }
     if (uri.pathSegments.last.endsWith(':runQuery')) {
       if (includeMaterialEvent &&
           !_materialEventReturned &&
@@ -356,6 +557,50 @@ final class _EmptyHttp extends FirebaseHttp {
         return _response(_materialEventPage());
       }
       return _response('[]');
+    }
+    if (method == 'GET' &&
+        uri.path.endsWith('/users/cloud-owner/syncV2/state')) {
+      return _response(
+        jsonEncode({
+          'fields': {
+            'epoch': {'integerValue': '3'},
+            'catalogRevision': {'integerValue': '$syncStateCatalogRevision'},
+            'progressRevision': {'integerValue': '$syncStateProgressRevision'},
+            'wordBankRevision': {'integerValue': '0'},
+            'catalogReady': {'booleanValue': true},
+            'progressReady': {'booleanValue': true},
+          },
+        }),
+      );
+    }
+    if (method == 'GET' &&
+        uri.path.endsWith('/users/cloud-owner/snapshots/progress')) {
+      return _response(
+        jsonEncode({
+          'fields': _structuredFields({
+            'schemaVersion': 1,
+            'epoch': 3,
+            'revision': 2,
+            'highWater': 2,
+            'entries': [
+              {
+                'materialId': 'snapshot-material',
+                'revision': 2,
+                'checkpoint': {
+                  'ownerId': 'cloud-owner',
+                  'materialId': 'snapshot-material',
+                  'deviceId': 'cloud-device',
+                  'sessionId': 'cloud-session',
+                  'positionMs': 812,
+                  'state': 'paused',
+                  'sequence': 3,
+                  'baseRevision': 1,
+                },
+              },
+            ],
+          }),
+        }),
+      );
     }
     if (method == 'GET' && uri.path.endsWith('/users/cloud-owner/materials')) {
       return _response('{"documents":[]}');
@@ -375,6 +620,109 @@ final class _EmptyHttp extends FirebaseHttp {
 
   @override
   void close() {}
+}
+
+final class _SnapshotTransport implements AccountSnapshotTransport {
+  int calls = 0;
+  bool fail = false;
+
+  @override
+  Future<AccountSnapshot> fetch(String uid) async {
+    calls++;
+    if (fail) {
+      throw const SyncFailure(
+        SyncFailureKind.transient,
+        'account_snapshot_not_ready',
+      );
+    }
+    if (uid != 'cloud-owner') throw StateError('Unexpected account UID.');
+    return AccountSnapshot.fromDocument({
+      'schemaVersion': 1,
+      'epoch': 3,
+      'revision': 17,
+      'highWater': 17,
+      'folders': [],
+      'materials': [
+        {
+          'id': 'snapshot-material',
+          'displayName': 'Snapshot material',
+          'sourceFileName': null,
+          'assetId': 'snapshot-asset',
+          'sha256': 'a' * 64,
+          'byteLength': 10,
+          'mediaType': 'audio/mp4',
+          'revision': 17,
+          'folderIds': [],
+          'subtitleTracks': [],
+          'learningManifest': null,
+        },
+      ],
+      'standaloneSubtitles': [],
+      'tombstones': [],
+    });
+  }
+}
+
+String _v2CatalogEvent() {
+  final hash = 'a' * 64;
+  final mutation = <String, Object?>{
+    'scope': 'materials',
+    'id': 'snapshot-material',
+    'operation': 'upsert',
+    'entity': <String, Object?>{
+      'schemaVersion': 1,
+      'ownerId': 'cloud-owner',
+      'status': 'cloudReady',
+      'materialId': 'snapshot-material',
+      'title': 'Updated from payload',
+      'audioAssetId': 'snapshot-asset',
+      'assetSha256': hash,
+      'byteLength': 10,
+      'mediaType': 'audio/mp4',
+      'storagePath': 'users/cloud-owner/assets/snapshot-asset/$hash',
+      'opId': 'publisher-operation',
+      'payloadHash': 'b' * 64,
+    },
+  };
+  return jsonEncode([
+    {
+      'document': {
+        'name': 'projects/demo-delta-runtime-test/databases/(default)/documents/users/cloud-owner/syncV2/catalogEvents/items/e0000000000000018',
+        'fields': _structuredFields({
+          'protocolVersion': 2,
+          'epoch': 3,
+          'sequence': 18,
+          'entityScope': 'materials',
+          'entityId': 'snapshot-material',
+          'operation': 'upsert',
+          'payload': mutation,
+        }),
+      },
+    },
+    {'done': true},
+  ]);
+}
+
+Map<String, Object?> _structuredFields(Map<String, Object?> fields) => {
+  for (final entry in fields.entries) entry.key: _structuredValue(entry.value),
+};
+
+Map<String, Object?> _structuredValue(Object? value) {
+  if (value == null) return {'nullValue': null};
+  if (value is String) return {'stringValue': value};
+  if (value is int) return {'integerValue': '$value'};
+  if (value is bool) return {'booleanValue': value};
+  if (value is List) {
+    return {
+      'arrayValue': {'values': value.map(_structuredValue).toList()},
+    };
+  }
+  if (value is Map<String, Object?>) {
+    return {
+      'mapValue': {'fields': _structuredFields(value)},
+    };
+  }
+  throw ArgumentError.value(value);
 }
 
 String _materialEventPage() => jsonEncode([
@@ -489,4 +837,24 @@ final class _UnusedMediaStore implements MediaStore {
 final class _UnusedProgressRepository implements ProgressRepository {
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+final class _CountingProgressTransport implements ProgressSyncTransport {
+  int calls = 0;
+
+  @override
+  Future<ProgressCommitResult> commit({
+    required String uid,
+    required String opId,
+    required String payloadHash,
+    required ProgressCheckpoint checkpoint,
+    ProgressResolution? resolution,
+  }) async {
+    calls++;
+    return ProgressCommitResult(
+      status: ProgressCommitStatus.accepted,
+      canonicalRevision: checkpoint.baseRevision + 1,
+      canonicalCheckpoint: checkpoint,
+    );
+  }
 }

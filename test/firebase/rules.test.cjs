@@ -610,6 +610,43 @@ test('sync journal is readable by owner and assigned reader, never client writab
   await assertFails(deleteDoc(doc(owner, path)));
 });
 
+test('snapshot and Sync V2 state are readable by Owner/assigned Reader and server-write only', async () => {
+  const snapshotPath = 'users/alice/snapshots/catalog';
+  const progressSnapshotPath = 'users/alice/snapshots/progress';
+  const statePath = 'users/alice/syncV2/state';
+  const eventPath = 'users/alice/syncV2/catalogEvents/items/e0000000000000001';
+  const receiptPath = 'users/alice/syncV2/progressReceipts/items/receipt-1';
+  await environment.withSecurityRulesDisabled(async (context) => {
+    const db = context.firestore();
+    await setDoc(doc(db, snapshotPath), { schemaVersion: 1, epoch: 1, revision: 0, highWater: 0 });
+    await setDoc(doc(db, progressSnapshotPath), { schemaVersion: 1, epoch: 1, revision: 0, highWater: 0, entries: [] });
+    await setDoc(doc(db, statePath), { epoch: 1, catalogRevision: 0, progressRevision: 0, wordBankRevision: 0 });
+    await setDoc(doc(db, eventPath), { protocolVersion: 2, sequence: 1 });
+    await setDoc(doc(db, receiptPath), { privateReceipt: true });
+  });
+
+  const owner = environment.authenticatedContext('alice').firestore();
+  const reader = environment.authenticatedContext('alice-reader', {
+    elpReadOnlyOwnerUid: 'alice',
+  }).firestore();
+  const other = environment.authenticatedContext('mallory').firestore();
+  for (const context of [owner, reader]) {
+    await assertSucceeds(getDoc(doc(context, snapshotPath)));
+    await assertSucceeds(getDoc(doc(context, progressSnapshotPath)));
+    await assertSucceeds(getDoc(doc(context, statePath)));
+    await assertSucceeds(getDoc(doc(context, eventPath)));
+    await assertFails(setDoc(doc(context, statePath), { epoch: 1 }));
+    await assertFails(setDoc(doc(context, snapshotPath), { schemaVersion: 1 }));
+    await assertFails(setDoc(doc(context, progressSnapshotPath), { schemaVersion: 1 }));
+    await assertFails(setDoc(doc(context, eventPath), { sequence: 2 }));
+  }
+  await assertFails(getDoc(doc(other, snapshotPath)));
+  await assertFails(getDoc(doc(other, progressSnapshotPath)));
+  await assertFails(getDoc(doc(other, statePath)));
+  await assertFails(getDoc(doc(other, eventPath)));
+  await assertFails(getDoc(doc(owner, receiptPath)));
+});
+
 test('learning manifests allow owner overwrite/delete and retain parent scope', async () => {
   const owner = 'learning-rules-owner';
   const material = 'lesson';

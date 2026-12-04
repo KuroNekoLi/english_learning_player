@@ -29,6 +29,11 @@ import 'services/firebase_sync_runtime.dart';
 import 'sync_preference.dart';
 import 'data/sync_diagnostics.dart';
 import 'data/sqlite_sync_delta_store.dart';
+import 'data/firebase_account_snapshot_transport.dart';
+import 'data/firebase_sync_state_transport.dart';
+import 'data/sqlite_sync_v2_store.dart';
+import 'data/firebase_sync_v2_catalog_transport.dart';
+import 'data/firebase_progress_snapshot_transport.dart';
 
 export 'services/firebase_sync_runtime.dart';
 
@@ -83,6 +88,10 @@ final firebaseSyncRuntimeProvider = FutureProvider<FirebaseSyncRuntime?>((
           transport.documents,
         );
   final outbox = SqliteSyncOutbox(scope: account, db: db);
+  final useSnapshotSync = const bool.fromEnvironment(
+    'ELP_ACCOUNT_SNAPSHOT_SYNC_ENABLED',
+    defaultValue: true,
+  );
   final subtitles = FirebaseSubtitleSync(
     uid: account.cloudUid,
     localOwnerUid: account.ownerId,
@@ -124,6 +133,31 @@ final firebaseSyncRuntimeProvider = FutureProvider<FirebaseSyncRuntime?>((
     isReadOnly: session.isReadOnly,
     diagnostics: SyncDiagnosticsStore(account, db),
     deltaStore: SqliteSyncDeltaStore(db),
+    accountSnapshotTransport: useSnapshotSync
+        ? FirestoreAccountSnapshotTransport(
+            documents: transport.documents,
+            session: identity,
+          )
+        : null,
+    syncStateTransport: useSnapshotSync
+        ? FirebaseSyncStateTransport(transport.documents)
+        : null,
+    syncV2Store: useSnapshotSync
+        ? SqliteSyncV2Store(
+            database: db,
+            scope: account,
+            projectId: endpoint.project,
+          )
+        : null,
+    syncV2CatalogTransport: useSnapshotSync
+        ? FirebaseSyncV2CatalogTransport(transport.documents)
+        : null,
+    progressSnapshotTransport: useSnapshotSync
+        ? FirebaseProgressSnapshotTransport(
+            documents: transport.documents,
+            session: identity,
+          )
+        : null,
     useIncrementalSync: const bool.fromEnvironment(
       'ELP_SYNC_DELTA_ENABLED',
       defaultValue: true,

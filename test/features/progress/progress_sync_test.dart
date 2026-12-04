@@ -74,28 +74,57 @@ void main() {
     random: () => 0.5,
   );
 
+  test('checkpoint and progress outbox are written together', () async {
+    final checkpoint = await progress.recordCheckpoint(
+      stream: stream(),
+      positionMs: 15000,
+      state: CheckpointState.playing,
+      nowMs: now.millisecondsSinceEpoch,
+    );
+    expect(checkpoint.sequence, 1);
+    expect(checkpoint.baseRevision, 0);
+    expect(await progress.resumePosition(materialId), 15000);
+    expect((await progress.mostRecentlyPlayed())?.materialId, materialId);
+    final rows = await database
+        .customSelect(
+          "SELECT * FROM sync_outbox WHERE entity_type = 'progress'",
+        )
+        .get();
+    expect(rows, hasLength(1));
+    expect(rows.single.read<String>('operation'), 'writeProgress');
+    expect(rows.single.read<String>('state'), 'queued');
+    expect(rows.single.read<String>('payload_hash'), isNotEmpty);
+  });
+
   test(
-    'checkpoint and immutable progress outbox are written together',
+    'queued checkpoints for one stream coalesce to the newest position',
     () async {
-      final checkpoint = await progress.recordCheckpoint(
+      await progress.recordCheckpoint(
         stream: stream(),
         positionMs: 15000,
         state: CheckpointState.playing,
         nowMs: now.millisecondsSinceEpoch,
       );
-      expect(checkpoint.sequence, 1);
-      expect(checkpoint.baseRevision, 0);
-      expect(await progress.resumePosition(materialId), 15000);
-      expect((await progress.mostRecentlyPlayed())?.materialId, materialId);
+      await progress.recordCheckpoint(
+        stream: stream(),
+        positionMs: 30000,
+        state: CheckpointState.playing,
+        nowMs: now.add(const Duration(seconds: 15)).millisecondsSinceEpoch,
+      );
       final rows = await database
           .customSelect(
-            "SELECT * FROM sync_outbox WHERE entity_type = 'progress'",
+            "SELECT payload_json FROM sync_outbox WHERE entity_type = 'progress' AND state = 'queued'",
           )
           .get();
       expect(rows, hasLength(1));
-      expect(rows.single.read<String>('operation'), 'writeProgress');
-      expect(rows.single.read<String>('state'), 'queued');
-      expect(rows.single.read<String>('payload_hash'), isNotEmpty);
+      expect(
+        rows.single.read<String>('payload_json'),
+        contains('"positionMs":30000'),
+      );
+      expect(
+        rows.single.read<String>('payload_json'),
+        contains('"sequence":2'),
+      );
     },
   );
 
@@ -975,7 +1004,7 @@ void main() {
             "SELECT payload_json FROM sync_outbox WHERE entity_type = 'progress' ORDER BY created_at_ms, op_id",
           )
           .get();
-      expect(rows, hasLength(5));
+      expect(rows, hasLength(1));
       expect(
         rows.map((row) => row.read<String>('payload_json')),
         anyElement(

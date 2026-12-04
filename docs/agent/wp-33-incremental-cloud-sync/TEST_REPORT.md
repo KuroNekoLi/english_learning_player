@@ -93,3 +93,47 @@
 - `npm run test:firebase`: **25 Node tests + 4 Flutter Emulator transport tests passed**. The Emulator used `demo-english-learning-player`; it did not access production data.
 - `flutter analyze --no-pub`: **0 issues**; `dart format --output=none --set-exit-if-changed .`: **380 files, 0 changed**.
 - These local/Fake/Emulator results do not measure production billable reads. No App release or production Cloud Monitoring comparison was performed.
+
+# WP-33.11–33.12 follow-up
+
+- Full `flutter test --no-pub --reporter json`: **742 passed, 5 skipped, 0 failed** after source filename v28 migration and snapshot transport tests. Existing migration assertions were updated to expect current schema v28.
+- `dart analyze`: **0 issues**. `dart format --output=none --set-exit-if-changed .`: **385 files, 0 changed**. `git diff --check`: passed.
+- `flutter test --no-pub test/core/db/local_database_media_migration_test.dart test/features/library/audio_import_test.dart test/features/sync/firebase_sync_delta_runtime_test.dart`: **23 passed**. `flutter test --no-pub test/features/sync/firebase_account_snapshot_transport_test.dart`: **2 passed**.
+- `node --test test/firebase/account_snapshot_size.test.cjs`: **1 passed**; five synthetic sizes recorded in [SNAPSHOT_SIZE_BENCHMARK.md](SNAPSHOT_SIZE_BENCHMARK.md). No production read/cost measurement is implied.
+- `npm run test:firebase`: **passed** on the demo Auth/Firestore/Storage/Functions Emulators, including existing Rules/Functions tests and 5 Flutter Emulator transport tests. These tests do not yet exercise snapshot projector/backfill or Progress Snapshot behavior.
+- No new iPhone device log, Firebase Emulator snapshot/projector run, cross-platform build, production deploy, or real-account backfill was performed for WP-33.11–33.12. Startup failure cause and before/after device comparison remain unverified.
+
+# WP-33.13–33.16 implementation follow-up
+
+## User-provided macOS Debug observation (2026-12-04)
+
+- Source: `貼上的文字.txt` (202 lines; launch command explicitly uses `--device-id=macos`, so not iPhone). Parsed 31 sync runs and 32 HTTP requests: 1 Word Context GET 200, 3 Account Snapshot GET 403, and 28 Progress Function POST 400. These are HTTP observations, not billable Firestore reads.
+- The first startup Runtime summary reports `initial_full_snapshot`, `snapshotFetches=1`, empty cursor before/after, and zero journal/material/hydration reads; Snapshot GET returned 403. Resume runs repeated one denied Snapshot GET. This confirms the new Runtime path and fail-closed behavior in this macOS build; successful bootstrap is blocked by authorization/readiness until the project Rules/claims are verified.
+- Progress writes repeatedly return 400. The attached older log reports body length only, so the cause is unconfirmed. Runtime now extracts only an allowlisted Firebase error enum (never server message/payload) and reports `partial` when caught HTTP request failures occur; focused regression tests cover both. A rebuilt client is required to see those diagnostics. Request sizes vary, and no operation IDs are logged, so it is not proven to be one item retried.
+- There is no new iPhone run in this attachment and no Firebase billing export/monitoring evidence.
+
+## Final local validation after Runtime and log follow-up
+
+- `dart format --output=none --set-exit-if-changed .`: **394 files, 0 changed**.
+- `flutter analyze --no-pub`: **0 issues**.
+- Focused `flutter test --no-pub test/core/firebase/firebase_sync_log_test.dart test/features/sync/account_snapshot_bootstrap_test.dart test/features/sync/firebase_sync_delta_runtime_test.dart --reporter expanded`: **20 passed**. Covers allowlisted service error extraction, the `partial` result label, and Library `materialDeleted` upsert removal while preserving local media.
+- `flutter test --no-pub --reporter json`: **755 passed, 6 skipped, 0 failed**.
+- `git diff --check`: passed.
+- Android debug APK, macOS debug, and Web release builds succeeded earlier in this turn. The final HTTP diagnostic/result-label changes were revalidated by the full Flutter suite and analyzer, then `flutter build ios --no-codesign --no-pub` was rerun successfully (**Runner.app, 42.0 MB**). iOS remains unsigned and was not installed on a device; Android/macOS/Web were not rebuilt after the final HTTP logging-only changes.
+
+- `flutter test --no-pub --reporter json`: **745 passed, 5 skipped, 0 failed** after adding Sync State transport tests. The new tests validate one-document GET decoding; they do not claim Runtime gate or SQLite bootstrap behavior.
+- `dart analyze`: **0 issues**; `dart format --output=none --set-exit-if-changed .`: **388 files, 0 changed**; `git diff --check`: passed.
+- `npm run test:firebase`: **34 Node tests + 4 Flutter Emulator transport tests passed**. New Catalog/Progress projector triggers loaded with default-off flags; the suite did not exercise a ready-backfill projection path.
+- `node --test test/firebase/catalog_projector.test.cjs test/firebase/progress_snapshot.test.cjs`: **7 passed**. Account snapshot size test: **1 passed**.
+- Safe backfill/source-order boundary, >700 KiB Storage pointer, SQLite snapshot import, Sync State Runtime gate, cross-platform builds and iPhone after-log comparison remain incomplete. WP-33.16 acceptance remains open.
+
+# Phase 2 Runtime/Backfill follow-up — 2026-12-04
+
+- Root cause confirmed in deployed Function source and observed response size: `syncProgress` rejected a checkpoint with `FAILED_PRECONDITION: Publish the material first.` before progress transaction work. The material existence read and rejection were removed. Emulator Runtime test now commits progress for a locally known, remotely unpublished material; no Catalog material is created.
+- Firestore Rules were narrowed to owner/assigned-reader `get` for Snapshot/Sync State and reads of named Journal collections only. Snapshot, Progress Snapshot, Sync State and Journal writes are denied; internal receipts are not client-readable. Other account access remains denied.
+- Added Admin SDK Snapshot Backfill tool with explicit maintenance-pause and projector-drained flags, collection-group metadata reads, existing cursor preservation, same-transaction catalog/progress/state publication, safe retry, and safe-size rejection above 700 KiB. The tool was exercised against Emulator only; it was not run against the user account.
+- Account source inventory read earlier at one shared Firestore `readTime`: 361 Materials, 796 Library Changes, 315 standalone subtitle manifests, 643 subtitle-track source documents, 321 Learning current source documents, 26 sparse progress entries, 73 Word Bank rows, and 492 Word Context rows. A local metadata-only projection estimates Catalog Snapshot at about **456,009 bytes** and Progress Snapshot at about **8,818 bytes**. Source path-to-parent matching has not been rechecked by running the production Backfill, so treat these as provisional serializer estimates, not stored document sizes or billed-read counts. No content bodies were downloaded.
+- `npm run test:firebase`: **35 Node Rules/Functions tests + 5 Flutter Emulator transport tests passed** on the demo project after fixing the manual retry path. No production Firebase write was made. Emulator output included its existing ADC warning; all target service requests used the demo Emulators.
+- `flutter analyze --no-pub`: **0 issues**. Focused progress/runtime tests: **33 passed**; focused progress/bootstrap/delta tests: **37 passed**. Runtime test covers 120-second background throttle and immediate priority flush; progress test covers latest queued checkpoint coalescing. `node --check` passed for changed Functions and Backfill scripts.
+- `flutter run --no-pub -d macos` against demo Auth/Firestore/Storage/Functions Emulator: **App built and launched**. It was stopped after the smoke check; no signed-in account or production endpoint was used. `dart format --output=none --set-exit-if-changed .`: **394 files, 0 changed**; `git diff --check`: passed.
+- Remaining before production activation: deploy the tested Rules/Indexes/Functions; pause all account writers and prove projector queue drained; run the real-account Backfill and verify saved record counts/high-water; enable projector flags only after Ready; run a fresh macOS/iPhone build against deployed services. These steps were not claimed as passed here.

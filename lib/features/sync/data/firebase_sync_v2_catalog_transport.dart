@@ -1,0 +1,142 @@
+import 'dart:convert';
+
+import '../../../core/firebase/firebase_http.dart';
+import '../../../core/sync/sync_contracts.dart';
+import 'firebase_documents.dart';
+import '../domain/sync_v2_catalog_event.dart';
+
+final class FirebaseSyncV2CatalogTransport {
+  const FirebaseSyncV2CatalogTransport(this.documents);
+
+  final FirebaseDocuments documents;
+
+  Future<List<SyncV2CatalogEvent>> listAfter(
+    String uid, {
+    required int revision,
+    int limit = 500,
+  }) async {
+    final session = documents.session;
+    final caller = session.uid;
+    if (uid.isEmpty ||
+        session.cloudUid != uid ||
+        caller == null ||
+        revision < 0 ||
+        limit < 1 ||
+        limit > 1000) {
+      throw const SyncFailure(
+        SyncFailureKind.unauthenticated,
+        'account_changed',
+      );
+    }
+    final root = documents.endpoint.firestore(const []);
+    final uri = root.replace(
+      pathSegments: [
+        ...root.pathSegments,
+        'users',
+        uid,
+        'syncV2',
+        'catalogEvents',
+        'items:runQuery',
+      ],
+    );
+    final response = await documents.http.send(
+      'POST',
+      uri,
+      authorization: () async => 'Bearer ${await session.tokenFor(caller)}',
+      contentType: 'application/json',
+      bytes: FirebaseHttp.encode({
+        'structuredQuery': {
+          'from': const [
+            {'collectionId': 'items'},
+          ],
+          'where': {
+            'fieldFilter': {
+              'field': {'fieldPath': 'sequence'},
+              'op': 'GREATER_THAN',
+              'value': {'integerValue': '$revision'},
+            },
+          },
+          'orderBy': const [
+            {
+              'field': {'fieldPath': 'sequence'},
+              'direction': 'ASCENDING',
+            },
+          ],
+          'limit': limit,
+        },
+      }),
+    );
+    await documents.http.requireSuccess(response);
+    final decoded = jsonDecode(
+      await utf8.decoder.bind(documents.http.read(response)).join(),
+    );
+    if (decoded is! List) _invalid();
+    final result = <SyncV2CatalogEvent>[];
+    for (final item in decoded) {
+      if (item is! Map<String, dynamic> || item['document'] == null) continue;
+      final document = item['document'];
+      if (document is! Map<String, dynamic> ||
+          document['fields'] is! Map<String, dynamic> ||
+          document['name'] is! String) {
+        _invalid();
+      }
+      final fields = FirebaseDocuments.decodeStructuredFields(
+        document['fields'] as Map<String, dynamic>,
+      );
+      final name = document['name'] as String;
+      final eventId = name.split('/').last;
+      final epoch = fields['epoch'];
+      final sequence = fields['sequence'];
+      final scope = fields['entityScope'];
+      final entityId = fields['entityId'];
+      final operation = fields['operation'];
+      final payload = fields['payload'];
+      if (fields['protocolVersion'] != 2 ||
+          epoch is! int ||
+          epoch < 1 ||
+          sequence is! int ||
+          sequence <= revision ||
+          scope is! String ||
+          !const {
+            'materials',
+            'library',
+            'subtitles',
+            'learning',
+            'standaloneSubtitles',
+          }.contains(scope) ||
+          entityId is! String ||
+          entityId.isEmpty ||
+          operation is! String ||
+          !const {'upsert', 'delete'}.contains(operation) ||
+          payload is! Map<String, Object?> ||
+          payload['scope'] != scope ||
+          payload['id'] != entityId ||
+          payload['operation'] != operation) {
+        _invalid();
+      }
+      result.add(
+        SyncV2CatalogEvent(
+          eventId: eventId,
+          epoch: epoch,
+          sequence: sequence,
+          scope: scope,
+          entityId: entityId,
+          operation: operation,
+          payload: payload,
+        ),
+      );
+    }
+    result.sort((left, right) => left.sequence.compareTo(right.sequence));
+    if (result.isNotEmpty && result.first.sequence != revision + 1) _invalid();
+    for (var index = 1; index < result.length; index++) {
+      if (result[index].sequence != result[index - 1].sequence + 1) _invalid();
+    }
+    response.trace?.documentCount(result.length);
+    return List.unmodifiable(result);
+  }
+
+  static Never _invalid() => throw const SyncFailure(
+    SyncFailureKind.invalidData,
+    'invalid_sync_v2_catalog_event',
+  );
+}

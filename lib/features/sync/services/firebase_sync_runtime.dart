@@ -20,6 +20,11 @@ import '../data/firebase_progress_transport.dart';
 import '../data/firebase_subtitle_sync.dart';
 import '../data/firebase_learning_sync.dart';
 import '../data/firebase_standalone_subtitle_sync.dart';
+import '../data/sqlite_sync_v2_store.dart';
+import '../data/firebase_sync_v2_catalog_transport.dart';
+import '../data/firebase_progress_snapshot_transport.dart';
+import '../domain/account_snapshot.dart';
+import '../domain/sync_state.dart';
 import '../data/sqlite_sync_delta_store.dart';
 import 'cloud_material_download_service.dart';
 import 'cloud_sync_coordinator.dart';
@@ -34,6 +39,11 @@ final class FirebaseSyncRuntime {
     this.wordBank,
     this.diagnostics,
     this.deltaStore,
+    this.accountSnapshotTransport,
+    this.syncStateTransport,
+    this.syncV2Store,
+    this.syncV2CatalogTransport,
+    this.progressSnapshotTransport,
     this.useIncrementalSync = true,
     this.reconciliationInterval = const Duration(hours: 24),
     required this.hasDueMedia,
@@ -57,6 +67,11 @@ final class FirebaseSyncRuntime {
   final FirebaseWordBankSync? wordBank;
   final SyncDiagnosticsStore? diagnostics;
   final SqliteSyncDeltaStore? deltaStore;
+  final AccountSnapshotTransport? accountSnapshotTransport;
+  final SyncStateTransport? syncStateTransport;
+  final SqliteSyncV2Store? syncV2Store;
+  final FirebaseSyncV2CatalogTransport? syncV2CatalogTransport;
+  final FirebaseProgressSnapshotTransport? progressSnapshotTransport;
   final bool useIncrementalSync;
   final Duration reconciliationInterval;
   final Future<bool> Function(DateTime now) hasDueMedia;
@@ -155,6 +170,8 @@ final class FirebaseSyncRuntime {
   int _learningPending = 0;
   int _learningInvalid = 0;
   bool _learningUnavailable = false;
+  DateTime? _lastProgressRemoteSyncAt;
+  Future<SyncRunResult>? _progressSyncPass;
   SyncPhase mediaResultPhase = SyncPhase.media;
   String? mediaIssueCode;
   String? _learningErrorCode;
@@ -208,7 +225,11 @@ final class FirebaseSyncRuntime {
   }) async {
     final metrics = _SyncRunMetrics(triggerSource);
     try {
-      return useIncrementalSync && deltaStore != null
+      return accountSnapshotTransport != null &&
+              syncStateTransport != null &&
+              syncV2Store != null
+          ? await _refreshSnapshotV2(onCatalog, metrics)
+          : useIncrementalSync && deltaStore != null
           ? await _refreshIncremental(
               onCatalog,
               onHydration,
@@ -220,11 +241,175 @@ final class FirebaseSyncRuntime {
       metrics.failureCode = error is SyncFailure
           ? safeSyncCode(error.code)
           : 'other_sync_error';
+      metrics.failureType = error.runtimeType.toString();
       rethrow;
     } finally {
       metrics.log();
       _catalogPass = null;
     }
+  }
+
+  Future<List<CloudMaterialMetadata>> _refreshSnapshotV2(
+    void Function()? onCatalog,
+    _SyncRunMetrics metrics,
+  ) async {
+    await _checkConsent();
+    var local = await syncV2Store!.read();
+    if (local == null) {
+      metrics.mode = 'initial_full_snapshot';
+      metrics.snapshotFetches = 1;
+      final snapshot = await accountSnapshotTransport!.fetch(uid);
+      await _checkConsent();
+      await repository.applyAccountSnapshot(
+        projectId: transport.documents.endpoint.project,
+        snapshot: snapshot,
+        initializedAtMs: DateTime.now().millisecondsSinceEpoch,
+      );
+      metrics.catalogSnapshotRead = true;
+      metrics.cursorAfter = '${snapshot.epoch}:${snapshot.highWater}';
+      final catalog = await _readProjectedV2Catalog();
+      onCatalog?.call();
+      return catalog;
+    }
+
+    metrics.mode = 'sync_state';
+    metrics.syncStateGets = 1;
+    final remote = await syncStateTransport!.fetch(uid);
+    await _checkConsent();
+    if (!remote.catalogReady) {
+      throw const SyncFailure(
+        SyncFailureKind.transient,
+        'account_snapshot_not_ready',
+      );
+    }
+    if (remote.progressRevision != local.progressRevision &&
+        !remote.progressReady) {
+      throw const SyncFailure(
+        SyncFailureKind.transient,
+        'progress_snapshot_not_ready',
+      );
+    }
+    if (remote.epoch == local.epoch &&
+        remote.progressRevision != local.progressRevision &&
+        remote.progressReady) {
+      final transport = progressSnapshotTransport;
+      if (transport == null || progress is! SparseProgressSnapshotImporter) {
+        throw const SyncFailure(
+          SyncFailureKind.transient,
+          'progress_snapshot_import_unavailable',
+        );
+      }
+      final importer = progress as SparseProgressSnapshotImporter;
+      metrics.progressSnapshotFetches = 1;
+      final snapshot = await transport.fetch(uid);
+      await _checkConsent();
+      if (snapshot.epoch != remote.epoch ||
+          snapshot.revision != remote.progressRevision) {
+        throw const SyncFailure(
+          SyncFailureKind.transient,
+          'progress_snapshot_state_mismatch',
+        );
+      }
+      await importer.applySparseProgressSnapshot(
+        projectId: transport.documents.endpoint.project,
+        epoch: remote.epoch,
+        snapshot: snapshot,
+        nowMs: DateTime.now().millisecondsSinceEpoch,
+      );
+      local = (await syncV2Store!.read())!;
+    }
+    if (syncV2Store!.matches(local, remote)) {
+      metrics.mode = 'sync_state_idle';
+      metrics.cursorBefore = '${local.epoch}:${local.catalogRevision}';
+      metrics.cursorAfter = metrics.cursorBefore;
+      return _readProjectedV2Catalog();
+    }
+    if (remote.epoch != local.epoch) {
+      metrics.mode = 'snapshot_epoch_reset';
+      metrics.snapshotFetches = 1;
+      final snapshot = await accountSnapshotTransport!.fetch(uid);
+      await _checkConsent();
+      await repository.applyAccountSnapshot(
+        projectId: transport.documents.endpoint.project,
+        snapshot: snapshot,
+        initializedAtMs: DateTime.now().millisecondsSinceEpoch,
+      );
+      metrics.catalogSnapshotRead = true;
+      metrics.cursorAfter = '${snapshot.epoch}:${snapshot.highWater}';
+      final catalog = await _readProjectedV2Catalog();
+      onCatalog?.call();
+      return catalog;
+    }
+    if (remote.catalogRevision < local.catalogRevision ||
+        remote.progressRevision != local.progressRevision ||
+        remote.wordBankRevision != local.wordBankRevision) {
+      metrics.failureCode = 'sync_v2_scope_reset_or_delta_unavailable';
+      throw const SyncFailure(
+        SyncFailureKind.transient,
+        'sync_v2_scope_reset_or_delta_unavailable',
+      );
+    }
+    if (remote.catalogRevision == local.catalogRevision) {
+      metrics.mode = 'sync_state_idle';
+      metrics.cursorBefore = '${local.epoch}:${local.catalogRevision}';
+      metrics.cursorAfter = metrics.cursorBefore;
+      return _readProjectedV2Catalog();
+    }
+
+    metrics.mode = 'delta_payload';
+    metrics.cursorBefore = '${local.epoch}:${local.catalogRevision}';
+    var revision = local.catalogRevision;
+    final changed = <CloudMaterialMetadata>[];
+    while (revision < remote.catalogRevision) {
+      metrics.deltaQueryPages++;
+      final events = await syncV2CatalogTransport!.listAfter(
+        uid,
+        revision: revision,
+      );
+      if (events.isEmpty) {
+        throw const SyncFailure(
+          SyncFailureKind.transient,
+          'sync_v2_sequence_gap',
+        );
+      }
+      for (final event in events) {
+        if (event.epoch != remote.epoch || event.sequence != revision + 1) {
+          throw const SyncFailure(
+            SyncFailureKind.transient,
+            'sync_v2_sequence_gap',
+          );
+        }
+        final material = await repository.applySyncV2CatalogEvent(
+          projectId: transport.documents.endpoint.project,
+          event: event,
+          nowMs: DateTime.now().millisecondsSinceEpoch,
+        );
+        if (material != null) changed.add(material);
+        revision = event.sequence;
+        metrics.journalEvents++;
+        metrics.cursorAcknowledgements++;
+        metrics.cursorAfter = '${event.epoch}:${event.sequence}';
+      }
+      if (events.length < 500 && revision < remote.catalogRevision) {
+        throw const SyncFailure(
+          SyncFailureKind.transient,
+          'sync_v2_sequence_gap',
+        );
+      }
+    }
+    if (revision != remote.catalogRevision) {
+      throw const SyncFailure(
+        SyncFailureKind.transient,
+        'sync_v2_state_moved_during_delta',
+      );
+    }
+    onCatalog?.call();
+    return List.unmodifiable(changed);
+  }
+
+  Future<List<CloudMaterialMetadata>> _readProjectedV2Catalog() async {
+    final catalog = await repository.cloudCatalog();
+    return library?.project(catalog) ?? catalog;
   }
 
   List<SyncDeltaScope> _deltaScopes() => [
@@ -264,6 +449,9 @@ final class FirebaseSyncRuntime {
   /// existing low-frequency reconciliation interval. Ordinary catalog polls
   /// consume targeted journal documents instead.
   Future<bool> requiresWordBankFullRefresh() async {
+    if (syncV2Store != null && await syncV2Store!.read() != null) {
+      return false;
+    }
     final store = deltaStore;
     if (!useIncrementalSync || store == null) return true;
     final scopes = _wordBankDeltaScopes();
@@ -277,9 +465,23 @@ final class FirebaseSyncRuntime {
     );
   }
 
+  Future<Map<String, SyncDeltaPosition?>> captureWordBankHighWater() async {
+    if (!useIncrementalSync || deltaStore == null) return const {};
+    final positions = <String, SyncDeltaPosition?>{};
+    for (final scope in _wordBankDeltaScopes()) {
+      positions[scope.entityScope] = await transport.latestChangePosition(
+        uid,
+        scope,
+      );
+    }
+    return positions;
+  }
+
   /// Commits a successful word bank baseline independently from the catalog
   /// baseline, so a transient word bank failure cannot reset catalog sync.
-  Future<void> markWordBankFullRefreshSuccessful() async {
+  Future<void> markWordBankFullRefreshSuccessful({
+    required Map<String, SyncDeltaPosition?> highWater,
+  }) async {
     final store = deltaStore;
     if (!useIncrementalSync || store == null) return;
     final now = DateTime.now().millisecondsSinceEpoch;
@@ -289,11 +491,30 @@ final class FirebaseSyncRuntime {
       } else {
         await store.initializeScope(
           scope,
-          highWater: null,
+          highWater: highWater[scope.entityScope],
           initializedAtMs: now,
         );
       }
     }
+  }
+
+  Future<void> markWordBankFullRefreshFailed({
+    required Map<String, SyncDeltaPosition?> highWater,
+  }) async {
+    final store = deltaStore;
+    if (!useIncrementalSync || store == null) return;
+    final scopes = _wordBankDeltaScopes();
+    final now = DateTime.now().millisecondsSinceEpoch;
+    for (final scope in scopes) {
+      if (!await store.isInitialized(scope)) {
+        await store.initializeScope(
+          scope,
+          highWater: highWater[scope.entityScope],
+          initializedAtMs: now,
+        );
+      }
+    }
+    await _deferReconciliation(scopes, now);
   }
 
   Future<List<CloudMaterialMetadata>> _refreshIncremental(
@@ -312,21 +533,45 @@ final class FirebaseSyncRuntime {
     }
     if (uninitialized.isNotEmpty) {
       metrics.mode = 'initial_full';
-      final catalog = await _refresh(onCatalog, onHydration, metrics);
-      if (!_learningUnavailable && allowReconciliation) {
-        final now = DateTime.now().millisecondsSinceEpoch;
-        for (final scope in uninitialized) {
-          await store.initializeScope(
-            scope,
-            // Start from the beginning of the journal after the full sync.
-            // This catches writes concurrent with hydration and delayed
-            // triggers without assuming timestamps are strictly unique.
-            highWater: null,
-            initializedAtMs: now,
-          );
-        }
+      final highWater = <String, SyncDeltaPosition?>{};
+      for (final scope in uninitialized) {
+        highWater[scope.entityScope] = await transport.latestChangePosition(
+          uid,
+          scope,
+        );
       }
-      return catalog;
+      try {
+        final catalog = await _refresh(onCatalog, onHydration, metrics);
+        if (allowReconciliation) {
+          final now = DateTime.now().millisecondsSinceEpoch;
+          for (final scope in uninitialized) {
+            await store.initializeScope(
+              scope,
+              highWater: highWater[scope.entityScope],
+              initializedAtMs: now,
+            );
+          }
+        }
+        return catalog;
+      } catch (_) {
+        // Once the catalog snapshot is safely stored, do not repeat the
+        // hundreds-of-items baseline on every adaptive poll just because one
+        // child (subtitle, learning or progress) failed. Start delta after the
+        // pre-snapshot high-water and retry reconciliation after a bounded
+        // delay; subsequent journal changes remain immediate.
+        if (allowReconciliation && metrics.catalogSnapshotRead) {
+          final now = DateTime.now().millisecondsSinceEpoch;
+          for (final scope in uninitialized) {
+            await store.initializeScope(
+              scope,
+              highWater: highWater[scope.entityScope],
+              initializedAtMs: now,
+            );
+          }
+          await _deferReconciliation(catalogScopes, now);
+        }
+        rethrow;
+      }
     }
 
     final nowMs = DateTime.now().millisecondsSinceEpoch;
@@ -337,14 +582,22 @@ final class FirebaseSyncRuntime {
           intervalMs: reconciliationInterval.inMilliseconds,
         )) {
       metrics.mode = 'reconcile';
-      final catalog = await _refresh(onCatalog, onHydration, metrics);
-      if (!_learningUnavailable) {
+      try {
+        final catalog = await _refresh(onCatalog, onHydration, metrics);
         await store.markReconciled(
           catalogScopes,
           reconciledAtMs: DateTime.now().millisecondsSinceEpoch,
         );
+        return catalog;
+      } catch (_) {
+        if (metrics.catalogSnapshotRead) {
+          await _deferReconciliation(
+            catalogScopes,
+            DateTime.now().millisecondsSinceEpoch,
+          );
+        }
+        rethrow;
       }
-      return catalog;
     }
 
     metrics.mode = 'delta';
@@ -528,6 +781,19 @@ final class FirebaseSyncRuntime {
     return (catalogChanged: event.entityScope == 'library', material: null);
   }
 
+  Future<void> _deferReconciliation(
+    List<SyncDeltaScope> scopes,
+    int nowMs,
+  ) => deltaStore!.markReconciled(
+    scopes,
+    // Preserve retries for transient child hydration failures without making
+    // a 24-hour full scan recur every 2–15 minute catalog poll.
+    reconciledAtMs:
+        nowMs -
+        reconciliationInterval.inMilliseconds +
+        const Duration(hours: 1).inMilliseconds,
+  );
+
   Future<List<CloudMaterialMetadata>> _refresh(
     void Function()? onCatalog,
     void Function(int done, int total)? onHydration,
@@ -544,6 +810,7 @@ final class FirebaseSyncRuntime {
     final catalog = await library?.project(rawCatalog) ?? rawCatalog;
     await _checkConsent();
     await repository.replaceCloudCatalog(catalog);
+    metrics.catalogSnapshotRead = true;
     onCatalog?.call();
     onHydration?.call(0, catalog.length);
     var hydrated = 0;
@@ -790,7 +1057,7 @@ final class FirebaseSyncRuntime {
       onPhase: onPhase,
     ));
     return !mediaOnly && status == SyncRunResult.idle
-        ? _syncProgress()
+        ? syncProgress(force: true)
         : status;
   }
 
@@ -886,11 +1153,24 @@ final class FirebaseSyncRuntime {
 
   /// Sync only progress outbox operations without forcing a catalog scan.
   /// Called by the background loop even when there are no media operations.
-  Future<SyncRunResult> syncProgress() => _syncProgress();
+  Future<SyncRunResult> syncProgress({bool force = false}) {
+    if (isReadOnly) return Future.value(SyncRunResult.idle);
+    return _progressSyncPass ??= _runProgressSync(force: force)
+        .whenComplete(() {
+          _progressSyncPass = null;
+        });
+  }
 
-  Future<SyncRunResult> _syncProgress() async {
+  Future<SyncRunResult> _runProgressSync({required bool force}) async {
     final runner = progressCoordinator;
     if (runner == null) return SyncRunResult.idle;
+    final now = DateTime.now().toUtc();
+    final last = _lastProgressRemoteSyncAt;
+    if (!force &&
+        last != null &&
+        now.difference(last) < const Duration(seconds: 120)) {
+      return SyncRunResult.idle;
+    }
     var committed = false;
     for (var i = 0; i < 20; i++) {
       switch (await runner.runOne()) {
@@ -898,17 +1178,21 @@ final class FirebaseSyncRuntime {
           committed = true;
           continue;
         case ProgressSyncRunResult.idle:
+          if (committed) _lastProgressRemoteSyncAt = DateTime.now().toUtc();
           return committed ? SyncRunResult.uploaded : SyncRunResult.idle;
         case ProgressSyncRunResult.waitingForConsent:
           return SyncRunResult.waitingForConsent;
         case ProgressSyncRunResult.waitingForAuthentication:
           return SyncRunResult.waitingForAuthentication;
         case ProgressSyncRunResult.retryScheduled:
+          _lastProgressRemoteSyncAt = DateTime.now().toUtc();
           return SyncRunResult.retryScheduled;
         case ProgressSyncRunResult.needsAttention:
+          _lastProgressRemoteSyncAt = DateTime.now().toUtc();
           return SyncRunResult.needsAttention;
       }
     }
+    if (committed) _lastProgressRemoteSyncAt = DateTime.now().toUtc();
     return SyncRunResult.uploaded;
   }
 }
@@ -941,6 +1225,11 @@ final class _SyncRunMetrics {
   int hydrationMs = 0;
   int cursorAcknowledgements = 0;
   String? failureCode;
+  String? failureType;
+  bool catalogSnapshotRead = false;
+  int snapshotFetches = 0;
+  int syncStateGets = 0;
+  int progressSnapshotFetches = 0;
 
   void log() {
     if (!kDebugMode) return;
@@ -955,8 +1244,11 @@ final class _SyncRunMetrics {
       'materialDocReads=$materialDocumentReads '
       'hydrations=$hydrations hydrationMs=$hydrationMs '
       'cursorAcks=$cursorAcknowledgements '
+      'snapshotFetches=$snapshotFetches syncStateGets=$syncStateGets '
+      'progressSnapshotFetches=$progressSnapshotFetches '
       'durationMs=${_duration.elapsedMilliseconds} '
-      'failure=${failureCode ?? "none"}',
+      'failure=${failureCode ?? "none"} '
+      'failureType=${failureType ?? "none"}',
     );
   }
 }

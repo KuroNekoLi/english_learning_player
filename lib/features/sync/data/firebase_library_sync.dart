@@ -119,6 +119,7 @@ final class FirebaseLibrarySync {
       : CloudMaterialMetadata(
           materialId: item.materialId,
           title: title,
+          sourceFileName: item.sourceFileName,
           assetId: item.assetId,
           sha256: item.sha256,
           byteLength: item.byteLength,

@@ -11,7 +11,7 @@ class LocalDatabase extends GeneratedDatabase {
   LocalDatabase(super.executor);
 
   @override
-  int get schemaVersion => 27;
+  int get schemaVersion => 29;
 
   @override
   Iterable<TableInfo<Table, Object?>> get allSchemaEntities => const [];
@@ -44,6 +44,7 @@ class LocalDatabase extends GeneratedDatabase {
           id TEXT NOT NULL,
           audio_asset_id TEXT NOT NULL,
           title TEXT NOT NULL,
+          source_file_name TEXT,
           status TEXT NOT NULL CHECK (status = 'localReady'),
           created_at_ms INTEGER NOT NULL,
           duration_ms INTEGER CHECK (duration_ms IS NULL OR duration_ms > 0),
@@ -93,6 +94,7 @@ class LocalDatabase extends GeneratedDatabase {
       await _createLearningCloudCurrentSchema();
       await _createIncrementalSyncSchema();
       await _createIncrementalSyncStateSchema();
+      await _createSyncV2Schema();
       await _createPersonalLearningSchema();
     },
     onUpgrade: (migrator, from, to) async {
@@ -156,6 +158,8 @@ class LocalDatabase extends GeneratedDatabase {
       if (from < 25) await _createIncrementalSyncSchema();
       if (from < 26) await _createIncrementalSyncStateSchema();
       if (from < 27) await _ensureSyncDeltaReconciledAtColumn();
+      if (from < 28) await _ensureMaterialSourceFileNameColumn();
+      if (from < 29) await _createSyncV2Schema();
     },
     beforeOpen: (details) async {
       await customStatement('PRAGMA foreign_keys = ON');
@@ -330,6 +334,18 @@ class LocalDatabase extends GeneratedDatabase {
     ''');
   }
 
+  Future<void> _ensureMaterialSourceFileNameColumn() async {
+    final columns = await customSelect('PRAGMA table_info(materials)').get();
+    if (columns.any(
+      (column) => column.read<String>('name') == 'source_file_name',
+    )) {
+      return;
+    }
+    await customStatement(
+      'ALTER TABLE materials ADD COLUMN source_file_name TEXT',
+    );
+  }
+
   Future<void> _createCloudCatalogSchema() async {
     await customStatement('''
       CREATE TABLE IF NOT EXISTS cloud_material_catalog (
@@ -419,6 +435,40 @@ class LocalDatabase extends GeneratedDatabase {
       )
     )
   ''');
+
+  Future<void> _createSyncV2Schema() async {
+    await customStatement('''
+      CREATE TABLE IF NOT EXISTS sync_v2_account_state (
+        project_id TEXT NOT NULL,
+        local_uid TEXT NOT NULL,
+        cloud_owner_uid TEXT NOT NULL,
+        epoch INTEGER NOT NULL CHECK (epoch > 0),
+        catalog_revision INTEGER NOT NULL CHECK (catalog_revision >= 0),
+        progress_revision INTEGER NOT NULL DEFAULT 0 CHECK (progress_revision >= 0),
+        word_bank_revision INTEGER NOT NULL DEFAULT 0 CHECK (word_bank_revision >= 0),
+        initialized_at_ms INTEGER NOT NULL,
+        PRIMARY KEY (project_id, local_uid, cloud_owner_uid)
+      )
+    ''');
+    await customStatement('''
+      CREATE TABLE IF NOT EXISTS sync_v2_manifest_catalog (
+        owner_id TEXT NOT NULL,
+        scope TEXT NOT NULL,
+        entity_id TEXT NOT NULL,
+        payload_json TEXT NOT NULL,
+        PRIMARY KEY (owner_id, scope, entity_id)
+      )
+    ''');
+    await customStatement('''
+      CREATE TABLE IF NOT EXISTS sync_v2_tombstones (
+        owner_id TEXT NOT NULL,
+        scope TEXT NOT NULL,
+        entity_id TEXT NOT NULL,
+        revision INTEGER NOT NULL CHECK (revision >= 0),
+        PRIMARY KEY (owner_id, scope, entity_id)
+      )
+    ''');
+  }
 
   Future<void> _ensureSyncDeltaReconciledAtColumn() async {
     final columns = await customSelect('PRAGMA table_info(sync_delta_state)')

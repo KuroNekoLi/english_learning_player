@@ -1,3 +1,5 @@
+import 'dart:convert' show utf8;
+
 export 'sync_identity.dart';
 
 abstract interface class SyncConsentProvider {
@@ -40,6 +42,7 @@ final class CloudMaterialMetadata {
   const CloudMaterialMetadata({
     required this.materialId,
     required this.title,
+    this.sourceFileName,
     required this.assetId,
     required this.sha256,
     required this.byteLength,
@@ -51,6 +54,7 @@ final class CloudMaterialMetadata {
 
   final String materialId;
   final String title;
+  final String? sourceFileName;
   final String assetId;
   final String sha256;
   final int byteLength;
@@ -70,6 +74,7 @@ final class CloudMaterialMetadata {
     final mime = fields['mediaType'];
     final path = fields['storagePath'];
     final title = fields['title'];
+    final sourceFileName = fields['sourceFileName'];
     final opId = fields['opId'];
     final payloadHash = fields['payloadHash'];
     final id = RegExp(r'^[A-Za-z0-9_-]{1,128}$');
@@ -92,6 +97,10 @@ final class CloudMaterialMetadata {
         path != 'users/$uid/assets/$assetId/$sha' ||
         title is! String ||
         title.isEmpty ||
+        (sourceFileName != null &&
+            (sourceFileName is! String ||
+                sourceFileName.isEmpty ||
+                utf8.encode(sourceFileName).length > 1024)) ||
         opId is! String ||
         opId.isEmpty ||
         payloadHash is! String ||
@@ -101,6 +110,7 @@ final class CloudMaterialMetadata {
     return CloudMaterialMetadata(
       materialId: materialId,
       title: title,
+      sourceFileName: sourceFileName as String?,
       assetId: assetId,
       sha256: sha,
       byteLength: size,
@@ -111,20 +121,23 @@ final class CloudMaterialMetadata {
     );
   }
 
-  Map<String, Object> toFirestoreDocument(String uid) => {
-    'schemaVersion': 1,
-    'ownerId': uid,
-    'materialId': materialId,
-    'title': title,
-    'audioAssetId': assetId,
-    'assetSha256': sha256,
-    'byteLength': byteLength,
-    'mediaType': mediaType,
-    'storagePath': storagePath,
-    'opId': opId,
-    'payloadHash': payloadHash,
-    'status': 'cloudReady',
-  };
+  Map<String, Object> toFirestoreDocument(String uid) {
+    return {
+      'schemaVersion': 1,
+      'ownerId': uid,
+      'materialId': materialId,
+      'title': title,
+      'sourceFileName': ?sourceFileName,
+      'audioAssetId': assetId,
+      'assetSha256': sha256,
+      'byteLength': byteLength,
+      'mediaType': mediaType,
+      'storagePath': storagePath,
+      'opId': opId,
+      'payloadHash': payloadHash,
+      'status': 'cloudReady',
+    };
+  }
 }
 
 enum CloudDownloadPhase { queued, audio, subtitles, failed }

@@ -51,3 +51,11 @@ flutter test --no-pub --reporter expanded tool/wp33_sync_baseline_benchmark_test
 ## 尚未量測
 
 以 Emulator 取得的 100–10,000 scale document read/write 計費代理數、Storage request/bytes、上下載 bytes、SQLite statement trace count、首次播放、峰值記憶體、各類單項變更案例。現有 Auth/Firestore/Storage/Functions Emulator tests 已通過，但只是既有小量整合場景，不是規模 benchmark。不可將 Emulator 估值套用到正式帳單；也不可將 synthetic SQLite wall time推論成裝置資料庫性能。
+
+## iPhone X Read Amplification baseline（WP-33.11）
+
+使用者提供的完整 Xcode Log 已作為真機 baseline；逐類別狀態、HTTP headers/body latency 分布、documents returned、run ID、404 解讀及診斷限制見 [WP-33.11.md](WP-33.11.md)。Startup run `222bad0d` 在 91,267 ms 後失敗：1,167 HTTP requests，其中 Firestore 類別 1,153、`firebase_api` 12、Storage subtitle GET 2。舊分類下 materials-related 為 853 requests / 1,456 documents / 12 HTTP 404；progress 為 293 requests / 11 documents / 282 HTTP 404。這是 HTTP/解碼統計，不能當作 billable reads。
+
+同一份 Log 的後續 `cfed1c24` 已進入 `delta`，共 8 journal queries / 9 events、2 word-context reads，沒有 material reads 或 hydration；該 run 自身仍回報 `other_sync_error`。這證明不能把所有 automatic polls 都說成重跑 initial-full。
+
+舊版 request trace 沒有 per-request ID，故每一個 status/header latency 可計數，但無法在併發下可靠配對每一 request 與 body latency/document count。WP-33.11 新增 request ID 與 per-request document diagnostics；重新執行 iPhone 測試前，真機 Before/After 尚無新版本數據。單次 404 對 optional Firestore document 代表不存在；progress 應是 sparse data，不能逐教材 GET 以確認空文件。Sparse Progress Snapshot 尚待實作。

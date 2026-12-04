@@ -108,6 +108,7 @@ final class SqliteSyncOutbox implements SyncOutbox {
   static String canonicalMaterialPayload({
     required String materialId,
     required String title,
+    String? sourceFileName,
     required String assetId,
     required String sha256,
     required int byteLength,
@@ -116,6 +117,7 @@ final class SqliteSyncOutbox implements SyncOutbox {
     'schemaVersion': 1,
     'materialId': materialId,
     'title': title,
+    'sourceFileName': ?sourceFileName,
     'assetId': assetId,
     'sha256': sha256,
     'byteLength': byteLength,

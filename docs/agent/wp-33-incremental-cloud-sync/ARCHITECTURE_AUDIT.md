@@ -4,8 +4,8 @@
 
 ## 工具與驗證環境
 
-- CodePilot Mac `hello` 成功，central trust 為 Full；但其五個核准專案不含本 ELP checkout，故 CodePilot 無法對本機專案做 graph/source 工作樹驗證。
-- CodePilot workspace health：Node v26.5.0、Git 2.50.1、SQLite integrity `ok`。Docker CLI 28.4.0 存在但 daemon 不可用，固定 runner `ready=false`。本機有 Firebase CLI 14.4.0 及 `node_modules/.bin/firebase`；本次尚未啟動 Emulator。
+- CodePilot Mac Gateway/health 可用，workspace list 有五個核准專案；核准項目「英文學習」對 `AGENTS.md`、`docs/README.md`、`pubspec.yaml` 的 `file_read` 都回 `PATH_NOT_FOUND`，無法證明是本 checkout，因此未用 CodePilot 驗證此工作樹/程式圖。本機 checkout 以使用者指定路徑操作。
+- CodePilot workspace health：Node v26.5.0、Git 2.50.1、SQLite integrity `ok`。Docker CLI 28.4.0 存在但 daemon 不可用，固定 runner `ready=false`。本機有 Firebase CLI 14.4.0；本 follow-up 已在 demo Firebase Emulator 執行 Rules/Functions/Storage regression，未接正式 Firebase。
 - 不連正式 Firebase、不執行正式資料變更；Emulator/合成資料才可作測試輸入。
 - Git remote 為使用者指定的 GitHub repository；本次只作唯讀參照，不 push。
 
@@ -21,7 +21,7 @@
 
 ## 同步頻率
 
-檢查 `sync_landing.dart`：queue/media/progress poll 為 5 秒；catalog poll 為 2 分鐘。故目錄仍全量檢查但不應描述成每 5 秒全目錄刷新。前景活動期間理論上每小時最多 30 次 catalog refresh；請求數依教材及每個子同步集合而變。
+檢查 `sync_landing.dart`：有待辦時 queue/media/progress poll 可為 5 秒；閒置時退避 15–300 秒；catalog/journal poll 起始 2 分鐘並退避至 15 分鐘；完整 reconciliation 為 24 小時。已知的完整 hydration 會逐教材讀字幕、Learning 與 progress。WP-33.10 後一般增量輪詢不重播 baseline 前的 journal；失敗的 child hydration 不再令完整 baseline 每輪重跑，會以一小時 backoff 再做完整對帳。真機 HTTP/Firestore 實際 read 統計仍須看 Debug trace 與 Cloud Monitoring，兩者數字不等價。
 
 ## 已識別的設計約束
 

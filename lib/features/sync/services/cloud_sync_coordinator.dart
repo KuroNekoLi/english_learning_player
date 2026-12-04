@@ -209,6 +209,7 @@ final class CloudSyncCoordinator {
       final metadata = CloudMaterialMetadata(
         materialId: payload.materialId,
         title: payload.title,
+        sourceFileName: payload.sourceFileName,
         assetId: asset.id,
         sha256: asset.sha256,
         byteLength: asset.byteLength,
@@ -470,6 +471,7 @@ final class CloudSyncCoordinator {
       return _MaterialPayload(
         materialId: json['materialId'] as String,
         title: json['title'] as String,
+        sourceFileName: json['sourceFileName'] as String?,
         assetId: json['assetId'] as String,
         sha256: json['sha256'] as String,
         byteLength: json['byteLength'] as int,
@@ -497,6 +499,7 @@ final class _MaterialPayload {
   const _MaterialPayload({
     required this.materialId,
     required this.title,
+    required this.sourceFileName,
     required this.assetId,
     required this.sha256,
     required this.byteLength,
@@ -505,6 +508,7 @@ final class _MaterialPayload {
 
   final String materialId;
   final String title;
+  final String? sourceFileName;
   final String assetId;
   final String sha256;
   final int byteLength;

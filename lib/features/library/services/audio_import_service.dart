@@ -46,6 +46,7 @@ final class AudioImportService {
       ),
       sourceKey: source.sourceKey,
       title: _titleFromName(source.name),
+      sourceFileName: source.name,
       materialId: _uuid.v4(),
       createdAt: now,
     );

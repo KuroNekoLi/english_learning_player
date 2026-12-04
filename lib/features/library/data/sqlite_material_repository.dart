@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:crypto/crypto.dart';
 import 'package:drift/drift.dart';
 
 import '../../../core/db/account_scope.dart';
@@ -13,6 +14,8 @@ import 'sqlite_subtitle_track_store.dart';
 import '../../subtitles/domain/subtitle_models.dart';
 import '../../subtitles/data/sqlite_standalone_subtitle_file_store.dart';
 import '../../subtitles/domain/standalone_subtitle_file.dart';
+import '../../sync/domain/account_snapshot.dart';
+import '../../sync/domain/sync_v2_catalog_event.dart';
 import '../../subtitles/standalone_subtitle_file_repository.dart';
 
 final class SqliteMaterialRepository
@@ -126,10 +129,11 @@ final class SqliteMaterialRepository
           await _database.customStatement(
             '''
             INSERT INTO materials
-              (owner_id, id, audio_asset_id, title, status, created_at_ms)
-            VALUES (?, ?, ?, ?, 'localReady', ?)
+              (owner_id, id, audio_asset_id, title, source_file_name, status, created_at_ms)
+            VALUES (?, ?, ?, ?, ?, 'localReady', ?)
             ON CONFLICT(owner_id, id) DO UPDATE SET
-              audio_asset_id = excluded.audio_asset_id
+              audio_asset_id = excluded.audio_asset_id,
+              source_file_name = COALESCE(excluded.source_file_name, materials.source_file_name)
               WHERE EXISTS (
                 SELECT 1 FROM media_assets AS a
                 WHERE a.owner_id = materials.owner_id
@@ -141,6 +145,7 @@ final class SqliteMaterialRepository
               item.materialId,
               assetId,
               item.title,
+              item.sourceFileName,
               now.millisecondsSinceEpoch,
             ],
           );
@@ -181,6 +186,496 @@ final class SqliteMaterialRepository
         );
       });
 
+  /// Applies a validated account snapshot and its high-water in one SQLite
+  /// transaction. Only metadata/manifests are stored; content bodies remain
+  /// lazy and local pending LibraryChange rows keep precedence.
+  Future<void> applyAccountSnapshot({
+    required String projectId,
+    required AccountSnapshot snapshot,
+    required int initializedAtMs,
+  }) => _database.transaction(() async {
+    if (projectId.isEmpty || initializedAtMs <= 0) {
+      throw ArgumentError('Invalid snapshot scope or timestamp.');
+    }
+    final now = DateTime.fromMillisecondsSinceEpoch(
+      initializedAtMs,
+      isUtc: true,
+    );
+    final catalog = snapshot.materials.map(_snapshotMaterial).toList();
+    await _database.customStatement(
+      'DELETE FROM cloud_material_catalog WHERE owner_id = ?',
+      [_scope.ownerId],
+    );
+    for (final item in catalog) {
+      final assetId = await _ensureAsset(
+        StoredAudioAsset(
+          id: item.assetId,
+          sha256: item.sha256,
+          byteLength: item.byteLength,
+          mediaType: item.mediaType,
+          relativePath: '',
+        ),
+        now,
+        requireMatchingMetadata: true,
+      );
+      await _database.customStatement(
+        '''
+        INSERT INTO materials
+          (owner_id, id, audio_asset_id, title, source_file_name, status, created_at_ms)
+        VALUES (?, ?, ?, ?, ?, 'localReady', ?)
+        ON CONFLICT(owner_id, id) DO UPDATE SET
+          audio_asset_id = excluded.audio_asset_id,
+          source_file_name = COALESCE(excluded.source_file_name, materials.source_file_name)
+        WHERE EXISTS (
+          SELECT 1 FROM media_assets AS a
+          WHERE a.owner_id = materials.owner_id
+            AND a.id = materials.audio_asset_id AND a.relative_path = ''
+        )
+        ''',
+        [
+          _scope.ownerId,
+          item.materialId,
+          assetId,
+          item.title,
+          item.sourceFileName,
+          initializedAtMs,
+        ],
+      );
+      await _database.customStatement(
+        '''
+        INSERT INTO material_sync_state
+          (owner_id, material_id, state, last_synced_at_ms)
+        VALUES (?, ?, 'cloudReady', ?)
+        ON CONFLICT(owner_id, material_id) DO NOTHING
+        ''',
+        [_scope.ownerId, item.materialId, initializedAtMs],
+      );
+      await _database.customStatement(
+        '''
+        INSERT INTO cloud_material_catalog
+          (owner_id, material_id, sha256, payload_json)
+        VALUES (?, ?, ?, ?)
+        ''',
+        [
+          _scope.ownerId,
+          item.materialId,
+          item.sha256,
+          jsonEncode(item.toFirestoreDocument(_scope.cloudUid)),
+        ],
+      );
+    }
+
+    await _database.customStatement(
+      'DELETE FROM sync_v2_manifest_catalog WHERE owner_id = ?',
+      [_scope.ownerId],
+    );
+    await _database.customStatement(
+      'DELETE FROM sync_v2_tombstones WHERE owner_id = ?',
+      [_scope.ownerId],
+    );
+    for (final folder in snapshot.folders) {
+      final fields = folder['libraryFields'];
+      if (fields is Map<String, Object?>) {
+        await _mergeSnapshotLibraryField(
+          field: 'folderName',
+          id: folder['id'] as String,
+          value: folder['name'] as String,
+          version: fields['folderName'],
+        );
+        await _mergeSnapshotLibraryField(
+          field: 'folderParent',
+          id: folder['id'] as String,
+          value: (folder['parentId'] as String?) ?? '',
+          version: fields['folderParent'],
+        );
+      }
+    }
+    for (final material in snapshot.materials) {
+      final id = material['id'] as String;
+      final fields = material['libraryFields'];
+      if (fields is Map<String, Object?>) {
+        await _mergeSnapshotLibraryField(
+          field: 'materialTitle',
+          id: id,
+          value: material['displayName'] as String,
+          version: fields['materialTitle'],
+        );
+        await _mergeSnapshotLibraryField(
+          field: 'materialFolders',
+          id: id,
+          value: jsonEncode(material['folderIds']),
+          version: fields['materialFolders'],
+        );
+      }
+      for (final track in material['subtitleTracks'] as List) {
+        final language = (track as Map<String, Object?>)['languageTag'];
+        await _insertSnapshotManifest('subtitles', '$id:$language', track);
+      }
+      final learning = material['learningManifest'];
+      if (learning is Map<String, Object?>) {
+        await _insertSnapshotManifest('learning', id, learning);
+      }
+    }
+    for (final item in snapshot.standaloneSubtitles) {
+      await _insertSnapshotManifest(
+        'standaloneSubtitles',
+        item['id'] as String,
+        item,
+      );
+    }
+    for (final tombstone in snapshot.tombstones) {
+      await _database.customStatement(
+        '''
+        INSERT INTO sync_v2_tombstones (owner_id, scope, entity_id, revision)
+        VALUES (?, ?, ?, ?)
+        ''',
+        [
+          _scope.ownerId,
+          tombstone['scope'],
+          tombstone['id'],
+          tombstone['revision'],
+        ],
+      );
+    }
+    await _database.customStatement(
+      '''
+      INSERT INTO sync_v2_account_state
+        (project_id, local_uid, cloud_owner_uid, epoch, catalog_revision,
+         progress_revision, word_bank_revision, initialized_at_ms)
+      VALUES (?, ?, ?, ?, ?, 0, 0, ?)
+      ON CONFLICT(project_id, local_uid, cloud_owner_uid) DO UPDATE SET
+        epoch = excluded.epoch,
+        catalog_revision = excluded.catalog_revision,
+        initialized_at_ms = excluded.initialized_at_ms
+      ''',
+      [
+        projectId,
+        _scope.ownerId,
+        _scope.cloudUid,
+        snapshot.epoch,
+        snapshot.highWater,
+        initializedAtMs,
+      ],
+    );
+    await _database.customStatement(
+      '''
+      DELETE FROM offline_download_requests AS request
+      WHERE request.owner_id = ? AND NOT EXISTS (
+        SELECT 1 FROM cloud_material_catalog AS catalog
+        WHERE catalog.owner_id = request.owner_id
+          AND catalog.material_id = request.material_id
+          AND catalog.sha256 = request.sha256
+      )
+      ''',
+      [_scope.ownerId],
+    );
+  });
+
+  /// Applies one direct payload event and advances the catalog high-water in
+  /// the same SQLite transaction. A replay of an already committed sequence
+  /// is harmless; gaps and epoch changes require a fresh snapshot.
+  Future<CloudMaterialMetadata?> applySyncV2CatalogEvent({
+    required String projectId,
+    required SyncV2CatalogEvent event,
+    required int nowMs,
+  }) => _database.transaction(() async {
+    final state = await _database
+        .customSelect(
+          '''
+      SELECT epoch, catalog_revision FROM sync_v2_account_state
+      WHERE project_id = ? AND local_uid = ? AND cloud_owner_uid = ?
+      ''',
+          variables: [
+            Variable.withString(projectId),
+            Variable.withString(_scope.ownerId),
+            Variable.withString(_scope.cloudUid),
+          ],
+        )
+        .getSingleOrNull();
+    if (state == null) throw StateError('Account snapshot is not initialized.');
+    final epoch = state.read<int>('epoch');
+    final revision = state.read<int>('catalog_revision');
+    if (event.epoch != epoch) {
+      throw const SyncFailure(
+        SyncFailureKind.transient,
+        'sync_v2_epoch_changed',
+      );
+    }
+    if (event.sequence <= revision) return null;
+    if (event.sequence != revision + 1) {
+      throw const SyncFailure(
+        SyncFailureKind.transient,
+        'sync_v2_sequence_gap',
+      );
+    }
+    final scope = event.scope;
+    final operation = event.operation;
+    final entity = event.payload['entity'];
+    CloudMaterialMetadata? changed;
+    switch (scope) {
+      case 'materials':
+        if (operation == 'delete') {
+          await _database.customStatement(
+            'DELETE FROM cloud_material_catalog WHERE owner_id = ? AND material_id = ?',
+            [_scope.ownerId, event.entityId],
+          );
+          await _database.customStatement(
+            'DELETE FROM offline_download_requests WHERE owner_id = ? AND material_id = ?',
+            [_scope.ownerId, event.entityId],
+          );
+        } else {
+          if (entity is! Map<String, Object?>) _invalidV2Payload();
+          final item = CloudMaterialMetadata.fromDocument(
+            _scope.cloudUid,
+            entity,
+          );
+          final assetId = await _ensureAsset(
+            StoredAudioAsset(
+              id: item.assetId,
+              sha256: item.sha256,
+              byteLength: item.byteLength,
+              mediaType: item.mediaType,
+              relativePath: '',
+            ),
+            DateTime.fromMillisecondsSinceEpoch(nowMs, isUtc: true),
+            requireMatchingMetadata: true,
+          );
+          await _database.customStatement(
+            '''
+            INSERT INTO materials
+              (owner_id, id, audio_asset_id, title, source_file_name, status, created_at_ms)
+            VALUES (?, ?, ?, ?, ?, 'localReady', ?)
+            ON CONFLICT(owner_id, id) DO UPDATE SET
+              audio_asset_id = excluded.audio_asset_id,
+              source_file_name = COALESCE(excluded.source_file_name, materials.source_file_name)
+            WHERE EXISTS (
+              SELECT 1 FROM media_assets AS a WHERE a.owner_id = materials.owner_id
+                AND a.id = materials.audio_asset_id AND a.relative_path = ''
+            )
+            ''',
+            [
+              _scope.ownerId,
+              item.materialId,
+              assetId,
+              item.title,
+              item.sourceFileName,
+              nowMs,
+            ],
+          );
+          await _database.customStatement(
+            '''
+            INSERT INTO cloud_material_catalog (owner_id, material_id, sha256, payload_json)
+            VALUES (?, ?, ?, ?)
+            ON CONFLICT(owner_id, material_id) DO UPDATE SET
+              sha256 = excluded.sha256, payload_json = excluded.payload_json
+            ''',
+            [
+              _scope.ownerId,
+              item.materialId,
+              item.sha256,
+              jsonEncode(item.toFirestoreDocument(_scope.cloudUid)),
+            ],
+          );
+          changed = item;
+        }
+      case 'library':
+        if (entity is! Map<String, Object?>) _invalidV2Payload();
+        final field = entity['field'];
+        final id = entity['entityId'];
+        final value = entity['value'];
+        final fieldRevision = entity['revision'];
+        final opId = entity['opId'];
+        if (field is! String ||
+            id is! String ||
+            value is! String ||
+            fieldRevision is! int ||
+            opId is! String ||
+            !const {
+              'folderName',
+              'folderParent',
+              'folderDeleted',
+              'materialTitle',
+              'materialFolders',
+              'materialDeleted',
+            }.contains(field) ||
+            id != event.entityId) {
+          _invalidV2Payload();
+        }
+        await _mergeSnapshotLibraryField(
+          field: field,
+          id: id,
+          value: value,
+          version: {'revision': fieldRevision, 'opId': opId},
+        );
+        // LibraryChange tombstones are journaled as field upserts whose value
+        // represents the deletion marker; only entity-scoped delete events use
+        // operation == 'delete'. Support both wire forms.
+        if (field == 'materialDeleted' &&
+            (operation == 'delete' || value == '1' || value == 'true')) {
+          await _database.customStatement(
+            'DELETE FROM cloud_material_catalog WHERE owner_id = ? AND material_id = ?',
+            [_scope.ownerId, id],
+          );
+        }
+      case 'subtitles':
+      case 'learning':
+      case 'standaloneSubtitles':
+        final id = scope == 'learning' && entity is Map<String, Object?>
+            ? (entity['materialId'] as String?) ?? event.entityId
+            : event.entityId;
+        if (operation == 'delete') {
+          await _database.customStatement(
+            'DELETE FROM sync_v2_manifest_catalog WHERE owner_id = ? AND scope = ? AND entity_id = ?',
+            [_scope.ownerId, scope, id],
+          );
+        } else {
+          if (entity is! Map<String, Object?>) _invalidV2Payload();
+          await _database.customStatement(
+            '''
+            INSERT INTO sync_v2_manifest_catalog (owner_id, scope, entity_id, payload_json)
+            VALUES (?, ?, ?, ?)
+            ON CONFLICT(owner_id, scope, entity_id) DO UPDATE SET payload_json = excluded.payload_json
+            ''',
+            [_scope.ownerId, scope, id, jsonEncode(entity)],
+          );
+        }
+      default:
+        _invalidV2Payload();
+    }
+    if (operation == 'delete') {
+      await _database.customStatement(
+        '''
+        INSERT INTO sync_v2_tombstones (owner_id, scope, entity_id, revision)
+        VALUES (?, ?, ?, ?)
+        ON CONFLICT(owner_id, scope, entity_id) DO UPDATE SET revision = excluded.revision
+        ''',
+        [_scope.ownerId, scope, event.entityId, event.sequence],
+      );
+    } else {
+      await _database.customStatement(
+        'DELETE FROM sync_v2_tombstones WHERE owner_id = ? AND scope = ? AND entity_id = ?',
+        [_scope.ownerId, scope, event.entityId],
+      );
+    }
+    await _database.customStatement(
+      '''
+      UPDATE sync_v2_account_state SET catalog_revision = ?
+      WHERE project_id = ? AND local_uid = ? AND cloud_owner_uid = ?
+        AND epoch = ? AND catalog_revision = ?
+      ''',
+      [
+        event.sequence,
+        projectId,
+        _scope.ownerId,
+        _scope.cloudUid,
+        epoch,
+        revision,
+      ],
+    );
+    return changed;
+  });
+
+  static Never _invalidV2Payload() => throw const SyncFailure(
+    SyncFailureKind.invalidData,
+    'invalid_sync_v2_catalog_payload',
+  );
+
+  CloudMaterialMetadata _snapshotMaterial(Map<String, Object?> record) {
+    final id = record['id'];
+    final title = record['displayName'];
+    final assetId = record['assetId'];
+    final hash = record['sha256'];
+    final byteLength = record['byteLength'];
+    final mediaType = record['mediaType'];
+    if (id is! String ||
+        title is! String ||
+        assetId is! String ||
+        hash is! String ||
+        byteLength is! int ||
+        mediaType is! String) {
+      throw const SyncFailure(
+        SyncFailureKind.invalidData,
+        'invalid_account_snapshot',
+      );
+    }
+    final path = 'users/${_scope.cloudUid}/assets/$assetId/$hash';
+    final projectionHash = sha256
+        .convert(utf8.encode(jsonEncode(record)))
+        .toString();
+    return CloudMaterialMetadata(
+      materialId: id,
+      title: title,
+      sourceFileName: record['sourceFileName'] as String?,
+      assetId: assetId,
+      sha256: hash,
+      byteLength: byteLength,
+      mediaType: mediaType,
+      storagePath: path,
+      opId: 'snapshot-${record['revision'] ?? 0}',
+      payloadHash: projectionHash,
+    );
+  }
+
+  Future<void> _insertSnapshotManifest(
+    String scope,
+    String id,
+    Map<String, Object?> payload,
+  ) => _database.customStatement(
+    '''
+    INSERT INTO sync_v2_manifest_catalog (owner_id, scope, entity_id, payload_json)
+    VALUES (?, ?, ?, ?)
+    ''',
+    [_scope.ownerId, scope, id, jsonEncode(payload)],
+  );
+
+  Future<void> _mergeSnapshotLibraryField({
+    required String field,
+    required String id,
+    required String value,
+    required Object? version,
+  }) async {
+    if (version is! Map<String, Object?> ||
+        version['revision'] is! int ||
+        version['opId'] is! String) {
+      return;
+    }
+    final revision = version['revision'] as int;
+    final opId = version['opId'] as String;
+    if (revision <= 0 || opId.isEmpty) return;
+    final current = await _database
+        .customSelect(
+          '''
+      SELECT revision, op_id, pending FROM library_changes
+      WHERE owner_id = ? AND field = ? AND entity_id = ?
+      ''',
+          variables: [
+            Variable.withString(_scope.ownerId),
+            Variable.withString(field),
+            Variable.withString(id),
+          ],
+        )
+        .getSingleOrNull();
+    if (current != null) {
+      if (current.read<int>('pending') == 1) return;
+      final localRevision = current.read<int>('revision');
+      final localOpId = current.read<String>('op_id');
+      if (localRevision > revision ||
+          (localRevision == revision && localOpId.compareTo(opId) >= 0)) {
+        return;
+      }
+    }
+    await _database.customStatement(
+      '''
+      INSERT INTO library_changes (owner_id, field, entity_id, value, revision, op_id, pending)
+      VALUES (?, ?, ?, ?, ?, ?, 0)
+      ON CONFLICT(owner_id, field, entity_id) DO UPDATE SET
+        value = excluded.value, revision = excluded.revision,
+        op_id = excluded.op_id, pending = 0
+      ''',
+      [_scope.ownerId, field, id, value, revision, opId],
+    );
+  }
+
   /// Apply one remote material without deleting/replacing the complete catalog.
   /// Returns false when its user-visible and asset metadata are unchanged.
   Future<bool> upsertCloudMaterialDelta(CloudMaterialMetadata item) =>
@@ -192,7 +687,8 @@ final class SqliteMaterialRepository
             previous.sha256 == item.sha256 &&
             previous.byteLength == item.byteLength &&
             previous.mediaType == item.mediaType &&
-            previous.storagePath == item.storagePath) {
+            previous.storagePath == item.storagePath &&
+            previous.sourceFileName == item.sourceFileName) {
           return false;
         }
         final now = DateTime.now().toUtc();
@@ -210,10 +706,11 @@ final class SqliteMaterialRepository
         await _database.customStatement(
           '''
           INSERT INTO materials
-            (owner_id, id, audio_asset_id, title, status, created_at_ms)
-          VALUES (?, ?, ?, ?, 'localReady', ?)
+            (owner_id, id, audio_asset_id, title, source_file_name, status, created_at_ms)
+          VALUES (?, ?, ?, ?, ?, 'localReady', ?)
           ON CONFLICT(owner_id, id) DO UPDATE SET
-            audio_asset_id = excluded.audio_asset_id
+            audio_asset_id = excluded.audio_asset_id,
+            source_file_name = COALESCE(excluded.source_file_name, materials.source_file_name)
             WHERE EXISTS (
               SELECT 1 FROM media_assets AS a
               WHERE a.owner_id = materials.owner_id
@@ -225,6 +722,7 @@ final class SqliteMaterialRepository
             item.materialId,
             assetId,
             item.title,
+            item.sourceFileName,
             now.millisecondsSinceEpoch,
           ],
         );
@@ -313,6 +811,19 @@ final class SqliteMaterialRepository
     return rows.map(_decodeCloudMaterial).toList(growable: false);
   }
 
+  Future<List<CloudMaterialMetadata>> cloudCatalog() async {
+    final rows = await _database
+        .customSelect(
+          '''
+      SELECT payload_json FROM cloud_material_catalog
+      WHERE owner_id = ? ORDER BY material_id
+      ''',
+          variables: [Variable.withString(_scope.ownerId)],
+        )
+        .get();
+    return List.unmodifiable(rows.map(_decodeCloudMaterial));
+  }
+
   Future<CloudMaterialMetadata?> readCloudMaterial(String materialId) async {
     final row = await _database
         .customSelect(
@@ -349,7 +860,9 @@ final class SqliteMaterialRepository
              a.sha256, a.byte_length,
              a.relative_path,
              c.sha256 AS cloud_sha256,
-             json_extract(c.payload_json, '\$.title') AS cloud_title
+             json_extract(c.payload_json, '\$.title') AS cloud_title,
+             COALESCE(json_extract(c.payload_json, '\$.sourceFileName'),
+                      m.source_file_name) AS source_file_name
       FROM materials AS m
       JOIN media_assets AS a
         ON a.owner_id = m.owner_id AND a.id = m.audio_asset_id
@@ -400,6 +913,7 @@ final class SqliteMaterialRepository
                     row.readNullable<String>('cloud_title') ??
                         row.read<String>('title'),
                   ),
+                  sourceFileName: row.readNullable<String>('source_file_name'),
                   audioAssetId: row.read<String>('audio_asset_id'),
                   audioSha256: row.read<String>('sha256'),
                   byteLength: row.read<int>('byte_length'),
@@ -474,6 +988,7 @@ final class SqliteMaterialRepository
     required StoredAudioAsset asset,
     required String sourceKey,
     required String title,
+    String? sourceFileName,
     required String materialId,
     required DateTime createdAt,
   }) async => _database.transaction(() async {
@@ -484,7 +999,7 @@ final class SqliteMaterialRepository
     final existing = await _database
         .customSelect(
           '''
-      SELECT m.id, m.owner_id, m.title, m.audio_asset_id, m.status,
+      SELECT m.id, m.owner_id, m.title, m.source_file_name, m.audio_asset_id, m.status,
              m.created_at_ms, m.duration_ms, m.downloaded_at_ms,
              a.sha256, a.byte_length
       FROM material_sources AS s
@@ -512,15 +1027,16 @@ final class SqliteMaterialRepository
     await _database.customStatement(
       '''
       INSERT INTO materials
-        (owner_id, id, audio_asset_id, title, status, created_at_ms,
+        (owner_id, id, audio_asset_id, title, source_file_name, status, created_at_ms,
          downloaded_at_ms)
-      VALUES (?, ?, ?, ?, 'localReady', ?, ?)
+      VALUES (?, ?, ?, ?, ?, 'localReady', ?, ?)
       ''',
       [
         _scope.ownerId,
         materialId,
         assetId,
         title,
+        sourceFileName,
         storedCreatedAt.millisecondsSinceEpoch,
         storedCreatedAt.millisecondsSinceEpoch,
       ],
@@ -539,6 +1055,7 @@ final class SqliteMaterialRepository
       sha256: asset.sha256,
       byteLength: asset.byteLength,
       mediaType: asset.mediaType,
+      sourceFileName: sourceFileName,
     );
     await SqliteSyncOutbox.enqueueMaterialInTransaction(
       db: _database,
@@ -552,6 +1069,7 @@ final class SqliteMaterialRepository
         id: materialId,
         ownerId: _scope.ownerId,
         title: title,
+        sourceFileName: sourceFileName,
         audioAssetId: assetId,
         audioSha256: asset.sha256,
         byteLength: asset.byteLength,
@@ -628,6 +1146,7 @@ final class SqliteMaterialRepository
         .customSelect(
           '''
       SELECT m.id, m.owner_id, m.title, m.audio_asset_id, m.created_at_ms,
+             m.source_file_name,
              m.duration_ms, m.downloaded_at_ms,
              COALESCE(ms.state, m.status) AS status,
              a.sha256, a.byte_length, a.media_type, a.relative_path
@@ -655,6 +1174,7 @@ final class SqliteMaterialRepository
           final cached = await _database
               .customSelect(
                 '''SELECT m.id, m.owner_id, m.title, m.audio_asset_id,
+                      m.source_file_name,
                       m.created_at_ms, m.duration_ms, m.downloaded_at_ms,
                       COALESCE(ms.state, m.status) AS status,
                       a.sha256, a.byte_length
@@ -706,6 +1226,7 @@ final class SqliteMaterialRepository
         id: materialId,
         ownerId: _scope.ownerId,
         title: existing.read<String>('title'),
+        sourceFileName: existing.readNullable<String>('source_file_name'),
         audioAssetId: replacementId,
         audioSha256: asset.sha256,
         byteLength: asset.byteLength,
@@ -792,6 +1313,7 @@ final class SqliteMaterialRepository
     id: row.read<String>('id'),
     ownerId: row.read<String>('owner_id'),
     title: row.read<String>('title'),
+    sourceFileName: row.readNullable<String>('source_file_name'),
     audioAssetId: row.read<String>('audio_asset_id'),
     status: MaterialStatus.values.byName(row.read<String>('status')),
     createdAt: DateTime.fromMillisecondsSinceEpoch(

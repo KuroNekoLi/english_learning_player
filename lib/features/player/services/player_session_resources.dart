@@ -32,6 +32,7 @@ final class PlayerSessionResources {
     required LearningMaterial material,
     required bool Function() isCurrent,
     required void Function(PlaybackSnapshot) onPlayback,
+    Future<void> Function()? onPriorityCheckpoint,
   }) async {
     final deviceId = await repository.deviceId();
     if (!isCurrent()) return;
@@ -45,6 +46,7 @@ final class PlayerSessionResources {
       ),
       clock: DateTime.now,
     );
+    _onPriorityCheckpoint = onPriorityCheckpoint;
     _playbackSubscription = audio.snapshots.listen((snapshot) {
       if (!isCurrent() || previewSuspended) return;
       unawaited(
@@ -65,6 +67,7 @@ final class PlayerSessionResources {
       snapshot.positionMs,
       playing: snapshot.playing,
     );
+    _flushPriorityCheckpoint();
   }
 
   Future<void> onLifecycleExit(PlaybackSnapshot snapshot) async {
@@ -85,6 +88,7 @@ final class PlayerSessionResources {
       () async {
         await snapshots?.cancel();
         await recorder?.dispose(finalState: finalState);
+        await _onPriorityCheckpoint?.call();
       }(),
     ]).then<void>((_) {});
 
@@ -111,5 +115,13 @@ final class PlayerSessionResources {
     learning = null;
     await subscription?.cancel();
     await session?.dispose();
+  }
+
+  Future<void> Function()? _onPriorityCheckpoint;
+
+  void _flushPriorityCheckpoint() {
+    final callback = _onPriorityCheckpoint;
+    if (callback == null) return;
+    unawaited(callback().catchError((Object _) {}));
   }
 }

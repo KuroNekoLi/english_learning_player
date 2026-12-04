@@ -9,6 +9,10 @@ final class FirebaseDocuments {
   final FirebaseIdentitySession session;
   final FirebaseHttp http;
 
+  static Map<String, Object?> decodeStructuredFields(
+    Map<String, dynamic> fields,
+  ) => _fromStructuredFields(fields);
+
   Future<String> _authToken() async {
     final uid = session.uid;
     if (uid == null) {
@@ -82,6 +86,36 @@ final class FirebaseDocuments {
       fields: _fromFields(record),
       updateTime: record['updateTime'] as String?,
     );
+  }
+
+  /// Reads nested Firestore values (including arrays and explicit nulls).
+  /// Kept separate from the legacy flat decoder so existing repositories do
+  /// not silently change their value contract.
+  Future<Map<String, Object?>?> readStructuredDocument(
+    String uid,
+    List<String> path,
+  ) async {
+    _requireOwner(uid, path);
+    final response = await http.send(
+      'GET',
+      endpoint.firestore(path),
+      authorization: () async => 'Bearer ${await _authToken()}',
+    );
+    if (response.statusCode == 404) {
+      response.trace?.expectedDocumentNotFound();
+      await http.read(response).drain<void>();
+      return null;
+    }
+    await http.requireSuccess(response);
+    final document = await http.json(response);
+    final fields = document['fields'];
+    if (fields is! Map<String, dynamic>) {
+      throw const SyncFailure(
+        SyncFailureKind.invalidData,
+        'invalid_firebase_response',
+      );
+    }
+    return _fromStructuredFields(fields);
   }
 
   Future<void> writeDocument(
@@ -239,5 +273,60 @@ final class FirebaseDocuments {
       }
     }
     return record;
+  }
+
+  static Map<String, Object?> _fromStructuredFields(
+    Map<String, dynamic> fields,
+  ) => {
+    for (final entry in fields.entries)
+      entry.key: _fromStructuredValue(entry.value),
+  };
+
+  static Object? _fromStructuredValue(Object? encoded) {
+    if (encoded is! Map<String, dynamic>) {
+      throw const SyncFailure(
+        SyncFailureKind.invalidData,
+        'invalid_firebase_value',
+      );
+    }
+    if (encoded.containsKey('stringValue')) return encoded['stringValue'];
+    if (encoded.containsKey('integerValue')) {
+      final parsed = int.tryParse('${encoded['integerValue']}');
+      if (parsed == null) {
+        throw const SyncFailure(
+          SyncFailureKind.invalidData,
+          'invalid_firebase_value',
+        );
+      }
+      return parsed;
+    }
+    if (encoded.containsKey('doubleValue')) {
+      final parsed = double.tryParse('${encoded['doubleValue']}');
+      if (parsed == null || !parsed.isFinite) {
+        throw const SyncFailure(
+          SyncFailureKind.invalidData,
+          'invalid_firebase_value',
+        );
+      }
+      return parsed;
+    }
+    if (encoded.containsKey('booleanValue')) return encoded['booleanValue'];
+    if (encoded.containsKey('nullValue')) return null;
+    final map = encoded['mapValue'];
+    if (map is Map<String, dynamic>) {
+      final nested = map['fields'];
+      if (nested == null) return <String, Object?>{};
+      if (nested is Map<String, dynamic>) return _fromStructuredFields(nested);
+    }
+    final array = encoded['arrayValue'];
+    if (array is Map<String, dynamic>) {
+      final values = array['values'];
+      if (values == null) return <Object?>[];
+      if (values is List) return values.map(_fromStructuredValue).toList();
+    }
+    throw const SyncFailure(
+      SyncFailureKind.invalidData,
+      'invalid_firebase_value',
+    );
   }
 }

@@ -89,7 +89,11 @@ final class FirebaseSyncLog {
         debugPrint(
           'ELP_SYNC_RUN finish run=$id trigger=$trigger '
           'durationMs=${watch.elapsedMilliseconds} '
-          'result=${failure == null && !stats.failed ? "ok" : "failed"}',
+          'result=${failure != null || stats.failed
+              ? "failed"
+              : stats.hasFailures
+              ? "partial"
+              : "ok"}',
         );
         stats.log(id, trigger);
       }
@@ -209,6 +213,7 @@ final class FirebaseHttpTrace {
   bool _expectedNotFound = false;
   int _documents = 0;
   bool _documentCountRecorded = false;
+  String? _serviceErrorCode;
 
   /// A missing optional Firestore document is a valid absence, not a failed
   /// synchronization request. Called by the document transport only for a
@@ -229,6 +234,11 @@ final class FirebaseHttpTrace {
       'requestBytes=${requestBytes ?? "stream"} status=network_error '
       'headersMs=${_watch.elapsedMilliseconds}',
     );
+  }
+
+  void serviceErrorCode(String? code) {
+    if (code == null || !RegExp(r'^[A-Z_]{2,40}$').hasMatch(code)) return;
+    _serviceErrorCode = code;
   }
 
   void headers(int statusCode) {
@@ -267,6 +277,7 @@ final class FirebaseHttpTrace {
           'ELP_SYNC_HTTP_BODY run=$runId request=$requestId category=$category '
           'responseBytes=$responseBytes durationMs=${_watch.elapsedMilliseconds} '
           'documents=${_documentCountRecorded ? _documents : "unknown"} '
+          'serviceErrorCode=${_serviceErrorCode ?? "unknown"} '
           'complete=$complete',
         );
       }
@@ -289,6 +300,8 @@ final class FirebaseSyncRunStats {
   final Map<String, _FirebaseSyncCategoryStats> _categories = {};
   final Map<String, String> _notFoundRequests = {};
   bool failed = false;
+
+  bool get hasFailures => _categories.values.any((item) => item.failures > 0);
 
   void markFailure() => failed = true;
 

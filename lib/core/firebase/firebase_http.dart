@@ -58,7 +58,13 @@ abstract class FirebaseHttp {
   Future<void> requireSuccess(FirebaseResponse response) async {
     final code = response.statusCode;
     if (code >= 200 && code < 300) return;
-    await read(response).drain<void>();
+    final body = <int>[];
+    await for (final chunk in read(response)) {
+      if (body.length < 8192) {
+        body.addAll(chunk.take(8192 - body.length));
+      }
+    }
+    response.trace?.serviceErrorCode(safeFirebaseServiceErrorCode(body));
     throw SyncFailure(switch (code) {
       401 => SyncFailureKind.unauthenticated,
       403 => SyncFailureKind.permissionDenied,
@@ -71,4 +77,31 @@ abstract class FirebaseHttp {
   static List<int> encode(Object data) => utf8.encode(jsonEncode(data));
 
   void close();
+}
+
+/// Extracts only a fixed Firebase error enum from an error body. Never returns
+/// server messages, paths, identifiers, or payload content to debug logs.
+String? safeFirebaseServiceErrorCode(List<int> bytes) {
+  const allowed = {
+    'INVALID_ARGUMENT',
+    'FAILED_PRECONDITION',
+    'PERMISSION_DENIED',
+    'UNAUTHENTICATED',
+    'NOT_FOUND',
+    'ALREADY_EXISTS',
+    'RESOURCE_EXHAUSTED',
+    'CANCELLED',
+    'UNKNOWN',
+    'INTERNAL',
+    'UNAVAILABLE',
+    'DEADLINE_EXCEEDED',
+  };
+  try {
+    final decoded = jsonDecode(utf8.decode(bytes));
+    final error = decoded is Map ? decoded['error'] : null;
+    final status = error is Map ? error['status'] : null;
+    return status is String && allowed.contains(status) ? status : null;
+  } on FormatException {
+    return null;
+  }
 }

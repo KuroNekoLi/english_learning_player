@@ -1,4 +1,15 @@
 {
-  "indexes": [],
+  "indexes": [
+    {
+      "collectionGroup": "subtitleTracks",
+      "queryScope": "COLLECTION_GROUP",
+      "fields": [{ "fieldPath": "ownerId", "order": "ASCENDING" }]
+    },
+    {
+      "collectionGroup": "learningDocuments",
+      "queryScope": "COLLECTION_GROUP",
+      "fields": [{ "fieldPath": "ownerId", "order": "ASCENDING" }]
+    }
+  ],
   "fieldOverrides": []
 }
