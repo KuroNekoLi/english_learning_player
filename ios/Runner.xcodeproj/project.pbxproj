@@ -470,11 +470,12 @@
 				DEVELOPMENT_TEAM = W2R2DW3K68;
 				ENABLE_BITCODE = NO;
 				INFOPLIST_FILE = Runner/Info.plist;
+				APP_DISPLAY_NAME = "English Learning Player (Debug)";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = com.linli.englishlearningplayer;
+				PRODUCT_BUNDLE_IDENTIFIER = com.linli.englishlearningplayer.debug;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_OBJC_BRIDGING_HEADER = "Runner/Runner-Bridging-Header.h";
 				SWIFT_VERSION = 5.0;
@@ -653,11 +654,12 @@
 				DEVELOPMENT_TEAM = W2R2DW3K68;
 				ENABLE_BITCODE = NO;
 				INFOPLIST_FILE = Runner/Info.plist;
+				APP_DISPLAY_NAME = "English Learning Player (Debug)";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = com.linli.englishlearningplayer;
+				PRODUCT_BUNDLE_IDENTIFIER = com.linli.englishlearningplayer.debug;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_OBJC_BRIDGING_HEADER = "Runner/Runner-Bridging-Header.h";
 				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
@@ -676,6 +678,7 @@
 				DEVELOPMENT_TEAM = W2R2DW3K68;
 				ENABLE_BITCODE = NO;
 				INFOPLIST_FILE = Runner/Info.plist;
+				APP_DISPLAY_NAME = "English Learning Player";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",

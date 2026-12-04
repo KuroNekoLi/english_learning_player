@@ -6,13 +6,14 @@
 
 - 2026-11-21 `firebase projects:list` 回覆 HTTP 401。請由專案擁有者在終端執行 `firebase login --reauth`，並確認能列出 `english-learning-player-auth`。
 - Firebase Console → Authentication → Sign-in method：Google provider 先前已啟用；Apple provider 須待 Apple Developer 設定完成後啟用。
-- Android 現有 applicationId：`com.linli.englishlearningplayer`。iOS/macOS Bundle ID：`com.linli.englishlearningplayer`。已採用使用者確認的正式候選 ID；尚未在 Firebase 或 Apple Developer 註冊。發佈前須確認此識別碼仍由專案擁有者控制。
+- Release 正式識別碼維持 Android applicationId 與 iOS/macOS Bundle ID：`com.linli.englishlearningplayer`。iOS Debug/Profile 與 Android Debug 使用獨立識別碼 `com.linli.englishlearningplayer.debug`，可與 Release 並存安裝；Debug 桌面名稱帶有 `(Debug)`。
+- 若要在 Debug App 使用 Google/Firebase 登入，需另外於 Firebase 註冊 Android 與 iOS 的 `.debug` App，配置各自的 Android SHA-1/SHA-256 及 iOS OAuth client/reversed client ID。現有 OAuth 設定仍對應 Release ID；macOS 不受這項 iOS Debug 分離影響。
 - 登入測試只需 Firebase Authentication，暫不開 Storage 或計費方案。
 
 ## Google OAuth
 
 1. 在同一 Firebase／Google Cloud 專案取得 **Web OAuth client ID**，設定 `ELP_GOOGLE_SERVER_CLIENT_ID`。
-2. Android：為實際 applicationId 登記 SHA-1、SHA-256，指紋可用 `cd android && ./gradlew signingReport` 查詢。正式發佈使用 Play App Signing 指紋。
+2. Android：為實際 applicationId 登記 SHA-1、SHA-256，指紋可用 `cd android && ./gradlew signingReport` 查詢。Debug ID 為 `com.linli.englishlearningplayer.debug`；Release ID 為 `com.linli.englishlearningplayer`。正式發佈使用 Play App Signing 指紋。
 3. iOS：取得 iOS OAuth client ID，填 `ELP_GOOGLE_IOS_CLIENT_ID`；建立 `ios/Flutter/SocialSignIn.local.xcconfig`，寫入 `ELP_GOOGLE_REVERSED_CLIENT_ID = com.googleusercontent.apps.XXX`。
 4. macOS：填 `ELP_GOOGLE_MACOS_CLIENT_ID`；建立 `macos/Runner/Configs/SocialSignIn.local.xcconfig` 設該平台 reversed client ID。macOS Google 登入必須有 Apple 核發的簽章與 Keychain Sharing。
 
