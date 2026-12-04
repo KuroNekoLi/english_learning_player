@@ -72,6 +72,7 @@ final class FirebaseDocuments {
       authorization: () async => 'Bearer ${await _authToken()}',
     );
     if (response.statusCode == 404) {
+      response.trace?.expectedDocumentNotFound();
       await http.read(response).drain<void>();
       return null;
     }

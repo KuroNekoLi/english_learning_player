@@ -124,6 +124,7 @@ final class FirebaseSyncDeltaTransport {
       }
       events.add(_decodeDocument(document, scope));
     }
+    response.trace?.documentCount(events.length);
     return List.unmodifiable(events);
   }
 

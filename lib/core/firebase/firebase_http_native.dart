@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'firebase_sync_log.dart';
 import '../sync/sync_contracts.dart';
 import 'firebase_http.dart';
 
@@ -24,6 +25,13 @@ final class NativeFirebaseHttp extends FirebaseHttp {
     Stream<List<int>>? body,
     int? length,
   }) async {
+    final trace = FirebaseSyncLog.request(
+      method,
+      uri,
+      bytes: bytes,
+      length: length,
+      body: body,
+    );
     HttpClientRequest? request;
     try {
       final authorizationHeader = await authorization?.call();
@@ -47,15 +55,19 @@ final class NativeFirebaseHttp extends FirebaseHttp {
       final response = await outgoing.close().timeout(
         const Duration(seconds: 30),
       );
-      return FirebaseResponse(response.statusCode, _read(response));
+      trace.headers(response.statusCode);
+      return FirebaseResponse(response.statusCode, _read(response), trace);
     } on TimeoutException {
       request?.abort();
+      trace.failure();
       throw const SyncFailure(SyncFailureKind.transient, 'network_timeout');
     } on IOException {
       request?.abort();
+      trace.failure();
       throw const SyncFailure(SyncFailureKind.transient, 'network_unavailable');
     } catch (_) {
       request?.abort();
+      trace.failure();
       rethrow;
     }
   }

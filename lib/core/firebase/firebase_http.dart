@@ -1,14 +1,16 @@
 import 'dart:convert';
 
+import 'firebase_sync_log.dart';
 import '../sync/sync_contracts.dart';
 import 'firebase_http_native.dart'
     if (dart.library.js_interop) 'firebase_http_web.dart'
     as platform;
 
 final class FirebaseResponse {
-  const FirebaseResponse(this.statusCode, this.body);
+  const FirebaseResponse(this.statusCode, this.body, [this.trace]);
   final int statusCode;
   final Stream<List<int>> body;
+  final FirebaseHttpTrace? trace;
 }
 
 abstract class FirebaseHttp {
@@ -26,12 +28,20 @@ abstract class FirebaseHttp {
     int? length,
   });
 
-  Stream<List<int>> read(FirebaseResponse response) => response.body;
+  Stream<List<int>> read(FirebaseResponse response) =>
+      response.trace?.count(response.body) ?? response.body;
 
   Future<Map<String, dynamic>> json(FirebaseResponse response) async {
     try {
       final data = await utf8.decoder.bind(read(response)).join();
-      return jsonDecode(data) as Map<String, dynamic>;
+      final result = jsonDecode(data) as Map<String, dynamic>;
+      final documents = result['documents'];
+      if (documents is List) {
+        response.trace?.documentCount(documents.length);
+      } else if (result['name'] is String && result['fields'] is Map) {
+        response.trace?.documentCount(1);
+      }
+      return result;
     } on FormatException {
       throw const SyncFailure(
         SyncFailureKind.invalidData,

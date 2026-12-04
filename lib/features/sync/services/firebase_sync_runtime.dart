@@ -4,6 +4,7 @@ import '../data/sync_diagnostics.dart';
 
 import 'package:uuid/uuid.dart';
 
+import '../../../core/firebase/firebase_sync_log.dart';
 import '../../../core/sync/sync_contracts.dart';
 import '../../../core/sync/sync_delta_event.dart';
 import '../../../core/media_cache/remote_playback_descriptor.dart';
@@ -914,15 +915,16 @@ final class FirebaseSyncRuntime {
 
 final class _SyncRunMetrics {
   _SyncRunMetrics(String triggerSource)
-    : runId = const Uuid().v4().substring(0, 8),
-      triggerSource =
-          const {
-            'automatic',
-            'manual',
-            'resume',
-            'network_restored',
-            'startup',
-          }.contains(triggerSource)
+    : runId = FirebaseSyncLog.runId ?? const Uuid().v4().substring(0, 8),
+      triggerSource = FirebaseSyncLog.runId != null
+          ? FirebaseSyncLog.trigger
+          : const {
+              'automatic',
+              'manual',
+              'resume',
+              'network_restored',
+              'startup',
+            }.contains(triggerSource)
           ? triggerSource
           : 'other';
 

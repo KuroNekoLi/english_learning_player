@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:background_downloader/background_downloader.dart';
 import 'package:crypto/crypto.dart';
 
+import '../../../core/firebase/firebase_sync_log.dart';
 import 'background_download_contracts.dart';
 
 BackgroundDownloadPort? createBackgroundDownloadPort() {
@@ -36,6 +37,7 @@ final class _NativeBackgroundDownloadPort implements BackgroundDownloadPort {
     BackgroundDownloadRequest request, {
     void Function(double progress)? onProgress,
   }) async {
+    FirebaseSyncLog.event('background_download_start', 'audio_video_blob');
     final downloader = FileDownloader();
     final task = DownloadTask(
       taskId: request.taskId,
@@ -53,6 +55,7 @@ final class _NativeBackgroundDownloadPort implements BackgroundDownloadPort {
     );
     var transfer = await downloader.transfers.getOrStart(task);
     if (transfer.status == TaskStatus.paused) {
+      FirebaseSyncLog.event('background_download_resume', 'audio_video_blob');
       final resumed = await transfer.resume();
       if (!resumed) {
         await downloader.database.deleteRecordWithId(request.taskId);
@@ -67,9 +70,19 @@ final class _NativeBackgroundDownloadPort implements BackgroundDownloadPort {
         transfer = await downloader.transfers.start(task);
       }
     }
+    var lastLoggedProgress = -1;
     void publishProgress() {
       final value = transfer.progressNotifier.value;
       if (value case final progress? when progress >= 0 && progress <= 1) {
+        final percent = (progress * 100).floor();
+        if (percent == 100 || percent >= lastLoggedProgress + 10) {
+          lastLoggedProgress = percent;
+          FirebaseSyncLog.event(
+            'background_download_progress',
+            'audio_video_blob',
+            progressPercent: percent,
+          );
+        }
         onProgress?.call(progress);
       }
     }
@@ -79,11 +92,15 @@ final class _NativeBackgroundDownloadPort implements BackgroundDownloadPort {
     try {
       final file = await transfer.file;
       publishProgress();
+      FirebaseSyncLog.event('background_download_complete', 'audio_video_blob');
       return _NativeDownloadedFile(
         file: file,
         taskId: request.taskId,
         downloader: downloader,
       );
+    } catch (_) {
+      FirebaseSyncLog.event('background_download_failed', 'audio_video_blob');
+      rethrow;
     } finally {
       transfer.progressNotifier.removeListener(publishProgress);
     }

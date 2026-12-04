@@ -3,6 +3,7 @@ import 'dart:math';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/db/account_database_providers.dart';
+import '../../core/firebase/firebase_sync_log.dart';
 import '../../core/sync/sync_contracts.dart';
 import '../dictionary/dictionary_dependencies.dart';
 import '../library/library_view_model.dart';
@@ -147,6 +148,7 @@ final class FirebaseSyncViewModel extends Notifier<FirebaseSyncViewState> {
 
   void _recordIssue(String owner, Object pass, Object error) {
     if (!_currentPass(owner, pass)) return;
+    FirebaseSyncLog.markFailure();
     final code = error is SyncFailure
         ? safeSyncCode(error.code)
         : 'unknown_sync_error';
@@ -174,6 +176,17 @@ final class FirebaseSyncViewModel extends Notifier<FirebaseSyncViewState> {
   Future<void> syncAutomatically({
     required bool refreshCatalog,
     String triggerSource = 'automatic',
+  }) => FirebaseSyncLog.run(
+    triggerSource,
+    () => _syncAutomatically(
+      refreshCatalog: refreshCatalog,
+      triggerSource: triggerSource,
+    ),
+  );
+
+  Future<void> _syncAutomatically({
+    required bool refreshCatalog,
+    required String triggerSource,
   }) async {
     if (state.busy ||
         _activePass != null ||
@@ -346,7 +359,9 @@ final class FirebaseSyncViewModel extends Notifier<FirebaseSyncViewState> {
 
   void clearDownloadProgress() => state = state.copyWith(downloadProgress: {});
 
-  Future<void> sync() async {
+  Future<void> sync() => FirebaseSyncLog.run('manual', _sync);
+
+  Future<void> _sync() async {
     if (state.busy || _activePass != null) return;
     final owner = ref.read(accountScopeProvider).ownerId;
     final pass = _activePass = Object();
@@ -450,6 +465,7 @@ final class FirebaseSyncViewModel extends Notifier<FirebaseSyncViewState> {
       }
       return null;
     } catch (error) {
+      FirebaseSyncLog.markFailure();
       final code = error is SyncFailure
           ? safeSyncCode(error.code)
           : 'unknown_sync_error';

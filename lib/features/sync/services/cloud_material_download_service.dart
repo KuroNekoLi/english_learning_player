@@ -1,4 +1,5 @@
 import '../../../core/db/account_scope.dart';
+import '../../../core/firebase/firebase_sync_log.dart';
 import '../../../core/files/media_store.dart';
 import '../../../core/sync/sync_contracts.dart';
 import '../data/background_download_contracts.dart';
@@ -74,6 +75,12 @@ final class CloudMaterialDownloadService {
       throw const SyncFailure(SyncFailureKind.invalidData, 'invalid_metadata');
     }
     await _checkAccess();
+    FirebaseSyncLog.event(
+      'download_start',
+      'audio_video_blob',
+      itemCount: 1,
+      byteCount: metadata.byteLength,
+    );
     BackgroundDownloadedFile? backgroundFile;
     try {
       final transport = _transport;
@@ -145,8 +152,17 @@ final class CloudMaterialDownloadService {
           relativePath: audio.relativePath,
         ),
       );
+      FirebaseSyncLog.event(
+        'cache_store',
+        'audio_video_blob',
+        itemCount: 1,
+        byteCount: audio.byteLength,
+      );
       onAudioCached?.call();
       return material;
+    } catch (_) {
+      FirebaseSyncLog.event('download_failed', 'audio_video_blob');
+      rethrow;
     } finally {
       await backgroundFile?.dispose();
     }

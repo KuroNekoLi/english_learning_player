@@ -48,8 +48,10 @@
 # WP-33.7 debug diagnostics
 
 - Delta/full catalog runs now emit a Debug-only `ELP_SYNC` aggregate trace with random run ID, trigger source, mode, first cursor timestamp before/after, delta query page count, journal event count, material document read count, unique hydration count/duration, cursor ACK count, total duration and sanitized failure code.
+- WP-33.7 transport tracing now emits Debug-only `ELP_SYNC_RUN` lifecycle, `ELP_SYNC_HTTP` request/response status and transfer direction/category/bytes, `ELP_SYNC_HTTP_BODY` received-byte completion, and `ELP_SYNC_EVENT` background audio download/cache events. Run IDs join Firestore/Storage calls with incremental catalog summaries. Logs exclude raw account/entity IDs, paths, URLs, request/response bodies, subtitle text and credentials. Manual iPhone validation has not yet been run on this source revision.
 - Trace deliberately omits account UID, entity/document IDs, payload text and signed URLs. It is not part of the Release UI and is disabled outside `kDebugMode`.
-- Not yet instrumented: total HTTP/Firestore read/write count across all transports, Storage requests/bytes, cache hit/miss, retry count, SQLite transaction count, separate catalog update time and playback impact. Emulator billing reads are still unknown. Existing queue diagnostics remain unchanged.
+- New per-run totals group HTTP requests, Firestore documents decoded, request/response bytes and failures by normalized category; individual events retain method/status/duration. These are client-observed operations, not billable-read counts. Cache hit/miss, SQLite transaction count, separate catalog update time and playback impact remain uninstrumented. No Emulator billing or device verification has been run for this follow-up.
+- `flutter test --no-pub test/core/firebase/firebase_sync_log_test.dart`: **5 passed** for nested Firestore collection labels, request-scoped expected 404 accounting, journal `POST runQuery` pull/read direction and counts, Storage object categories, run/request correlation, and identifier/path omission. Native and browser Firebase HTTP adapters are instrumented; device/browser runtime validation remains outstanding.
 - `flutter analyze --no-pub`: **0 issues**. A focused test of delta runtime logging is deferred to WP-33.8 because no compact Runtime test harness exists yet.
 
 # WP-33.8 regression run

@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:js_interop';
 import 'dart:typed_data';
 
+import 'firebase_sync_log.dart';
+
 import 'package:web/web.dart' as web;
 
 import '../files/media_store.dart';
@@ -24,6 +26,13 @@ final class BrowserFirebaseHttp extends FirebaseHttp {
     Stream<List<int>>? body,
     int? length,
   }) async {
+    final trace = FirebaseSyncLog.request(
+      method,
+      uri,
+      bytes: bytes,
+      length: length,
+      body: body,
+    );
     final requestHeaders = web.Headers();
     headers.forEach((name, value) => requestHeaders.set(name, value));
     if (contentType != null) requestHeaders.set('Content-Type', contentType);
@@ -52,19 +61,25 @@ final class BrowserFirebaseHttp extends FirebaseHttp {
           .toDart
           .timeout(const Duration(minutes: 3));
       final stream = response.body;
+      trace.headers(response.status);
       return FirebaseResponse(
         response.status,
         stream == null ? const Stream.empty() : _read(stream, abort),
+        trace,
       );
     } on SyncFailure {
+      trace.failure();
       rethrow;
     } on AudioImportException {
+      trace.failure();
       rethrow;
     } on TimeoutException {
       abort.abort();
+      trace.failure();
       throw const SyncFailure(SyncFailureKind.transient, 'network_timeout');
     } catch (_) {
       abort.abort();
+      trace.failure();
       throw const SyncFailure(SyncFailureKind.transient, 'network_unavailable');
     }
   }
