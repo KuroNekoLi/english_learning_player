@@ -21,7 +21,7 @@
 保留 WP-32.3.1 的固定 Firestore `learningDocuments/current` 與 Storage `learning/{materialId}/current`。SHA-256 相同可命中本機 bytes，但仍驗證 manifest 和當前字幕 anchors。同步故障不得把未驗證內容設為 current。
 # WP-33 Delta Protocol v1 — Local Persistence
 
-本階段完成 protocol scope、事件 inbox 及 SQLite applied cursor 的本機契約。遠端 feed transport 及 Cloud Function writer 尚未接線。
+WP-33.2 完成本機 scope、inbox 與 applied cursor 契約。WP-33.3 加入 Cloud Function trigger writer、REST feed reader 及 materials catalog delta；正式環境尚未部署。
 
 ## Scope
 
@@ -35,6 +35,8 @@ Firestore Timestamp 原始 RFC3339 字串保留供 REST `startAt` cursor 使用�
 
 ## Schema
 
-- LocalDatabase schema v25 新增 `sync_delta_cursor` 與 `sync_delta_inbox`。Inbox 作為 crash-safe fetched page cache；cursor 表示已成功套用的位置，不表示僅已下載的位置。
-- v24→v25 不動既有使用者資料、outbox、教材或 Learning current；測試建立原有 queued outbox row、降至 v24、migration 後確認其仍存在。
-- 尚未定義 journal retention expiry policy；expiry detection/full reconciliation 留待 WP-33.3/33.9。
+- LocalDatabase schema v26 新增 `sync_delta_cursor`、`sync_delta_inbox`、`sync_delta_state`。Inbox 作為 crash-safe fetched page cache；cursor 表示已成功套用的位置，不表示僅已下載的位置；state 可表達首次 full reconcile 已完成但 feed 尚無事件。
+- v24→v26 不動既有使用者資料、outbox、教材或 Learning current；測試建立既有 queued outbox row、降至 v24、migration 後確認仍存在。
+- 啟用 delta 的第一輪先完成既有全量目錄/hydration，成功後初始化 scopes 並保留空 cursor；下一輪從 journal 起點重放事件。這避免以不保證唯一的 server timestamp 建立 bootstrap 高水位而漏掉併發/延遲 trigger；已由 full reconcile 覆蓋的事件會冪等重放。若 Learning hydration 遇到暫時錯誤，不初始化游標，保留全量重試。
+- Trigger event journal 分 entity scope 寫入 `/users/{uid}/syncChanges/{entityScope}/events/{sha256(sourcePath + CloudEventId)}`；payload 不複製資料內容。App 以 `createdAt ASC, __name__ ASC` 及 exclusive `startAt` cursor 用 Firestore REST `documents:runQuery` 續頁。
+- 尚未定義 journal retention expiry policy；expiry detection/full reconciliation 留待 WP-33.5/33.9。

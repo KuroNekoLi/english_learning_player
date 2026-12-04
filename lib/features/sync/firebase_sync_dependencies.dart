@@ -27,6 +27,7 @@ import 'services/cloud_sync_coordinator.dart';
 import 'services/firebase_sync_runtime.dart';
 import 'sync_preference.dart';
 import 'data/sync_diagnostics.dart';
+import 'data/sqlite_sync_delta_store.dart';
 
 export 'services/firebase_sync_runtime.dart';
 
@@ -121,6 +122,11 @@ final firebaseSyncRuntimeProvider = FutureProvider<FirebaseSyncRuntime?>((
     scopeId: account.ownerId,
     isReadOnly: session.isReadOnly,
     diagnostics: SyncDiagnosticsStore(account, db),
+    deltaStore: SqliteSyncDeltaStore(db),
+    useIncrementalSync: const bool.fromEnvironment(
+      'ELP_SYNC_DELTA_ENABLED',
+      defaultValue: false,
+    ),
     hasDueMedia: (now) async =>
         await outbox.hasDueMedia(now) || await library.hasDue(now),
     library: library,

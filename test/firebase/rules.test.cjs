@@ -580,6 +580,36 @@ test('word contexts are append-only, UID-scoped, and readable by the owner reade
   }));
 });
 
+test('sync journal is readable by owner and assigned reader, never client writable', async () => {
+  const owner = environment.authenticatedContext('alice').firestore();
+  const readerContext = environment.authenticatedContext('alice-reader', {
+    elpReadOnlyOwnerUid: 'alice',
+  });
+  const reader = readerContext.firestore();
+  const other = environment.authenticatedContext('mallory').firestore();
+  const path = 'users/alice/syncChanges/materials/events/event-001';
+  const journal = {
+    protocolVersion: 1,
+    ownerId: 'alice',
+    eventId: 'source-event-001',
+    entityScope: 'materials',
+    entityId: 'material-001',
+    operation: 'update',
+    sourcePath: 'users/alice/materials/material-001',
+    sourceUpdateTime: '2026-12-04T00:00:00.000Z',
+    createdAt: new Date('2026-12-04T00:00:01.000Z'),
+  };
+  await environment.withSecurityRulesDisabled(async (context) => {
+    await setDoc(doc(context.firestore(), path), journal);
+  });
+
+  await assertSucceeds(getDoc(doc(owner, path)));
+  await assertSucceeds(getDoc(doc(reader, path)));
+  await assertFails(getDoc(doc(other, path)));
+  await assertFails(setDoc(doc(owner, path), journal));
+  await assertFails(deleteDoc(doc(owner, path)));
+});
+
 test('learning manifests allow owner overwrite/delete and retain parent scope', async () => {
   const owner = 'learning-rules-owner';
   const material = 'lesson';

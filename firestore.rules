@@ -255,6 +255,12 @@ service cloud.firestore {
       allow update, delete: if false;
     }
 
+    match /users/{uid}/syncChanges/{entityScope}/events/{eventId} {
+      allow read: if canReadOwner(uid);
+      // Only trusted Firestore triggers append journal entries.
+      allow write: if false;
+    }
+
     match /{document=**} {
       allow read, write: if false;
     }

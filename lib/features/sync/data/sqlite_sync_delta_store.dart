@@ -24,6 +24,60 @@ final class SqliteSyncDeltaStore {
     );
   }
 
+  Future<bool> isInitialized(SyncDeltaScope scope) async {
+    scope.validate();
+    final row = await _database.customSelect('''
+          SELECT 1 AS initialized FROM sync_delta_state
+          WHERE project_id = ? AND local_uid = ? AND cloud_owner_uid = ?
+            AND entity_scope = ? AND protocol_version = ?
+          ''', variables: _scopeVariables(scope)).getSingleOrNull();
+    return row != null;
+  }
+
+  /// Marks the scope initialized after a successful reconciliation. The
+  /// supplied high-water position was read before that reconciliation.
+  Future<void> initializeScope(
+    SyncDeltaScope scope, {
+    required SyncDeltaPosition? highWater,
+    required int initializedAtMs,
+  }) async {
+    scope.validate();
+    if (initializedAtMs <= 0) throw ArgumentError.value(initializedAtMs);
+    final parts = highWater == null
+        ? null
+        : _timestampParts(highWater.createdAt);
+    await _database.transaction(() async {
+      if (highWater != null) {
+        await _database.customStatement(
+          '''
+          INSERT OR IGNORE INTO sync_delta_cursor (
+            project_id, local_uid, cloud_owner_uid, entity_scope,
+            protocol_version, created_at, created_at_seconds,
+            created_at_nanos, document_name, updated_at_ms
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          ''',
+          [
+            ..._scopeParams(scope),
+            highWater.createdAt,
+            parts!.$1,
+            parts.$2,
+            highWater.documentName,
+            initializedAtMs,
+          ],
+        );
+      }
+      await _database.customStatement(
+        '''
+        INSERT OR IGNORE INTO sync_delta_state (
+          project_id, local_uid, cloud_owner_uid, entity_scope,
+          protocol_version, initialized_at_ms
+        ) VALUES (?, ?, ?, ?, ?, ?)
+        ''',
+        [..._scopeParams(scope), initializedAtMs],
+      );
+    });
+  }
+
   /// Save a fetched page for replay. This does not advance the applied cursor.
   /// Duplicate trigger deliveries are ignored by the scoped primary key.
   Future<void> stageEvents(

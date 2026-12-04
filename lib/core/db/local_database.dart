@@ -11,7 +11,7 @@ class LocalDatabase extends GeneratedDatabase {
   LocalDatabase(super.executor);
 
   @override
-  int get schemaVersion => 25;
+  int get schemaVersion => 26;
 
   @override
   Iterable<TableInfo<Table, Object?>> get allSchemaEntities => const [];
@@ -92,6 +92,7 @@ class LocalDatabase extends GeneratedDatabase {
       await _createLearningPendingSchema();
       await _createLearningCloudCurrentSchema();
       await _createIncrementalSyncSchema();
+      await _createIncrementalSyncStateSchema();
       await _createPersonalLearningSchema();
     },
     onUpgrade: (migrator, from, to) async {
@@ -153,6 +154,7 @@ class LocalDatabase extends GeneratedDatabase {
       }
       if (from < 24) await _createLearningCloudCurrentSchema();
       if (from < 25) await _createIncrementalSyncSchema();
+      if (from < 26) await _createIncrementalSyncStateSchema();
     },
     beforeOpen: (details) async {
       await customStatement('PRAGMA foreign_keys = ON');
@@ -401,6 +403,20 @@ class LocalDatabase extends GeneratedDatabase {
       )
     ''');
   }
+
+  Future<void> _createIncrementalSyncStateSchema() => customStatement('''
+    CREATE TABLE IF NOT EXISTS sync_delta_state (
+      project_id TEXT NOT NULL,
+      local_uid TEXT NOT NULL,
+      cloud_owner_uid TEXT NOT NULL,
+      entity_scope TEXT NOT NULL,
+      protocol_version INTEGER NOT NULL CHECK (protocol_version > 0),
+      initialized_at_ms INTEGER NOT NULL,
+      PRIMARY KEY (
+        project_id, local_uid, cloud_owner_uid, entity_scope, protocol_version
+      )
+    )
+  ''');
 
   Future<void> _upgradeMediaAssetTypes() async {
     await customStatement('PRAGMA foreign_keys = OFF');

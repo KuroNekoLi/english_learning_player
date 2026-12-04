@@ -124,6 +124,53 @@ void main() {
   );
 
   test(
+    'empty initial feed can be marked initialized without inventing a cursor',
+    () async {
+      expect(await store.isInitialized(scope), isFalse);
+      await store.initializeScope(scope, highWater: null, initializedAtMs: 100);
+      expect(await store.isInitialized(scope), isTrue);
+      expect(await store.readCursor(scope), isNull);
+    },
+  );
+
+  test(
+    'bootstrap high-water is stored without replacing a later cursor',
+    () async {
+      final high = event(
+        'high',
+        '2026-12-04T10:00:00.100000000Z',
+        'events/high',
+      );
+      await store.initializeScope(
+        scope,
+        highWater: high.position,
+        initializedAtMs: 100,
+      );
+      expect(await store.isInitialized(scope), isTrue);
+      expect(await store.readCursor(scope), high.position);
+
+      final next = event(
+        'next',
+        '2026-12-04T10:00:00.200000000Z',
+        'events/next',
+      );
+      await store.stageEvents(scope, [next]);
+      await store.applyAndAdvance(
+        scope,
+        next,
+        applyLocal: () async {},
+        appliedAtMs: 200,
+      );
+      await store.initializeScope(
+        scope,
+        highWater: high.position,
+        initializedAtMs: 300,
+      );
+      expect(await store.readCursor(scope), next.position);
+    },
+  );
+
+  test(
     'failed local apply rolls back both cursor and inbox acknowledgement',
     () async {
       final first = event('one', '2026-12-04T10:00:00Z', 'events/one');
@@ -234,9 +281,10 @@ void main() {
           .customSelect('PRAGMA user_version')
           .getSingle();
       expect(rows.single.read<String>('op_id'), 'op');
-      expect(version.read<int>('user_version'), 25);
+      expect(version.read<int>('user_version'), 26);
       await upgraded.customSelect('SELECT * FROM sync_delta_cursor').get();
       await upgraded.customSelect('SELECT * FROM sync_delta_inbox').get();
+      await upgraded.customSelect('SELECT * FROM sync_delta_state').get();
     },
   );
 }

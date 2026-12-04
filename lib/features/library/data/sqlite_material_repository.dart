@@ -181,6 +181,104 @@ final class SqliteMaterialRepository
         );
       });
 
+  /// Apply one remote material without deleting/replacing the complete catalog.
+  /// Returns false when its user-visible and asset metadata are unchanged.
+  Future<bool> upsertCloudMaterialDelta(CloudMaterialMetadata item) =>
+      _database.transaction(() async {
+        final previous = await readCloudMaterial(item.materialId);
+        if (previous != null &&
+            previous.title == item.title &&
+            previous.assetId == item.assetId &&
+            previous.sha256 == item.sha256 &&
+            previous.byteLength == item.byteLength &&
+            previous.mediaType == item.mediaType &&
+            previous.storagePath == item.storagePath) {
+          return false;
+        }
+        final now = DateTime.now().toUtc();
+        final assetId = await _ensureAsset(
+          StoredAudioAsset(
+            id: item.assetId,
+            sha256: item.sha256,
+            byteLength: item.byteLength,
+            mediaType: item.mediaType,
+            relativePath: '',
+          ),
+          now,
+          requireMatchingMetadata: true,
+        );
+        await _database.customStatement(
+          '''
+          INSERT INTO materials
+            (owner_id, id, audio_asset_id, title, status, created_at_ms)
+          VALUES (?, ?, ?, ?, 'localReady', ?)
+          ON CONFLICT(owner_id, id) DO UPDATE SET
+            audio_asset_id = excluded.audio_asset_id
+            WHERE EXISTS (
+              SELECT 1 FROM media_assets AS a
+              WHERE a.owner_id = materials.owner_id
+                AND a.id = materials.audio_asset_id AND a.relative_path = ''
+            )
+          ''',
+          [
+            _scope.ownerId,
+            item.materialId,
+            assetId,
+            item.title,
+            now.millisecondsSinceEpoch,
+          ],
+        );
+        await _database.customStatement(
+          '''
+          INSERT INTO material_sync_state
+            (owner_id, material_id, state, last_synced_at_ms)
+          VALUES (?, ?, 'cloudReady', ?)
+          ON CONFLICT(owner_id, material_id) DO NOTHING
+          ''',
+          [_scope.ownerId, item.materialId, now.millisecondsSinceEpoch],
+        );
+        await _database.customStatement(
+          '''
+          INSERT INTO cloud_material_catalog
+            (owner_id, material_id, sha256, payload_json)
+          VALUES (?, ?, ?, ?)
+          ON CONFLICT(owner_id, material_id) DO UPDATE SET
+            sha256 = excluded.sha256, payload_json = excluded.payload_json
+          ''',
+          [
+            _scope.ownerId,
+            item.materialId,
+            item.sha256,
+            jsonEncode(item.toFirestoreDocument(_scope.cloudUid)),
+          ],
+        );
+        await _database.customStatement(
+          '''
+          DELETE FROM offline_download_requests
+          WHERE owner_id = ? AND material_id = ? AND sha256 != ?
+          ''',
+          [_scope.ownerId, item.materialId, item.sha256],
+        );
+        return true;
+      });
+
+  /// Remove only the cloud membership. Bookmarks, progress, learning records,
+  /// and any locally stored audio remain available for local references.
+  Future<bool> removeCloudMaterialDelta(String materialId) =>
+      _database.transaction(() async {
+        final previous = await readCloudMaterial(materialId);
+        if (previous == null) return false;
+        await _database.customStatement(
+          'DELETE FROM cloud_material_catalog WHERE owner_id = ? AND material_id = ?',
+          [_scope.ownerId, materialId],
+        );
+        await _database.customStatement(
+          'DELETE FROM offline_download_requests WHERE owner_id = ? AND material_id = ?',
+          [_scope.ownerId, materialId],
+        );
+        return true;
+      });
+
   Future<void> requestOfflineDownload(CloudMaterialMetadata item) =>
       _database.customStatement(
         '''

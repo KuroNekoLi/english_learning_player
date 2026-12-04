@@ -18,7 +18,15 @@
 待最佳化實作後補入 Dart format、Flutter analyze、unit/widget/integration、Firebase Auth/Firestore/Storage Emulator、Rules、migration 及四平台相容性證據。未實測的平台不宣稱 PASS。
 # WP-33.2 targeted verification
 
-- `flutter test --no-pub --reporter expanded test/features/sync/sqlite_sync_delta_store_test.dart`: **6 passed**.
-- `flutter test --no-pub --reporter expanded test/features/learning_content/learning_repository_test.dart test/features/learning_content/learning_sync_test.dart test/features/learning_content/personal_learning_test.dart`: after updating schema-version assertions from 24 to 25, **35 passed** (initial run before the last assertion update had 1 expected-version failure).
+- `flutter test --no-pub --reporter expanded test/features/sync/sqlite_sync_delta_store_test.dart`: **8 passed** after v26 bootstrap state addition.
+- `flutter test --no-pub --reporter expanded test/features/learning_content/learning_repository_test.dart test/features/learning_content/learning_sync_test.dart test/features/learning_content/personal_learning_test.dart`: after updating existing schema-version assertions to 26, **36 passed**.
 - `flutter analyze --no-pub`: **0 issues** after cursor/migration implementation.
 - Full suite will be repeated under WP-33.8 after protocol implementation.
+
+# WP-33.3 targeted verification
+
+- `node --test test/firebase/sync_delta_writer.test.cjs`: **4 passed** (operation mapping, retry dedupe, deletion, identity validation).
+- `flutter test --no-pub --reporter expanded test/features/sync/sqlite_sync_delta_store_test.dart test/features/sync/firebase_sync_delta_transport_test.dart test/features/library/cloud_catalog_delta_test.dart`: **13 passed** (scope/bootstrap/replay/rollback/order/migration; REST query shape and event validation; catalog upsert/delete/no-op).
+- `npm run test:firebase`: **25 Node Emulator tests + 5 Flutter Firestore Emulator tests passed**, including Admin direct Firestore write → Functions journal creation and Owner/Reader journal Rules.
+- `flutter analyze --no-pub`: **0 issues**; scoped `dart format --set-exit-if-changed`: passed.
+- A runtime-delta assertion was temporarily added to the existing long sync Emulator test; it exceeded that test's 30-second timeout while replaying multiple entity feeds. The assertion was removed from that test. Runtime delta end-to-end pagination/hydration remains unverified and is retained as a WP-33.8 gap; the default-off feature flag prevents changing current production behavior.

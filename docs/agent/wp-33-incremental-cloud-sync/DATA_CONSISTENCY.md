@@ -1,6 +1,6 @@
 # WP-33 — Data Consistency
 
-狀態：協定約束已盤點；具體 delta apply/schema 尚未實作。
+狀態：WP-33.2 scoped delta persistence 完成；WP-33.3 catalog feed/runtime 驗證進行中。
 
 | 情境 | 要求的安全行為 |
 |---|---|
@@ -25,6 +25,8 @@
 - Failed local writes roll back the cursor and acknowledgement. The event remains pending and can be replayed.
 - Events are replayed in timestamp nanoseconds plus document-name order; an older event cannot regress the cursor.
 - Hydration/network work must complete before entering `applyAndAdvance`; do not keep a SQLite write transaction open over network I/O.
-- LocalDatabase v24→v25 preserves existing outbox and user data; no remote schema migration/backfill was run.
+- LocalDatabase v24→v26 preserves existing outbox and user data; no remote schema migration/backfill was run.
+- First delta enablement completes the existing full reconcile, then stores initialized scope state with an empty cursor; the next pass replays the journal from its beginning. This avoids assuming server timestamps are unique during concurrent/delayed trigger delivery. Already reconciled events are applied idempotently. Transient Learning hydration failure leaves scopes uninitialized so full reconciliation repeats.
+- Runtime hydrates remote content first and only then atomically acknowledges inbox state and cursor. Hydration writes are individually transactional and replayable; a crash between hydration and cursor update repeats the same idempotent fetch. Pure local event applications can use `applyAndAdvance` to put domain writes and cursor in one transaction.
 
 Remote eventual consistency, Functions trigger delivery latency, retention expiry and CodePilot write observation are not yet tested. See WP-33.3/33.8 gates.

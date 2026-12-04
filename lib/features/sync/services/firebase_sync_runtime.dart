@@ -3,6 +3,7 @@ import '../data/sync_diagnostics.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../../core/sync/sync_contracts.dart';
+import '../../../core/sync/sync_delta_event.dart';
 import '../../../core/media_cache/remote_playback_descriptor.dart';
 import '../../../core/sync/progress_policy.dart';
 import '../../dictionary/data/firebase_word_bank_sync.dart';
@@ -16,6 +17,7 @@ import '../data/firebase_progress_transport.dart';
 import '../data/firebase_subtitle_sync.dart';
 import '../data/firebase_learning_sync.dart';
 import '../data/firebase_standalone_subtitle_sync.dart';
+import '../data/sqlite_sync_delta_store.dart';
 import 'cloud_material_download_service.dart';
 import 'cloud_sync_coordinator.dart';
 import 'in_flight_sync_pass.dart';
@@ -28,6 +30,8 @@ final class FirebaseSyncRuntime {
     this.library,
     this.wordBank,
     this.diagnostics,
+    this.deltaStore,
+    this.useIncrementalSync = false,
     required this.hasDueMedia,
     required this.transport,
     this.coordinator,
@@ -48,6 +52,8 @@ final class FirebaseSyncRuntime {
   final FirebaseLibrarySync? library;
   final FirebaseWordBankSync? wordBank;
   final SyncDiagnosticsStore? diagnostics;
+  final SqliteSyncDeltaStore? deltaStore;
+  final bool useIncrementalSync;
   final Future<bool> Function(DateTime now) hasDueMedia;
   Future<SyncRunResult>? _mediaPass;
   Future<List<CloudMaterialMetadata>>? _catalogPass;
@@ -180,9 +186,195 @@ final class FirebaseSyncRuntime {
   Future<List<CloudMaterialMetadata>> refresh({
     void Function()? onCatalog,
     void Function(int done, int total)? onHydration,
-  }) => _catalogPass ??= _refresh(onCatalog, onHydration).whenComplete(() {
-    _catalogPass = null;
-  });
+  }) => _catalogPass ??=
+      (useIncrementalSync && deltaStore != null
+              ? _refreshIncremental(onCatalog, onHydration)
+              : _refresh(onCatalog, onHydration))
+          .whenComplete(() {
+            _catalogPass = null;
+          });
+
+  List<SyncDeltaScope> _deltaScopes() => [
+    for (final entityScope in const [
+      'materials',
+      'subtitles',
+      'learning',
+      'standaloneSubtitles',
+      'library',
+      'progress',
+      'wordBank',
+      'wordContexts',
+    ])
+      SyncDeltaScope(
+        projectId: transport.documents.endpoint.project,
+        localUid: scopeId,
+        cloudOwnerUid: uid,
+        entityScope: entityScope,
+      ),
+  ];
+
+  Future<List<CloudMaterialMetadata>> _refreshIncremental(
+    void Function()? onCatalog,
+    void Function(int done, int total)? onHydration,
+  ) async {
+    final store = deltaStore!;
+    await _checkConsent();
+    final scopes = _deltaScopes();
+    final uninitialized = <SyncDeltaScope>[];
+    for (final scope in scopes) {
+      if (!await store.isInitialized(scope)) uninitialized.add(scope);
+    }
+    if (uninitialized.isNotEmpty) {
+      final catalog = await _refresh(onCatalog, onHydration);
+      if (!_learningUnavailable) {
+        final now = DateTime.now().millisecondsSinceEpoch;
+        for (final scope in scopes) {
+          await store.initializeScope(
+            scope,
+            // Start from the beginning of the journal after the full sync.
+            // This catches writes concurrent with hydration and delayed
+            // triggers without assuming timestamps are strictly unique.
+            highWater: null,
+            initializedAtMs: now,
+          );
+        }
+      }
+      return catalog;
+    }
+
+    _learningPending = 0;
+    _learningInvalid = 0;
+    _learningUnavailable = false;
+    _learningErrorCode = null;
+    var applied = 0;
+    var catalogChanged = false;
+    final changedMaterials = <CloudMaterialMetadata>[];
+    onHydration?.call(0, 0);
+    for (final scope in scopes) {
+      while (true) {
+        final cursor = await store.readCursor(scope);
+        final page = await transport.listChanges(uid, scope, after: cursor);
+        if (page.isEmpty) break;
+        await store.stageEvents(scope, page);
+        final pending = await store.pendingEvents(scope, limit: 100);
+        for (final event in pending) {
+          final result = await _applyDeltaEvent(event);
+          catalogChanged = catalogChanged || result.catalogChanged;
+          if (result.material case final item?) changedMaterials.add(item);
+          await store.applyAndAdvance(
+            scope,
+            event,
+            applyLocal: () async {},
+            appliedAtMs: DateTime.now().millisecondsSinceEpoch,
+          );
+          onHydration?.call(++applied, page.length);
+        }
+        if (page.length < 100) break;
+      }
+    }
+    if (catalogChanged) onCatalog?.call();
+    if (_learningUnavailable) {
+      throw SyncFailure(
+        SyncFailureKind.transient,
+        _learningErrorCode ?? 'learning_sync_unavailable',
+      );
+    }
+    return List.unmodifiable(changedMaterials);
+  }
+
+  Future<({bool catalogChanged, CloudMaterialMetadata? material})>
+  _applyDeltaEvent(SyncDeltaEvent event) async {
+    String materialId() => event.materialId ?? event.entityId.split(':').first;
+
+    switch (event.entityScope) {
+      case 'materials':
+        final remote = await transport.readMaterial(uid, event.entityId);
+        if (remote == null) {
+          return (
+            catalogChanged: await repository.removeCloudMaterialDelta(
+              event.entityId,
+            ),
+            material: null,
+          );
+        }
+        final projected = await library?.project([remote]) ?? [remote];
+        if (projected.isEmpty) {
+          return (
+            catalogChanged: await repository.removeCloudMaterialDelta(
+              event.entityId,
+            ),
+            material: null,
+          );
+        }
+        final item = projected.single;
+        return (
+          catalogChanged: await repository.upsertCloudMaterialDelta(item),
+          material: item,
+        );
+      case 'subtitles':
+        await _downloadSubtitles(materialId());
+        break;
+      case 'learning':
+        if (learning == null) {
+          throw const SyncFailure(
+            SyncFailureKind.transient,
+            'learning_sync_unavailable',
+          );
+        }
+        if (!await _downloadLearning(materialId())) {
+          throw SyncFailure(
+            SyncFailureKind.transient,
+            _learningErrorCode ?? 'learning_sync_unavailable',
+          );
+        }
+        break;
+      case 'progress':
+        if (progressTransport == null) {
+          throw const SyncFailure(
+            SyncFailureKind.transient,
+            'progress_sync_unavailable',
+          );
+        }
+        await _downloadProgress(materialId());
+        break;
+      case 'standaloneSubtitles':
+        final source = standaloneSubtitles;
+        if (source == null) {
+          throw const SyncFailure(
+            SyncFailureKind.transient,
+            'standalone_subtitle_sync_unavailable',
+          );
+        }
+        await source.downloadAll();
+        break;
+      case 'library':
+        final source = library;
+        if (source == null) {
+          throw const SyncFailure(
+            SyncFailureKind.transient,
+            'library_sync_unavailable',
+          );
+        }
+        await source.pull();
+        break;
+      case 'wordBank':
+      case 'wordContexts':
+        final source = wordBank;
+        if (source == null || !await source.run(refresh: true)) {
+          throw const SyncFailure(
+            SyncFailureKind.transient,
+            'word_bank_sync_unavailable',
+          );
+        }
+        break;
+      default:
+        throw const SyncFailure(
+          SyncFailureKind.invalidData,
+          'invalid_sync_delta_scope',
+        );
+    }
+    return (catalogChanged: event.entityScope == 'library', material: null);
+  }
 
   Future<List<CloudMaterialMetadata>> _refresh(
     void Function()? onCatalog,

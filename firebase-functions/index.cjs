@@ -4,11 +4,41 @@ const { getAuth } = require('firebase-admin/auth');
 const { getFirestore, FieldValue } = require('firebase-admin/firestore');
 const { getStorage } = require('firebase-admin/storage');
 const { onCall, HttpsError } = require('firebase-functions/v2/https');
+const { onDocumentWritten } = require('firebase-functions/v2/firestore');
 const { defineString } = require('firebase-functions/params');
 const { isReadOnlyLogin, isGoogleOwner, readerEmail } = require('./access.cjs');
 const { createMediaPlaybackHandler, verifiedMediaPath } = require('./media-playback.cjs');
+const { createJournalWriter } = require('./sync-delta.cjs');
 
 initializeApp();
+
+const deltaWriter = createJournalWriter({ db: getFirestore(), FieldValue });
+const deltaRegion = process.env.ELP_PROGRESS_REGION || 'us-central1';
+
+exports.journalMaterialChange = onDocumentWritten({
+  document: 'users/{uid}/materials/{materialId}', region: deltaRegion, retry: true,
+}, (event) => deltaWriter(event, 'materials', event.params.materialId, event.params.materialId));
+exports.journalSubtitleChange = onDocumentWritten({
+  document: 'users/{uid}/materials/{materialId}/subtitleTracks/{language}', region: deltaRegion, retry: true,
+}, (event) => deltaWriter(event, 'subtitles', `${event.params.materialId}:${event.params.language}`, event.params.materialId));
+exports.journalLearningChange = onDocumentWritten({
+  document: 'users/{uid}/materials/{materialId}/learningDocuments/{documentId}', region: deltaRegion, retry: true,
+}, (event) => deltaWriter(event, 'learning', `${event.params.materialId}:${event.params.documentId}`, event.params.materialId));
+exports.journalStandaloneSubtitleChange = onDocumentWritten({
+  document: 'users/{uid}/standaloneSubtitleFiles/{fileId}', region: deltaRegion, retry: true,
+}, (event) => deltaWriter(event, 'standaloneSubtitles', event.params.fileId));
+exports.journalLibraryChange = onDocumentWritten({
+  document: 'users/{uid}/libraryChanges/{changeId}', region: deltaRegion, retry: true,
+}, (event) => deltaWriter(event, 'library', event.params.changeId));
+exports.journalProgressChange = onDocumentWritten({
+  document: 'users/{uid}/progress/{materialId}', region: deltaRegion, retry: true,
+}, (event) => deltaWriter(event, 'progress', event.params.materialId, event.params.materialId));
+exports.journalWordBankChange = onDocumentWritten({
+  document: 'users/{uid}/wordBank/{word}', region: deltaRegion, retry: true,
+}, (event) => deltaWriter(event, 'wordBank', event.params.word));
+exports.journalWordContextChange = onDocumentWritten({
+  document: 'users/{uid}/wordContexts/{contextId}', region: deltaRegion, retry: true,
+}, (event) => deltaWriter(event, 'wordContexts', event.params.contextId));
 
 exports.openMaterialPlayback = onCall({
   region: process.env.ELP_PROGRESS_REGION || 'us-central1',

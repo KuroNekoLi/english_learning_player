@@ -5,6 +5,8 @@ import '../services/cloud_material_download_service.dart';
 import 'background_download_contracts.dart';
 import 'firebase_documents.dart';
 import 'firebase_storage_objects.dart';
+import '../../../core/sync/sync_delta_event.dart';
+import 'firebase_sync_delta_transport.dart';
 
 final class FirebaseMaterialTransport
     implements
@@ -17,10 +19,14 @@ final class FirebaseMaterialTransport
     FirebaseIdentitySession session,
     FirebaseHttp http,
   ) : documents = FirebaseDocuments(endpoint, session, http),
-      objects = FirebaseStorageObjects(endpoint, session, http);
+      objects = FirebaseStorageObjects(endpoint, session, http),
+      delta = FirebaseSyncDeltaTransport(
+        FirebaseDocuments(endpoint, session, http),
+      );
 
   final FirebaseDocuments documents;
   final FirebaseStorageObjects objects;
+  final FirebaseSyncDeltaTransport delta;
 
   @override
   Future<CloudAssetReceipt> uploadAsset({
@@ -94,6 +100,33 @@ final class FirebaseMaterialTransport
       records.map((record) => CloudMaterialMetadata.fromDocument(uid, record)),
     );
   }
+
+  Future<CloudMaterialMetadata?> readMaterial(
+    String uid,
+    String materialId,
+  ) async {
+    final record = await documents.readDocument(uid, [
+      'users',
+      uid,
+      'materials',
+      materialId,
+    ]);
+    return record == null
+        ? null
+        : CloudMaterialMetadata.fromDocument(uid, record);
+  }
+
+  Future<List<SyncDeltaEvent>> listChanges(
+    String uid,
+    SyncDeltaScope scope, {
+    SyncDeltaPosition? after,
+    int pageSize = 100,
+  }) => delta.listChanges(uid, scope, after: after, pageSize: pageSize);
+
+  Future<SyncDeltaPosition?> latestChangePosition(
+    String uid,
+    SyncDeltaScope scope,
+  ) => delta.latestPosition(uid, scope);
 
   Future<Uri> requestPlaybackUri(String uid, CloudMaterialMetadata item) async {
     final endpoint = documents.endpoint;
