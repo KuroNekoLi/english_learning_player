@@ -44,3 +44,20 @@
 - Unexpected thrown failures use a 5-second exponential base, capped at 5 minutes, with 0.75–1.25 jitter. Existing persistent outbox retry/lease remains authoritative for individual operations.
 - `flutter test --no-pub test/features/sync/adaptive_sync_schedule_test.dart test/features/sync/sync_landing_test.dart`: **3 passed**. Policy duration/caps and opt-in launch covered; real network transitions, retry timing, playback contention and timer behavior under OS background throttling are unverified.
 - `flutter analyze --no-pub`: **0 issues**. This remains polling-based; local outbox mutation does not wake the scheduler immediately. Remote reconciliation is bounded at 15 minutes while idle.
+
+# WP-33.7 debug diagnostics
+
+- Delta/full catalog runs now emit a Debug-only `ELP_SYNC` aggregate trace with random run ID, trigger source, mode, first cursor timestamp before/after, delta query page count, journal event count, material document read count, unique hydration count/duration, cursor ACK count, total duration and sanitized failure code.
+- Trace deliberately omits account UID, entity/document IDs, payload text and signed URLs. It is not part of the Release UI and is disabled outside `kDebugMode`.
+- Not yet instrumented: total HTTP/Firestore read/write count across all transports, Storage requests/bytes, cache hit/miss, retry count, SQLite transaction count, separate catalog update time and playback impact. Emulator billing reads are still unknown. Existing queue diagnostics remain unchanged.
+- `flutter analyze --no-pub`: **0 issues**. A focused test of delta runtime logging is deferred to WP-33.8 because no compact Runtime test harness exists yet.
+
+# WP-33.8 regression run
+
+- `flutter test --no-pub --reporter expanded`: **627 passed, 5 skipped, 0 failed** after all WP-33.2–33.7 code changes. This covers the full current unit/widget suite; the five skips remain explicit and are not treated as passes.
+- `flutter analyze --no-pub`: **0 issues** after runtime diagnostics and adaptive scheduling changes.
+- The 100–10,000 no-change delta figures in `BENCHMARK_RESULTS.md` are structural call-path projections, not a delta benchmark run. No delta Runtime end-to-end test is currently integrated; see the limit and prior timeout note above.
+- `flutter build web --no-pub`: **succeeded** (`build/web`). Flutter's Wasm dry-run emitted three existing `flutter_tts 4.2.5` `invalid_runtime_check_with_js_interop_types` findings; they did not block the standard Web build. No app source issue was reported by that dry run.
+- Platform builds: `flutter build apk --debug --no-pub` **succeeded**; `flutter build macos --debug --no-pub` **succeeded**; `flutter build ios --no-codesign --no-pub` **succeeded** (release configuration, unsigned); Web succeeded as above. Existing plugin warnings: Android KGP migration (flutter_tts/shared_preferences_android); Apple builds note flutter_tts does not yet support Swift Package Manager. These are build warnings, not device acceptance.
+- `npm run test:firebase`: **25 Node Rules/Functions/Storage tests + 5 Flutter Emulator transport tests passed**. Emulator launched as `demo-english-learning-player`; no production Firebase data was used. Output includes the existing Drift multiple-database debug warning, Firebase rules-engine Java `Unsafe` deprecation warning, and ADC presence warning (non-emulated service attempts are blocked for demo project).
+- Device playback, Web browser UX, and cross-platform client-to-client delta E2E remain unverified; build success does not cover those behaviors.
