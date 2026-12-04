@@ -1,30 +1,32 @@
 # WP-33.8 — Benchmark Results
 
-日期：2026-12-04。Baseline 的 Fake REST、SQLite 數值見 [BENCHMARK_BASELINE.md](BENCHMARK_BASELINE.md)。本節的「delta 無變更」是由已實作 Runtime 分支與 8 個 scopes 推得的結構性計數，**不是一次執行所得的 benchmark**；因缺少短小 Runtime harness，尚無可誠實填入的 delta latency / bytes / SQL trace。
+日期：2026-12-04。本節以 baseline Fake REST / SQLite runs 對照一個新的實際 `FirebaseSyncRuntime.refresh()` Fake benchmark。兩邊都沒有連正式 Firebase；delta 網路回覆由 in-process HTTP Fake 提供。
 
-## 已量測基線與 delta 結構性比較
+## No-change catalog: Full Fake vs Delta Fake Runtime
 
-| 教材數 | Full Runtime Fake requests（已量測） | 已初始化 Delta 無變更 journal query pages（程式路徑） | Delta journal docs returned / material reads | request 數變化（推算） | 本機 catalog write |
-|---:|---:|---:|---:|---:|---:|
-| 100 | 303 | 8 | 0 / 0 | -97.36% | 0（無 catalog event） |
-| 500 | 1,507 | 8 | 0 / 0 | -99.47% | 0（無 catalog event） |
-| 1,000 | 3,012 | 8 | 0 / 0 | -99.73% | 0（無 catalog event） |
-| 5,000 | 15,052 | 8 | 0 / 0 | -99.95% | 0（無 catalog event） |
-| 10,000 | 30,102 | 8 | 0 / 0 | -99.97% | 0（無 catalog event） |
+Delta harness：`flutter test --no-pub test/features/sync/firebase_sync_delta_runtime_test.dart --reporter expanded`。先在真實 Drift `NativeDatabase.memory()` 建立 100–10,000 筆合成 cloud catalog，再讓所有 8 個 delta scope 回空頁；每一規模執行 3 次完整 Runtime refresh。Fake 精確攔截 FirebaseHttp request count/body bytes/response bytes；SQLite 以 `total_changes()` 比對每輪資料列異動數。p95 為 nearest-rank；n=3 即最大樣本。
 
-算法：8 個 entity scopes（materials、subtitles、learning、progress、library、standaloneSubtitles、wordBank、wordContexts）各至少呼叫一次 `runQuery`；若完全無事件，每個 scope 回空頁，Runtime 不重讀材料、不呼叫 Storage、不 upsert catalog。百分比僅比較既有 baseline 中 `FirebaseSyncRuntime.refresh()` Fake HTTP request 數與上述 query 數；不是 Firestore billable reads 的節省比例，也不是有效網路 latency / bytes 測量。首次 delta initialization 會跑舊 full path，並不適用本表。
+| 教材數 | Full Fake requests | Delta Fake queries | Request 減少 | Full Fake response bytes | Delta request / response bytes | SQLite full 可見 writes / delta changed rows | Full refresh ms¹ / Delta median / p95 |
+|---:|---:|---:|---:|---:|---:|---:|---:|
+| 100 | 303 | 8 | 97.36% | 80,885 | 2,512 / 16 | 402 / 0 | 360.541 / 3 / 5 |
+| 500 | 1,507 | 8 | 99.47% | 407,433 | 2,512 / 16 | 2,002 / 0 | 964.174 / 3 / 4 |
+| 1,000 | 3,012 | 8 | 99.73% | 815,622 | 2,512 / 16 | 4,002 / 0 | 1,329.148 / 3 / 4 |
+| 5,000 | 15,052 | 8 | 99.95% | 4,109,142 | 2,512 / 16 | 20,002 / 0 | 5,701.702 / 2 / 2 |
+| 10,000 | 30,102 | 8 | 99.97% | 8,226,046 | 2,512 / 16 | 40,002 / 0 | 11,123.709 / 2 / 2 |
 
-## 已知目標與證據界線
+¹ Full refresh column is the single-run baseline measurement recorded in `BENCHMARK_BASELINE.md`; delta is the median of three new runs. This is descriptive, not a controlled latency comparison. The delta test uses 8 `runQuery` POSTs, each returning an empty `[]` (2 bytes); it issues no material document read, Storage request, or catalog write. The test executes the actual Runtime branch with an initialized v26 store and actual SQLite material catalog rows. Request reduction compares HTTP call counts only; body bytes are kept directionally separate because full path is GET response payload while delta sends query JSON.
 
-- 無變更時逐份材料 metadata 文件取得數：baseline 每份 1 份 Fake 文件；delta 空 feed 預期為 0 份 material document read，結構上為 100% 減少。這是 95% 目標的 call-path 推論，尚無 Runtime Fake assertion。
-- Firestore 的空查詢計費、索引讀取及實際 Emulator usage 尚未記錄；不得由 8 個 REST 呼叫推斷僅 8 次 billable reads。
-- 少量新增/更新/刪除、獨立字幕或 Learning 事件：每個 event 會重讀權威 entity/collection，重複 hydration key 在 pass 內合併。事件級實測及 Storage/cache/SQLite 數量未知。
-- SQLite no-op 避免單筆 catalog DML 已由 `cloud_catalog_delta_test.dart` 測試；沒有在 100–10,000 個 catalog 規模下執行 delta Runtime 比較。
-- 不能宣稱完成使用者要求的 before/after 效能驗收。尚缺 delta 100–10k 真正可重複 benchmark harness、emulator scale、Read/Write billing proxy、Storage 次數/bytes、SQLite statements、first catalog/playback、peak RSS、播放期間同步。
+## Interpretation and limits
 
-## 執行驗證
+- No-change per-material metadata reads fell from one per material in the measured full Fake path to **zero** in the measured delta Fake path (100% reduction for that specific document check). The 95% target for no-change per-material metadata checks is met in this Fake scenario.
+- The delta Runtime benchmark verifies 8 HTTP calls, 0 event docs, 0 material reads, 0 Storage calls and 0 SQLite changed rows at all five local catalog sizes. It does **not** establish billable Firestore reads: empty query billing, indexes and Emulator usage metrics were not measured.
+- No-change JSON request body upload is 2,512 bytes and response is 16 bytes per refresh in this Fake endpoint setup. TLS, headers, auth tokens, compression and real network behavior are excluded.
+- Runtime event tests additionally prove one material create hydrates the authoritative Firestore document, applies the catalog row, and then persists its cursor; an invalid authoritative document leaves the staged event pending with cursor unchanged. Independent subtitle/Learning/progress/library/wordBank hydration, delete/update bursts, >100 pagination, trigger delay and Runtime Emulator end-to-end remain untested.
+- Baseline SQL writes are visible writes from the full catalog replace path; delta `total_changes()` is the actual per-run SQLite row-change counter (0 for an empty feed). It does not count SQL reads/statements; those remain uninstrumented.
+- First delta initialization still runs the full refresh, so these values apply only after the scopes are initialized and feature flag is enabled. Production flag remains default-off.
+- Emulator scale/cost benchmark, actual Firestore reads/writes, Storage transfer bytes, first playback, peak RSS, audio continuity and physical device/browser measurements remain outstanding.
 
-- Full suite: `flutter test --no-pub --reporter expanded` — **627 passed, 5 skipped, 0 failed**。
-- `flutter analyze --no-pub` — **0 issues**。
-- Functions / Rules Emulator: WP-33.3 曾通過 `npm run test:firebase`（25 Node + 5 Flutter tests）；WP-33.7 的 Dart-only diagnostics 尚未改 Functions/Rules。
-- Browser/native builds 與真機測試未執行；Firebase Emulator 規模化成本和正式帳單皆未驗證。
+## Related validation
+
+- `flutter test --no-pub test/features/sync/firebase_sync_delta_runtime_test.dart --reporter expanded`: **4 passed**, including 100–10,000 no-change runtime benchmark, material create/cursor persistence and failed-hydration replay behavior.
+- Full Flutter regression and platform builds: see [TEST_REPORT.md](TEST_REPORT.md).

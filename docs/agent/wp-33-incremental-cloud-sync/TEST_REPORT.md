@@ -29,7 +29,7 @@
 - `flutter test --no-pub --reporter expanded test/features/sync/sqlite_sync_delta_store_test.dart test/features/sync/firebase_sync_delta_transport_test.dart test/features/library/cloud_catalog_delta_test.dart`: **13 passed** (scope/bootstrap/replay/rollback/order/migration; REST query shape and event validation; catalog upsert/delete/no-op).
 - `npm run test:firebase`: **25 Node Emulator tests + 5 Flutter Firestore Emulator tests passed**, including Admin direct Firestore write → Functions journal creation and Owner/Reader journal Rules.
 - `flutter analyze --no-pub`: **0 issues**; scoped `dart format --set-exit-if-changed`: passed.
-- A runtime-delta assertion was temporarily added to the existing long sync Emulator test; it exceeded that test's 30-second timeout while replaying multiple entity feeds. The assertion was removed from that test. Runtime delta end-to-end pagination/hydration remains unverified and is retained as a WP-33.8 gap; the default-off feature flag prevents changing current production behavior.
+- At WP-33.3, a runtime-delta assertion in the existing long Emulator test exceeded its 30-second timeout while replaying multiple entity feeds, so it was removed. WP-33.8 later added an isolated Fake Runtime test; Runtime Emulator behavior and multi-entity hydration remain open.
 
 # WP-33.4 hydration coalescing
 
@@ -54,10 +54,10 @@
 
 # WP-33.8 regression run
 
-- `flutter test --no-pub --reporter expanded`: **627 passed, 5 skipped, 0 failed** after all WP-33.2–33.7 code changes. This covers the full current unit/widget suite; the five skips remain explicit and are not treated as passes.
+- `flutter test --no-pub --reporter expanded`: **631 passed, 5 skipped, 0 failed** after all WP-33.2–33.8 code changes. This covers the full current unit/widget suite including the four new delta Runtime benchmark/hydration/replay tests; the five skips remain explicit and are not treated as passes.
 - `flutter analyze --no-pub`: **0 issues** after runtime diagnostics and adaptive scheduling changes.
-- The 100–10,000 no-change delta figures in `BENCHMARK_RESULTS.md` are structural call-path projections, not a delta benchmark run. No delta Runtime end-to-end test is currently integrated; see the limit and prior timeout note above.
+- A new isolated Fake `FirebaseSyncRuntime` suite verifies empty feeds, one material create plus authoritative hydration/cursor persistence, and failed hydration retaining the staged event with cursor unchanged. It runs a three-sample no-change comparison at 100, 500, 1,000, 5,000 and 10,000 local synthetic catalog rows; measured values and limits are in `BENCHMARK_RESULTS.md`.
 - `flutter build web --no-pub`: **succeeded** (`build/web`). Flutter's Wasm dry-run emitted three existing `flutter_tts 4.2.5` `invalid_runtime_check_with_js_interop_types` findings; they did not block the standard Web build. No app source issue was reported by that dry run.
 - Platform builds: `flutter build apk --debug --no-pub` **succeeded**; `flutter build macos --debug --no-pub` **succeeded**; `flutter build ios --no-codesign --no-pub` **succeeded** (release configuration, unsigned); Web succeeded as above. Existing plugin warnings: Android KGP migration (flutter_tts/shared_preferences_android); Apple builds note flutter_tts does not yet support Swift Package Manager. These are build warnings, not device acceptance.
 - `npm run test:firebase`: **25 Node Rules/Functions/Storage tests + 5 Flutter Emulator transport tests passed**. Emulator launched as `demo-english-learning-player`; no production Firebase data was used. Output includes the existing Drift multiple-database debug warning, Firebase rules-engine Java `Unsafe` deprecation warning, and ADC presence warning (non-emulated service attempts are blocked for demo project).
-- Device playback, Web browser UX, and cross-platform client-to-client delta E2E remain unverified; build success does not cover those behaviors.
+- Device playback, Web browser UX, multi-entity/pagination delta behavior and cross-platform client-to-client delta E2E remain unverified; build success does not cover those behaviors.
