@@ -1,22 +1,32 @@
 # WP-33 Progress Handoff
 
-目前在 `codex/wp-33-incremental-cloud-sync`。WP-33.0 已完成（保留明列的 Emulator scale/read billing、peak RSS、first playback 量測限制）；完成起始狀態檢查、612/5 全套 Flutter test、Rules/Functions Emulator suite、SQLite 與 Fake REST 全量目錄替換基準 harness。
+Branch: `codex/wp-33-incremental-cloud-sync` (not pushed). Worktree contains the pending WP-33.9 migration/final-review documents as of this handoff.
 
-## 已決策
+## Completed implementation
 
-- WP-33.1 已 ACCEPTED（限本機/Emulator）：Firestore document trigger journal + REST delta pull + 低頻 full reconciliation；拒絕全域 revision 與 Snapshot Listener。詳見 `ARCHITECTURE_DECISION.md`、ADR-039。
-- 來源文件寫入與 journal append 不原子；依 at-least-once/亂序處理，事件以 CloudEvent ID 冪等建立。游標只有在事件套用與 SQLite 本機狀態同一 transaction 成功時才能前進。
-- WP-33.2 已完成：LocalDatabase v26 新增 scoped delta cursor/inbox/state；event staging 可冪等重播，local apply、ack 及 cursor update 共用 transaction；8 個 Store/migration tests 通過，`flutter analyze --no-pub` 0 issues。
-- WP-33.3 進行中：新增 CloudEvent-idempotent Firestore triggers、Owner/Reader read-only journal rule、REST `runQuery` transport、per-material SQLite delta apply，及預設關閉的 `ELP_SYNC_DELTA_ENABLED` flag。Functions Emulator 載入 8 trigger；Admin SDK direct-write 測試改用 Functions 套件的 Emulator Firestore client後通過 `npm run test:firebase`。Bootstrap 在 full pass 後以空 cursor 開始 journal replay，避免 timestamp tie/trigger delay 漏項。
+- WP-33.0 audit/baseline completed before sync code changes; full catalog Fake REST and SQLite benchmarks at 100/500/1,000/5,000/10,000 recorded.
+- WP-33.1 ADR accepted for local/Emulator work: Cloud Functions document trigger journal + cross-platform Firestore REST delta pull + periodic reconciliation. Global revision and Snapshot Listener rejected for documented contention/platform reasons.
+- WP-33.2 LocalDatabase v26 scoped delta cursor, inbox and initialization state. Scope includes project/local UID/cloud owner/entity/protocol. Replay, atomic local ACK/cursor update, rollback, ordering and migration tests passed.
+- WP-33.3 Functions v2 source document triggers, deterministic duplicate handling, Owner/Reader read-only journal Rules, REST `runQuery`, targeted material catalog upsert/delete, default-off `ELP_SYNC_DELTA_ENABLED`. Emulator Rules/Functions evidence: 25 Node + 5 Flutter tests passed. Runtime delta E2E is still a known gap.
+- WP-33.4 Repeated delta hydration by identical key is merged within a pass; playback still hydrates current subtitle/Learning/progress when opening. P1 visible and P2 recent material priority queues are not implemented.
+- WP-33.5 Adaptive one-shot queue/reconciliation polling, resume/opt-in/connectivity recovery triggers and bounded retry backoff/jitter. Local Outbox writes are noticed by polling, not immediate DB events.
+- WP-33.6 Failure matrix distinguishes design, existing evidence and untested scenarios; full cross-device failure injection remains incomplete.
+- WP-33.7 Debug-only aggregate `ELP_SYNC` trace has safe IDs and excludes account/entity/payload data. Full transport/Storage/cache/SQLite/playback instrumentation remains incomplete.
+- WP-33.8 Full Flutter suite/build and Emulator validation recorded in `TEST_REPORT.md`. Isolated Runtime Fake now measures no-change at 100–10,000 (3 runs each: fixed 8 journal queries, 0 events, 0 SQLite row changes); it also covers one material create and cursor-safe failed hydration. Other event workloads and Emulator cost proxies remain open.
+- WP-33.9 Migration/rollback and final readiness review drafted. Production rollout remains blocked on outstanding evidence and separate user authorization.
 
-## 下一步
+## Current validation and limitations
 
-1. WP-33.3：完成 runtime delta Emulator tests、scope read/write Rules 覆蓋及 tests/analyze；核實 100+ event pagination。
-2. WP-33.4–33.8：補全 collection hydration、適應式排程、一致性、diagnostics 與 Fake/Emulator regression。
-3. WP-33.9：完成 feature flag、fallback、retention、index/backfill/rollback 計畫；不部署或接觸正式資料。
+- `npm run test:firebase` previously passed 25 Node Emulator tests + 5 Flutter Emulator tests after WP-33.3. Production Firebase was not touched.
+- `flutter build web --no-pub`, `flutter build apk --debug --no-pub`, `flutter build macos --debug --no-pub`, and `flutter build ios --no-codesign --no-pub` all succeeded. Web Wasm dry run reported existing `flutter_tts` JS interop lint; Android/Apple builds emitted plugin migration warnings. No devices were exercised.
+- Final `npm run test:firebase` passed 25 Node Rules/Functions/Storage tests and 5 Flutter Emulator transport tests. Emulator used the demo project; no production Firebase writes/deployments occurred.
+- Device tests, browser acceptance, audio continuity under sync, 100–10k Emulator benchmark and actual billable reads are not yet verified.
+- CodePilot Gateway was reachable but the ELP checkout was not registered/approved in its project registry. Docker-based runner was unavailable because its daemon was not running. Local tools were used for code/tests.
 
-## 未完成/阻礙
+## Next actions
 
-- CodePilot Gateway 可用但此 repository 未登錄；需環境管理者將 ELP 加入該 MCP 的核准 project registry，才能使用該工具驗本地圖/工作樹。此 repo 目前可用本機工具及 GitHub source。
-- CodePilot container runner 不可用，因 Docker daemon 未啟動；本機 Flutter/Dart 測試可用。
-- Fake REST 和 SQLite baseline 已完成；delta Emulator coverage 正在擴充，尚無 100–10k Emulator 讀寫基線或已驗證正式 billing 改善數據。
+1. Expand Runtime delta coverage to updates, deletes, child-only collections, >100 event pagination, trigger delay and account switch; no-change benchmark and basic material success/failure are covered.
+2. Add failure injection for process crash/replay, playback contention and cache/hash mismatch; measure Emulator usage separately.
+3. Finish HTTP/Firestore, Storage/cache, retry and SQLite diagnostic counters; measure real playback continuity.
+4. Inspect staged diff and commit WP-33.8 benchmark/test report and WP-33.9 migration/final review separately.
+5. Leave branch local; no push, production deploy, backfill, or real account write.

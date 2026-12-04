@@ -1,12 +1,33 @@
-# WP-33.9 — Migration / Rollout Plan (草案)
+# WP-33.9 — Migration, Rollout and Rollback Plan
 
-狀態：需依最終 ADR 補完。尚未變更 Rules、Indexes 或正式 Firebase。
+狀態：設計完成、部署尚未授權。所有驗收停留於本機/Emulator，正式 Firebase 未改動。
 
-1. Protocol version 由客戶端能力及 cursor scope 明示；舊客戶端繼續使用目前 full catalog path。
-2. 新資料欄位/collection 必須向下相容；Firestore Rules 先在 Emulator 驗證 owner write、reader read-only，再規劃部署。正式部署需另外授權。
-3. Indexes 依 Emulator query 錯誤產生最小項，先檢查部署 diff；不得擅自部署。
-4. 既有 manifest 的變更 metadata 若不能由既存欄位可靠取得，採分批可重跑 backfill；先在合成資料測量，不對正式教材跑大量寫入。
-5. CodePilot publisher 若不支援同一 transaction protocol，保留 poll/full-reconciliation fallback；只有每一 writer 都可被觀察後才啟用 delta-only。
-6. Feature flag 以 project/account scope 控制。首發可 shadow-run delta 與 full reconcile，記錄一致性差異但不重複發布使用者內容；其後逐步擴大。
-7. Cursor invalid/gap、unsupported protocol、差異、索引缺失、通知丟失或連續失敗可切回 full sync；先修復本機資料，再 checkpoint。
-8. Rollback 保留新增 cursor/journal，不直接刪除資料；舊版仍能讀既有資料。正式資料刪除/backfill/rules/index/deploy/release 均需另行授權。
+## 相容性順序
+
+1. **維持 legacy client**：`ELP_SYNC_DELTA_ENABLED` 預設 `false`；既有完整目錄路徑不變。舊客戶端繼續讀現有 collections，不需知道 `syncChanges`。
+2. **部署前驗證**：先用隔離 Firebase project/Emulator 驗證 Firestore Rules、Functions v2 Node 22、Admin trigger 權限及 REST `runQuery` 所需索引。不得直接部署正式環境。
+3. **資料模型**：新 client 本機 SQLite v26 新增 scope 隔離的 cursor、inbox、bootstrap state；migration 不回寫或刪除 outbox、教材、使用者學習資料。舊 SQLite 資料已由 migration test 驗證保留。
+4. **Journal 啟用**：所有 client/Admin/CodePilot writer 都依賴 Firestore document-write trigger；Functions at-least-once/亂序，以 deterministic event ID + transaction 去重。舊資料不會追溯產生 journal。
+5. **首次 delta session**：啟用後先執行現有完整 refresh，再把每個 scope 標記 initialized；後續讀取完整 journal，按 event 成功 hydration 後原子 ACK/cursor。保留週期性 full reconciliation 作為漏事件修復。
+6. **逐步啟用**：需先在隔離 project/測試帳號做 shadow comparison，再由小比例帳號開啟旗標。量測 journal 延遲、event/inbox 數量、重試、catalog 差異、讀取量及播放指標後才考慮擴大。當前尚無 remote feature-flag service 或 shadow runner。
+
+## Backfill、索引與成本
+
+- 不要求既有材料一次性 backfill：初次完整 refresh 建立 local baseline，之後新寫入會觸發 journal。若未來需要 server-side compaction/時間界線，先對合成資料驗證，再作分頁、可重跑、有 checkpoint 的隔離 backfill。
+- 不建立全域 revision counter；無 hot-document 序列器。
+- Emulator 的 index error 與正式 index diff 必須在部署前人工審閱。不得以自動生成索引直接部署。
+- 整批 Storage/Firebase write、正式教材回填、資料刪除、Rules/Functions/Indexes 部署及正式 release 需要另行授權。本任務沒有執行上述動作。
+
+## 回退程序
+
+1. 關閉 delta feature flag，客戶端回到既有完整 pull；保留 local cursor/inbox 供除錯，不讓 legacy code 讀取它們。
+2. 如 journal query/trigger 出錯，先停止逐步擴大，修正規則或程式後在 Emulator 重驗；若已造成客戶端狀態差異，執行 full reconciliation 重建 cloud catalog projection。
+3. 不刪 journal、cursor、使用者資料或 Storage object 作為回退手段。保留向下相容欄位，等待確認不再需要後另立授權工作包處理清理。
+4. 回退後比較新舊 projection、Outbox 健康、字幕/Learning hash、播放 progress，以及 Owner/Reader 權限。每一平台均需記錄版本/flag 狀態。
+
+## 上線門檻
+
+- Runtime delta pagination/hydration/replay E2E、trigger 延遲與失敗注入、跨帳號切換、舊版混跑、全套回歸與 4 平台構建通過。
+- 100–10,000 Fake benchmark 及隔離 Emulator 成本數據分開記錄；不得把 Fake operation 數稱為 Firestore billable reads。
+- Release/rollback owner、正式 index/rules/functions diff、回填規模/配額、監控告警及緊急關閉旗標方式全部核對。
+- 對正式 Firebase 的每項外部副作用另取得明確使用者授權。
