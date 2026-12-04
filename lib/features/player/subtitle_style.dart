@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'subtitle_follow_controller.dart';
+
 /// Device-local reading preferences, independent of the selected material.
 final class SubtitleStyle {
   const SubtitleStyle({
@@ -16,6 +18,8 @@ final class SubtitleStyle {
     this.readingWidth = 900,
     this.highlightSavedWords = true,
     this.highlightLearningContent = true,
+    this.followPolicy = FollowPolicy.manualResume,
+    this.followResumeDelaySeconds = 5,
   });
 
   final double englishSize,
@@ -28,6 +32,8 @@ final class SubtitleStyle {
       highlightLearningContent,
       useSerif,
       compactPlayer;
+  final FollowPolicy followPolicy;
+  final int followResumeDelaySeconds;
 
   SubtitleStyle copyWith({
     double? englishSize,
@@ -40,6 +46,8 @@ final class SubtitleStyle {
     double? readingWidth,
     bool? highlightSavedWords,
     bool? highlightLearningContent,
+    FollowPolicy? followPolicy,
+    int? followResumeDelaySeconds,
   }) => SubtitleStyle(
     englishSize: englishSize ?? this.englishSize,
     useSerif: useSerif ?? this.useSerif,
@@ -52,6 +60,9 @@ final class SubtitleStyle {
     highlightSavedWords: highlightSavedWords ?? this.highlightSavedWords,
     highlightLearningContent:
         highlightLearningContent ?? this.highlightLearningContent,
+    followPolicy: followPolicy ?? this.followPolicy,
+    followResumeDelaySeconds:
+        followResumeDelaySeconds ?? this.followResumeDelaySeconds,
   );
 
   Map<String, Object> toJson() => {
@@ -66,6 +77,8 @@ final class SubtitleStyle {
     'readingWidth': readingWidth,
     'highlightSavedWords': highlightSavedWords,
     'highlightLearningContent': highlightLearningContent,
+    'followPolicy': followPolicy.name,
+    'followResumeDelaySeconds': followResumeDelaySeconds,
   };
 
   factory SubtitleStyle.fromJson(Map<String, dynamic> json) {
@@ -88,6 +101,15 @@ final class SubtitleStyle {
       readingWidth: read('readingWidth', 900, 480, 1200),
       highlightSavedWords: json['highlightSavedWords'] != false,
       highlightLearningContent: json['highlightLearningContent'] != false,
+      followPolicy: FollowPolicy.values.firstWhere(
+        (policy) => policy.name == json['followPolicy'],
+        orElse: () => FollowPolicy.manualResume,
+      ),
+      followResumeDelaySeconds: switch (json['followResumeDelaySeconds']) {
+        3 => 3,
+        10 => 10,
+        _ => 5,
+      },
     );
   }
 }

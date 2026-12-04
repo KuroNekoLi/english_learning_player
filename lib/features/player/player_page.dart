@@ -17,6 +17,7 @@ import '../../features/learning/domain/learning_session.dart';
 import '../../features/library/material_repository.dart';
 import 'player_view_model.dart';
 import 'subtitle_style.dart';
+import 'subtitle_follow_controller.dart';
 import '../dictionary/dictionary_dependencies.dart';
 import '../../core/db/account_database_providers.dart';
 import '../learning_content/widgets/learning_notes_page.dart';
@@ -54,6 +55,7 @@ final class _PlayerPageState extends ConsumerState<PlayerPage>
   late final String _routeCloudUid;
   int _tab = 0;
   bool _contextualOpen = false;
+  late final SubtitleFollowController _followController;
   bool _immersive = false;
   int _noteRevision = 0;
   int _transcriptRevision = 0;
@@ -68,6 +70,10 @@ final class _PlayerPageState extends ConsumerState<PlayerPage>
     String? documentId,
   }) {
     if (_tab == tab && highlight == null) return;
+    _followController.setSuspended(
+      FollowSuspensionReason.learningTab,
+      tab != 0,
+    );
     setState(() {
       _tab = tab;
       if (tab != 0) _immersive = false;
@@ -84,6 +90,7 @@ final class _PlayerPageState extends ConsumerState<PlayerPage>
     final scope = ref.read(accountScopeProvider);
     _routeOwner = scope.ownerId;
     _routeCloudUid = scope.cloudUid;
+    _followController = SubtitleFollowController();
     WidgetsBinding.instance.addObserver(this);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted &&
@@ -103,6 +110,15 @@ final class _PlayerPageState extends ConsumerState<PlayerPage>
   }
 
   @override
+  void didUpdateWidget(covariant PlayerPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.material.id != widget.material.id ||
+        oldWidget.material.ownerId != widget.material.ownerId) {
+      _followController.resetForNewTarget();
+    }
+  }
+
+  @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (kDebugMode) {
       PlaybackDiagnostics.eventFor(widget.material.id, 'lifecycle', {
@@ -113,12 +129,14 @@ final class _PlayerPageState extends ConsumerState<PlayerPage>
         state == AppLifecycleState.paused ||
         state == AppLifecycleState.detached) {
       unawaited(ref.read(playerViewModelProvider.notifier).onLifecycleExit());
+      _followController.setPlaying(false);
     }
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _followController.dispose();
     super.dispose();
   }
 
@@ -170,6 +188,7 @@ final class _PlayerPageState extends ConsumerState<PlayerPage>
     ref.listen(accountScopeProvider, (_, next) {
       if (_contextualOpen) viewModel.cancelContextualPause();
       if (_tab != 0) _selectTab(0);
+      _followController.resetForNewTarget();
     });
     return CallbackShortcuts(
       bindings: _contextualOpen
@@ -177,14 +196,16 @@ final class _PlayerPageState extends ConsumerState<PlayerPage>
           : {
               const SingleActivator(LogicalKeyboardKey.space):
                   viewModel.togglePlayback,
-              const SingleActivator(LogicalKeyboardKey.arrowRight):
-                  viewModel.nextCue,
-              const SingleActivator(LogicalKeyboardKey.arrowLeft):
-                  viewModel.previousCue,
-              const SingleActivator(LogicalKeyboardKey.keyA):
-                  viewModel.previousCue,
-              const SingleActivator(LogicalKeyboardKey.keyS): viewModel.replay,
-              const SingleActivator(LogicalKeyboardKey.keyD): viewModel.nextCue,
+              const SingleActivator(LogicalKeyboardKey.arrowRight): () =>
+                  unawaited(_runExplicitPlaybackJump(viewModel.nextCue)),
+              const SingleActivator(LogicalKeyboardKey.arrowLeft): () =>
+                  unawaited(_runExplicitPlaybackJump(viewModel.previousCue)),
+              const SingleActivator(LogicalKeyboardKey.keyA): () =>
+                  unawaited(_runExplicitPlaybackJump(viewModel.previousCue)),
+              const SingleActivator(LogicalKeyboardKey.keyS): () =>
+                  unawaited(_runExplicitPlaybackJump(viewModel.replay)),
+              const SingleActivator(LogicalKeyboardKey.keyD): () =>
+                  unawaited(_runExplicitPlaybackJump(viewModel.nextCue)),
             },
       child: Focus(
         autofocus: true,
@@ -265,20 +286,35 @@ final class _PlayerPageState extends ConsumerState<PlayerPage>
                       return;
                     }
                     if (!canStudy) return;
-                    Navigator.of(context).push(
-                      MaterialPageRoute<void>(
-                        builder: (_) => LearningNotesPage(
-                          request: (
-                            ownerId: scope.ownerId,
-                            cloudUid: scope.cloudUid,
-                            materialId: widget.material.id,
-                            materialTitle: widget.material.title,
-                            documentId: null,
-                          ),
-                          initialCueId: state.learning?.currentCue?.id,
-                          guardPlayer: true,
-                        ),
-                      ),
+                    _followController.setSuspended(
+                      FollowSuspensionReason.learningTab,
+                      true,
+                    );
+                    unawaited(
+                      Navigator.of(context)
+                          .push(
+                            MaterialPageRoute<void>(
+                              builder: (_) => LearningNotesPage(
+                                request: (
+                                  ownerId: scope.ownerId,
+                                  cloudUid: scope.cloudUid,
+                                  materialId: widget.material.id,
+                                  materialTitle: widget.material.title,
+                                  documentId: null,
+                                ),
+                                initialCueId: state.learning?.currentCue?.id,
+                                guardPlayer: true,
+                              ),
+                            ),
+                          )
+                          .whenComplete(() {
+                            if (mounted) {
+                              _followController.setSuspended(
+                                FollowSuspensionReason.learningTab,
+                                _tab != 0,
+                              );
+                            }
+                          }),
                     );
                   },
                   itemBuilder: (_) => [
@@ -373,7 +409,7 @@ final class _PlayerPageState extends ConsumerState<PlayerPage>
                         final slotWidth =
                             (constraints.maxWidth -
                                 (activeTab == 0
-                                    ? ReadingWorkspaceSpacing.touch
+                                    ? ReadingWorkspaceSpacing.touch * 2
                                     : 0)) /
                             3;
                         final fits =
@@ -449,26 +485,103 @@ final class _PlayerPageState extends ConsumerState<PlayerPage>
                                 ),
                               ),
                             if (activeTab == 0)
-                              IconButton(
-                                tooltip: '字幕設定',
-                                style: IconButton.styleFrom(
-                                  minimumSize: const Size(
-                                    ReadingWorkspaceSpacing.touch,
-                                    ReadingWorkspaceSpacing.touch,
-                                  ),
-                                  tapTargetSize:
-                                      MaterialTapTargetSize.shrinkWrap,
-                                  padding: EdgeInsets.zero,
+                              ListenableBuilder(
+                                listenable: _followController,
+                                builder: (context, _) => Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Semantics(
+                                      label: '字幕自動跟隨',
+                                      value:
+                                          _followController.policy ==
+                                              FollowPolicy.disabled
+                                          ? '已關閉'
+                                          : _followController.isFollowing
+                                          ? '跟隨中'
+                                          : '自由瀏覽',
+                                      toggled:
+                                          _followController.shouldAutoFollow,
+                                      child: IconButton(
+                                        key: const ValueKey(
+                                          'subtitleFollowControl',
+                                        ),
+                                        tooltip:
+                                            _followController.policy ==
+                                                FollowPolicy.disabled
+                                            ? '自動跟隨已關閉，點擊定位目前字幕'
+                                            : _followController.isFollowing
+                                            ? '字幕跟隨中，點擊自由瀏覽'
+                                            : '回到播放位置並恢復跟隨',
+                                        style: IconButton.styleFrom(
+                                          minimumSize: const Size(
+                                            ReadingWorkspaceSpacing.touch,
+                                            ReadingWorkspaceSpacing.touch,
+                                          ),
+                                          tapTargetSize:
+                                              MaterialTapTargetSize.shrinkWrap,
+                                          padding: EdgeInsets.zero,
+                                          foregroundColor:
+                                              _followController.shouldAutoFollow
+                                              ? EditorialColors.of(context)
+                                                    .primary
+                                              : Theme.of(context)
+                                                    .colorScheme
+                                                    .onSurfaceVariant,
+                                        ),
+                                        iconSize: 18,
+                                        onPressed: state.timeline == null
+                                            ? null
+                                            : () {
+                                                if (_followController.policy ==
+                                                    FollowPolicy.disabled) {
+                                                  _followController
+                                                      .locateCurrentCue();
+                                                } else if (_followController
+                                                    .isFollowing) {
+                                                  _followController
+                                                      .userStartedBrowsing();
+                                                } else {
+                                                  _followController
+                                                      .resumeFollowing();
+                                                }
+                                              },
+                                        icon: Icon(
+                                          _followController.policy ==
+                                                  FollowPolicy.disabled
+                                              ? Icons.location_disabled_outlined
+                                              : _followController.isFollowing
+                                              ? Icons.my_location_rounded
+                                              : Icons
+                                                    .location_searching_rounded,
+                                        ),
+                                      ),
+                                    ),
+                                    IconButton(
+                                      tooltip: '字幕設定',
+                                      style: IconButton.styleFrom(
+                                        minimumSize: const Size(
+                                          ReadingWorkspaceSpacing.touch,
+                                          ReadingWorkspaceSpacing.touch,
+                                        ),
+                                        tapTargetSize:
+                                            MaterialTapTargetSize.shrinkWrap,
+                                        padding: EdgeInsets.zero,
+                                      ),
+                                      iconSize: 18,
+                                      onPressed:
+                                          state.isReady &&
+                                              !state.subtitlesPending
+                                          ? () => _showSubtitleSettings(
+                                              context,
+                                              viewModel,
+                                            )
+                                          : null,
+                                      icon: const Icon(
+                                        Icons.closed_caption_outlined,
+                                      ),
+                                    ),
+                                  ],
                                 ),
-                                iconSize: 18,
-                                onPressed:
-                                    state.isReady && !state.subtitlesPending
-                                    ? () => _showSubtitleSettings(
-                                        context,
-                                        viewModel,
-                                      )
-                                    : null,
-                                icon: const Icon(Icons.closed_caption_outlined),
                               ),
                           ],
                         );
@@ -541,6 +654,7 @@ final class _PlayerPageState extends ConsumerState<PlayerPage>
                                               state.learning != null,
                                           followSuspended:
                                               _contextualOpen || activeTab != 0,
+                                          followController: _followController,
                                           onLearningTap:
                                               index == null ||
                                                   indexRequest == null
@@ -691,6 +805,7 @@ final class _PlayerPageState extends ConsumerState<PlayerPage>
               PlaybackControls(
                 state: state,
                 viewModel: viewModel,
+                onExplicitSeek: _followController.onExplicitPlaybackJump,
                 onRetryAudio: () => unawaited(
                   viewModel.open(
                     widget.material,
@@ -704,6 +819,11 @@ final class _PlayerPageState extends ConsumerState<PlayerPage>
         ),
       ),
     );
+  }
+
+  Future<void> _runExplicitPlaybackJump(Future<void> Function() command) async {
+    await command();
+    _followController.onExplicitPlaybackJump();
   }
 
   bool _contextualAuthorized(
@@ -744,6 +864,10 @@ final class _PlayerPageState extends ConsumerState<PlayerPage>
     }
     final vm = ref.read(playerViewModelProvider.notifier);
     setState(() => _contextualOpen = true);
+    _followController.setSuspended(
+      FollowSuspensionReason.contextualLearning,
+      true,
+    );
     Object? token;
     LearningHighlight? full;
     var located = false;
@@ -809,6 +933,10 @@ final class _PlayerPageState extends ConsumerState<PlayerPage>
         }
       }
       if (mounted) {
+        _followController.setSuspended(
+          FollowSuspensionReason.contextualLearning,
+          false,
+        );
         final valid = _contextualAuthorized(request, index);
         setState(() {
           _contextualOpen = false;

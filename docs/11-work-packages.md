@@ -12,6 +12,7 @@
 | WP-05 | S2 Luna High | 03,04 | 播放與 cue → LearningSession reveal/loop → learning state | T-LEARN-01..05，next cue 重置字幕遮蔽 |
 | WP-06 | S2 Luna High | 02-05 | models/state → Mobile/Mac responsive UI → Library/Player/Sheet | 320dp & 1280px、文字縮放、Widget tests |
 | WP-06.1 | 字幕自動跟隨修正（2026-12-02） | WP-06、WP-22、WP-32.6 | 目前 cue ID → 索引錨定的 lazy slivers / 近距離平滑捲動 → 首次可見即高亮 | T-TRANSCRIPT-01：100/500/1000 不等高字幕、手動跟隨、快速 seek、播放高亮與列高、明暗 Golden；實機待驗。見 [交棒](agent/wp-06.1-transcript-follow-handoff.md)。 |
+| WP-06.2 | Subtitle Follow & Scroll UX V2（2026-12-04） | WP-06.1、WP-22、WP-32.6.4 | Follow policy / intent / suspensions → Safe Reading Zone + adaptive motion → persisted manual/delayed/disabled preference | Controller unit、transcript/player widget + Golden、format/analyze/full test/Web release; synthetic benchmark recorded; Chromium evidence and device acceptance limits documented. 見 [交棒與研究報告](agent/wp-06.2-follow-scroll-ux-v2/README.md)。 |
 | WP-07 | S2 Luna High | 03,06 | user bookmark action → SQLite anchor → Favorites playback | 重啟與字幕更新不遺失，能重定位 |
 | WP-08 | S2 Luna High | 01,02 | LocalReady + Auth → Storage/Firestore outbox → CloudReady | Emulator 正反權限、斷線/重試/去重 |
 | WP-09 | S2 Luna High | 04,08 | progress events → local checkpoint/outbox/merge → canonical progress | T-SYNC-01..10；不可遠端強制 seek |

@@ -1,0 +1,512 @@
+{
+  "browser": "Chrome/158.0.8127.108",
+  "results": [
+    {
+      "viewport": {
+        "name": "mobile-light",
+        "width": 393,
+        "height": 661,
+        "theme": "light",
+        "textScale": 1
+      },
+      "metrics": {
+        "workspace-tab-0": {
+          "x": 0,
+          "y": 48,
+          "width": 101.66666666666667,
+          "height": 44
+        },
+        "workspace-tab-1": {
+          "x": 101.66666666666667,
+          "y": 48,
+          "width": 101.66666666666667,
+          "height": 44
+        },
+        "workspace-tab-2": {
+          "x": 203.33333333333334,
+          "y": 48,
+          "width": 101.66666666666667,
+          "height": 44
+        },
+        "followTooltip": "字幕跟隨中，點擊自由瀏覽",
+        "followControl": {
+          "x": 305,
+          "y": 48,
+          "width": 44,
+          "height": 44
+        },
+        "subtitleSettings": {
+          "x": 349,
+          "y": 48,
+          "width": 44,
+          "height": 44
+        },
+        "transcript": {
+          "x": 0,
+          "y": 92,
+          "width": 393,
+          "height": 478
+        },
+        "activeCue": {
+          "x": 12,
+          "y": 228,
+          "width": 369,
+          "height": 132
+        },
+        "badge": {
+          "x": 273,
+          "y": 230,
+          "width": 56,
+          "height": 44
+        },
+        "player": {
+          "x": 0,
+          "y": 571,
+          "width": 393,
+          "height": 90
+        },
+        "primaryPlay": {
+          "x": 174.5,
+          "y": 615,
+          "width": 44,
+          "height": 44
+        },
+        "playing": false,
+        "positionMs": 62000
+      },
+      "followOperation": {
+        "input": "touch drag 220 CSS px in mobile viewport",
+        "audioPositionBefore": 62000,
+        "audioPositionAfter": 62000,
+        "browsingTooltip": "回到播放位置並恢復跟隨",
+        "restoredTooltip": "字幕跟隨中，點擊自由瀏覽",
+        "browsingMetrics": {
+          "workspace-tab-0": {
+            "x": 0,
+            "y": 48,
+            "width": 101.66666666666667,
+            "height": 44
+          },
+          "workspace-tab-1": {
+            "x": 101.66666666666667,
+            "y": 48,
+            "width": 101.66666666666667,
+            "height": 44
+          },
+          "workspace-tab-2": {
+            "x": 203.33333333333334,
+            "y": 48,
+            "width": 101.66666666666667,
+            "height": 44
+          },
+          "followTooltip": "回到播放位置並恢復跟隨",
+          "followControl": {
+            "x": 305,
+            "y": 48,
+            "width": 44,
+            "height": 44
+          },
+          "subtitleSettings": {
+            "x": 349,
+            "y": 48,
+            "width": 44,
+            "height": 44
+          },
+          "transcript": {
+            "x": 0,
+            "y": 92,
+            "width": 393,
+            "height": 478
+          },
+          "activeCue": {
+            "x": 12,
+            "y": 78,
+            "width": 369,
+            "height": 132
+          },
+          "badge": {
+            "x": 273,
+            "y": 80,
+            "width": 56,
+            "height": 44
+          },
+          "player": {
+            "x": 0,
+            "y": 571,
+            "width": 393,
+            "height": 90
+          },
+          "primaryPlay": {
+            "x": 174.5,
+            "y": 615,
+            "width": 44,
+            "height": 44
+          },
+          "playing": false,
+          "positionMs": 62000
+        },
+        "restoredMetrics": {
+          "workspace-tab-0": {
+            "x": 0,
+            "y": 48,
+            "width": 101.66666666666667,
+            "height": 44
+          },
+          "workspace-tab-1": {
+            "x": 101.66666666666667,
+            "y": 48,
+            "width": 101.66666666666667,
+            "height": 44
+          },
+          "workspace-tab-2": {
+            "x": 203.33333333333334,
+            "y": 48,
+            "width": 101.66666666666667,
+            "height": 44
+          },
+          "followTooltip": "字幕跟隨中，點擊自由瀏覽",
+          "followControl": {
+            "x": 305,
+            "y": 48,
+            "width": 44,
+            "height": 44
+          },
+          "subtitleSettings": {
+            "x": 349,
+            "y": 48,
+            "width": 44,
+            "height": 44
+          },
+          "transcript": {
+            "x": 0,
+            "y": 92,
+            "width": 393,
+            "height": 478
+          },
+          "activeCue": {
+            "x": 12,
+            "y": 187.60000000000002,
+            "width": 369,
+            "height": 132
+          },
+          "badge": {
+            "x": 273,
+            "y": 189.60000000000002,
+            "width": 56,
+            "height": 44
+          },
+          "player": {
+            "x": 0,
+            "y": 571,
+            "width": 393,
+            "height": 90
+          },
+          "primaryPlay": {
+            "x": 174.5,
+            "y": 615,
+            "width": 44,
+            "height": 44
+          },
+          "playing": false,
+          "positionMs": 62000
+        }
+      }
+    },
+    {
+      "viewport": {
+        "name": "mobile-dark",
+        "width": 390,
+        "height": 650,
+        "theme": "dark",
+        "textScale": 1
+      },
+      "metrics": {
+        "workspace-tab-0": {
+          "x": 0,
+          "y": 48,
+          "width": 100.66666666666667,
+          "height": 44
+        },
+        "workspace-tab-1": {
+          "x": 100.66666666666667,
+          "y": 48,
+          "width": 100.66666666666667,
+          "height": 44
+        },
+        "workspace-tab-2": {
+          "x": 201.33333333333334,
+          "y": 48,
+          "width": 100.66666666666667,
+          "height": 44
+        },
+        "followTooltip": "字幕跟隨中，點擊自由瀏覽",
+        "followControl": {
+          "x": 302,
+          "y": 48,
+          "width": 44,
+          "height": 44
+        },
+        "subtitleSettings": {
+          "x": 346,
+          "y": 48,
+          "width": 44,
+          "height": 44
+        },
+        "transcript": {
+          "x": 0,
+          "y": 92,
+          "width": 390,
+          "height": 467
+        },
+        "activeCue": {
+          "x": 12,
+          "y": 228,
+          "width": 366,
+          "height": 132
+        },
+        "badge": {
+          "x": 270,
+          "y": 230,
+          "width": 56,
+          "height": 44
+        },
+        "player": {
+          "x": 0,
+          "y": 560,
+          "width": 390,
+          "height": 90
+        },
+        "primaryPlay": {
+          "x": 173,
+          "y": 604,
+          "width": 44,
+          "height": 44
+        },
+        "playing": false,
+        "positionMs": 62000
+      }
+    },
+    {
+      "viewport": {
+        "name": "narrow-light",
+        "width": 320,
+        "height": 600,
+        "theme": "light",
+        "textScale": 1
+      },
+      "metrics": {
+        "workspace-tab-0": {
+          "x": 0,
+          "y": 48,
+          "width": 77.33333333333333,
+          "height": 44
+        },
+        "workspace-tab-1": {
+          "x": 77.33333333333333,
+          "y": 48,
+          "width": 77.33333333333333,
+          "height": 44
+        },
+        "workspace-tab-2": {
+          "x": 154.66666666666666,
+          "y": 48,
+          "width": 77.33333333333333,
+          "height": 44
+        },
+        "followTooltip": "字幕跟隨中，點擊自由瀏覽",
+        "followControl": {
+          "x": 232,
+          "y": 48,
+          "width": 44,
+          "height": 44
+        },
+        "subtitleSettings": {
+          "x": 276,
+          "y": 48,
+          "width": 44,
+          "height": 44
+        },
+        "transcript": {
+          "x": 0,
+          "y": 92,
+          "width": 320,
+          "height": 417
+        },
+        "activeCue": {
+          "x": 12,
+          "y": 228,
+          "width": 296,
+          "height": 178
+        },
+        "badge": {
+          "x": 200,
+          "y": 230,
+          "width": 56,
+          "height": 44
+        },
+        "player": {
+          "x": 0,
+          "y": 510,
+          "width": 320,
+          "height": 90
+        },
+        "primaryPlay": {
+          "x": 138,
+          "y": 554,
+          "width": 44,
+          "height": 44
+        },
+        "playing": false,
+        "positionMs": 62000
+      }
+    },
+    {
+      "viewport": {
+        "name": "desktop-light",
+        "width": 900,
+        "height": 640,
+        "theme": "light",
+        "textScale": 1
+      },
+      "metrics": {
+        "workspace-tab-0": {
+          "x": 210,
+          "y": 48,
+          "width": 130.66666666666666,
+          "height": 44
+        },
+        "workspace-tab-1": {
+          "x": 340.66666666666663,
+          "y": 48,
+          "width": 130.66666666666666,
+          "height": 44
+        },
+        "workspace-tab-2": {
+          "x": 471.3333333333333,
+          "y": 48,
+          "width": 130.66666666666666,
+          "height": 44
+        },
+        "followTooltip": "字幕跟隨中，點擊自由瀏覽",
+        "followControl": {
+          "x": 602,
+          "y": 48,
+          "width": 44,
+          "height": 44
+        },
+        "subtitleSettings": {
+          "x": 646,
+          "y": 48,
+          "width": 44,
+          "height": 44
+        },
+        "transcript": {
+          "x": 0,
+          "y": 92,
+          "width": 900,
+          "height": 457
+        },
+        "activeCue": {
+          "x": 12,
+          "y": 202,
+          "width": 876,
+          "height": 106
+        },
+        "badge": {
+          "x": 780,
+          "y": 204,
+          "width": 56,
+          "height": 44
+        },
+        "player": {
+          "x": 0,
+          "y": 550,
+          "width": 900,
+          "height": 90
+        },
+        "primaryPlay": {
+          "x": 428,
+          "y": 594,
+          "width": 44,
+          "height": 44
+        },
+        "playing": false,
+        "positionMs": 62000
+      }
+    },
+    {
+      "viewport": {
+        "name": "mobile-text-200",
+        "width": 393,
+        "height": 661,
+        "theme": "light",
+        "textScale": 2
+      },
+      "metrics": {
+        "workspace-tab-0": {
+          "x": 13.49981689453125,
+          "y": 48,
+          "width": 122.0001220703125,
+          "height": 44
+        },
+        "workspace-tab-1": {
+          "x": 135.49993896484375,
+          "y": 48,
+          "width": 122.0001220703125,
+          "height": 44
+        },
+        "workspace-tab-2": {
+          "x": 257.50006103515625,
+          "y": 48,
+          "width": 122.0001220703125,
+          "height": 44
+        },
+        "followTooltip": "字幕跟隨中，點擊自由瀏覽",
+        "followControl": {
+          "x": 152.5,
+          "y": 92,
+          "width": 44,
+          "height": 44
+        },
+        "subtitleSettings": {
+          "x": 196.5,
+          "y": 92,
+          "width": 44,
+          "height": 44
+        },
+        "transcript": {
+          "x": 0,
+          "y": 136,
+          "width": 393,
+          "height": 434
+        },
+        "activeCue": {
+          "x": 12,
+          "y": 222.8,
+          "width": 369,
+          "height": 346
+        },
+        "badge": {
+          "x": 273,
+          "y": 224.8,
+          "width": 56,
+          "height": 44
+        },
+        "player": {
+          "x": 0,
+          "y": 571,
+          "width": 393,
+          "height": 90
+        },
+        "primaryPlay": {
+          "x": 174.5,
+          "y": 615,
+          "width": 44,
+          "height": 44
+        },
+        "playing": false,
+        "positionMs": 62000
+      }
+    }
+  ]
+}

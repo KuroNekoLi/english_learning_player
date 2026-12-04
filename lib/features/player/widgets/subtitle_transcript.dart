@@ -12,6 +12,7 @@ import '../../subtitles/domain/subtitle_time.dart';
 import '../../subtitles/domain/subtitle_timeline.dart';
 import 'subtitle_cue_card.dart';
 import '../subtitle_style.dart';
+import '../subtitle_follow_controller.dart';
 import '../../learning_content/domain/learning_playback_index.dart';
 
 final class SubtitleTranscript extends StatefulWidget {
@@ -24,6 +25,7 @@ final class SubtitleTranscript extends StatefulWidget {
     this.onLearningTap,
     this.onLearningCueTap,
     this.followSuspended = false,
+    required this.followController,
     this.transportReady = true,
     this.bookmarkReady = true,
     required this.materialId,
@@ -46,6 +48,7 @@ final class SubtitleTranscript extends StatefulWidget {
   final void Function(String cueId, List<LearningHighlight> items)?
   onLearningCueTap;
   final bool followSuspended;
+  final SubtitleFollowController followController;
   final bool transportReady;
   final bool bookmarkReady;
   final String materialId;
@@ -75,16 +78,18 @@ final class _SubtitleTranscriptState extends State<SubtitleTranscript> {
   int _anchorRevision = 0;
   static const _forwardKey = ValueKey('transcriptForward');
   static const _alignment = 0.35;
-  bool _following = true;
   bool _activeOffscreen = false;
   final _viewportKey = GlobalKey();
   bool _visibilityCheckScheduled = false;
+  bool _manualScrollInProgress = false;
+  String? _oneShotCueId;
+  late int _lastLocationRequestGeneration;
   void _checkVisibility() {
     if (_visibilityCheckScheduled) return;
     _visibilityCheckScheduled = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _visibilityCheckScheduled = false;
-      if (!mounted || _following) return;
+      if (!mounted || widget.followController.isFollowing) return;
       final id = widget.activeCueId;
       final offscreen = id != null && !_isCueVisible(id);
       if (offscreen != _activeOffscreen) {
@@ -96,8 +101,62 @@ final class _SubtitleTranscriptState extends State<SubtitleTranscript> {
   final _translationOverrides = <String>{};
 
   @override
+  void initState() {
+    super.initState();
+    _lastLocationRequestGeneration =
+        widget.followController.locationRequestGeneration;
+    _configureController();
+    widget.followController.setPlaying(widget.playing);
+    widget.followController.addListener(_onFollowChanged);
+    _dictionaryLookup.onChanged = (open) => widget.followController
+        .setSuspended(FollowSuspensionReason.dictionary, open);
+  }
+
+  void _onFollowChanged() {
+    if (!mounted) return;
+    if (_lastLocationRequestGeneration !=
+        widget.followController.locationRequestGeneration) {
+      _lastLocationRequestGeneration =
+          widget.followController.locationRequestGeneration;
+      _oneShotCueId = widget.activeCueId;
+      _invalidateScroll();
+    }
+    if (widget.followController.isSuspended || widget.followSuspended) {
+      _oneShotCueId = null;
+    }
+    if ((!widget.followController.shouldAutoFollow && _oneShotCueId == null) ||
+        widget.followController.isSuspended ||
+        widget.followSuspended) {
+      _invalidateScroll();
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted &&
+            (widget.followController.isSuspended ||
+                (!widget.followController.shouldAutoFollow &&
+                    _oneShotCueId == null) ||
+                widget.followSuspended)) {
+          _cancelDrivenScroll();
+        }
+      });
+    }
+    setState(() {});
+  }
+
+  void _configureController() => widget.followController.configure(
+    policy: widget.style.followPolicy,
+    resumeDelay: Duration(seconds: widget.style.followResumeDelaySeconds),
+  );
+
+  @override
   void didUpdateWidget(SubtitleTranscript oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.style.followPolicy != widget.style.followPolicy ||
+        oldWidget.style.followResumeDelaySeconds !=
+            widget.style.followResumeDelaySeconds) {
+      _configureController();
+    }
+    if (oldWidget.playing != widget.playing) {
+      widget.followController.setPlaying(widget.playing);
+    }
     if (oldWidget.followSuspended != widget.followSuspended) {
       _invalidateScroll();
       if (widget.followSuspended) {
@@ -138,6 +197,12 @@ final class _SubtitleTranscriptState extends State<SubtitleTranscript> {
 
   @override
   void dispose() {
+    widget.followController.removeListener(_onFollowChanged);
+    _dictionaryLookup.onChanged = null;
+    widget.followController.setSuspended(
+      FollowSuspensionReason.dictionary,
+      false,
+    );
     _scrollController.dispose();
     super.dispose();
   }
@@ -145,28 +210,30 @@ final class _SubtitleTranscriptState extends State<SubtitleTranscript> {
   @override
   Widget build(BuildContext context) {
     _keepCurrentCueVisible();
-    if (!_following) _checkVisibility();
+    if (!widget.followController.isFollowing) _checkVisibility();
     return Stack(
       children: [
         Listener(
           onPointerSignal: (event) {
-            if (event is PointerScrollEvent && _following) {
-              setState(() {
-                _following = false;
-                _invalidateScroll();
-              });
+            if (event is PointerScrollEvent) {
+              _manualScrollInProgress = true;
+              _oneShotCueId = null;
+              widget.followController.userStartedBrowsing();
             }
           },
           child: NotificationListener<ScrollNotification>(
             onNotification: (notification) {
               if (notification.depth != 0) return false;
               if (notification is ScrollStartNotification &&
-                  notification.dragDetails != null &&
-                  _following) {
-                setState(() {
-                  _following = false;
-                  _invalidateScroll();
-                });
+                  notification.dragDetails != null) {
+                _manualScrollInProgress = true;
+                _oneShotCueId = null;
+                widget.followController.userStartedBrowsing();
+              }
+              if (notification is ScrollEndNotification &&
+                  _manualScrollInProgress) {
+                _manualScrollInProgress = false;
+                widget.followController.userScrollSettled();
               }
               _checkVisibility();
               if (notification is ScrollStartNotification) {
@@ -176,70 +243,78 @@ final class _SubtitleTranscriptState extends State<SubtitleTranscript> {
               }
               return false;
             },
-            child: SizedBox.expand(
-              key: _viewportKey,
-              child: KeyedSubtree(
-                key: ValueKey(_anchorRevision),
-                child: CustomScrollView(
-                  key: const ValueKey('subtitleTranscriptList'),
-                  controller: _scrollController,
-                  center: _forwardKey,
-                  anchor: _anchorIndex == 0 ? 0 : _alignment,
-                  semanticChildCount: widget.timeline.lines.length,
-                  slivers: [
-                    if (_anchorIndex > 0)
+            child: SelectionArea(
+              onSelectionChanged: (selection) =>
+                  widget.followController.setSuspended(
+                    FollowSuspensionReason.textSelection,
+                    selection?.plainText.isNotEmpty == true,
+                  ),
+              child: SizedBox.expand(
+                key: _viewportKey,
+                child: KeyedSubtree(
+                  key: ValueKey(_anchorRevision),
+                  child: CustomScrollView(
+                    key: const ValueKey('subtitleTranscriptList'),
+                    controller: _scrollController,
+                    center: _forwardKey,
+                    anchor: _anchorIndex == 0 ? 0 : _alignment,
+                    semanticChildCount: widget.timeline.lines.length,
+                    slivers: [
+                      if (_anchorIndex > 0)
+                        SliverPadding(
+                          padding: const EdgeInsets.fromLTRB(
+                            ReadingWorkspaceSpacing.page,
+                            EditorialSpacing.xs,
+                            ReadingWorkspaceSpacing.page,
+                            0,
+                          ),
+                          sliver: SliverList(
+                            delegate: SliverChildBuilderDelegate(
+                              (context, index) =>
+                                  _buildCue(context, _anchorIndex - 1 - index),
+                              childCount: _anchorIndex,
+                              semanticIndexCallback: (_, index) =>
+                                  _anchorIndex - 1 - index,
+                            ),
+                          ),
+                        ),
                       SliverPadding(
-                        padding: const EdgeInsets.fromLTRB(
+                        key: _forwardKey,
+                        padding: EdgeInsets.fromLTRB(
                           ReadingWorkspaceSpacing.page,
-                          EditorialSpacing.xs,
+                          _anchorIndex == 0 ? EditorialSpacing.xs : 0,
                           ReadingWorkspaceSpacing.page,
-                          0,
+                          EditorialSpacing.lg,
                         ),
                         sliver: SliverList(
                           delegate: SliverChildBuilderDelegate(
                             (context, index) =>
-                                _buildCue(context, _anchorIndex - 1 - index),
-                            childCount: _anchorIndex,
-                            semanticIndexCallback: (_, index) =>
-                                _anchorIndex - 1 - index,
+                                _buildCue(context, _anchorIndex + index),
+                            childCount:
+                                widget.timeline.lines.length - _anchorIndex,
+                            semanticIndexOffset: _anchorIndex,
                           ),
                         ),
                       ),
-                    SliverPadding(
-                      key: _forwardKey,
-                      padding: EdgeInsets.fromLTRB(
-                        ReadingWorkspaceSpacing.page,
-                        _anchorIndex == 0 ? EditorialSpacing.xs : 0,
-                        ReadingWorkspaceSpacing.page,
-                        EditorialSpacing.lg,
-                      ),
-                      sliver: SliverList(
-                        delegate: SliverChildBuilderDelegate(
-                          (context, index) =>
-                              _buildCue(context, _anchorIndex + index),
-                          childCount:
-                              widget.timeline.lines.length - _anchorIndex,
-                          semanticIndexOffset: _anchorIndex,
-                        ),
-                      ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
             ),
           ),
         ),
-        if (!_following && _activeOffscreen)
+        if (!widget.followController.isFollowing && _activeOffscreen)
           Positioned(
             bottom: 12,
             left: 0,
             right: 0,
             child: Center(
               child: FilledButton.tonalIcon(
-                onPressed: () => setState(() {
-                  _following = true;
+                onPressed: () {
+                  widget.followController.resumeFollowing();
+                  _oneShotCueId = widget.activeCueId;
                   _invalidateScroll();
-                }),
+                },
                 icon: const Icon(Icons.my_location),
                 label: const Text('回到播放位置'),
               ),
@@ -330,14 +405,13 @@ final class _SubtitleTranscriptState extends State<SubtitleTranscript> {
       onPlay: !widget.transportReady
           ? null
           : () {
-              setState(() {
-                _following = true;
-                _invalidateScroll();
-              });
               if (active) {
                 unawaited(widget.onTogglePlayback());
               } else {
-                unawaited(widget.onPlayCue(line.cue.id));
+                unawaited(() async {
+                  await widget.onPlayCue(line.cue.id);
+                  widget.followController.onExplicitPlaybackJump();
+                }());
               }
             },
       onBookmark: !widget.transportReady || !widget.bookmarkReady
@@ -354,7 +428,8 @@ final class _SubtitleTranscriptState extends State<SubtitleTranscript> {
 
   bool _isCurrentRequest(int generation, String cueId) =>
       mounted &&
-      _following &&
+      (widget.followController.shouldAutoFollow || _oneShotCueId == cueId) &&
+      !widget.followController.isSuspended &&
       !widget.followSuspended &&
       _scrollGeneration == generation &&
       widget.activeCueId == cueId;
@@ -388,15 +463,56 @@ final class _SubtitleTranscriptState extends State<SubtitleTranscript> {
             : bounds.row.bottom <= bounds.viewport.bottom + 1);
   }
 
+  bool _isCueWithinReadingZone(String cueId) {
+    final bounds = _cueBounds(cueId);
+    if (bounds == null) return false;
+    final viewport = bounds.viewport;
+    final row = bounds.row;
+    final zoneTop = viewport.top + viewport.height * .2;
+    final zoneBottom = viewport.top + viewport.height * .6;
+    if (row.height > zoneBottom - zoneTop) {
+      return row.top >= zoneTop - 1 &&
+          row.top <= zoneBottom &&
+          row.bottom <= viewport.bottom + 1;
+    }
+    return row.top >= zoneTop - 1 && row.bottom <= zoneBottom + 1;
+  }
+
   double _cueAlignment(String cueId) {
     final bounds = _cueBounds(cueId);
-    return bounds != null && bounds.row.height > bounds.viewport.height
-        ? 0
-        : _alignment;
+    if (bounds != null && bounds.row.height > bounds.viewport.height) return 0;
+    if (widget.followController.scrollStrategy ==
+        FollowScrollStrategy.fixedAnchor) {
+      return _alignment;
+    }
+    if (bounds == null || bounds.row.height >= bounds.viewport.height) {
+      return 0;
+    }
+    // ensureVisible aligns the same fractional point of row and viewport.
+    // Solve for the fraction that puts the row start at zoneTop.
+    final desiredTop = bounds.viewport.height * .2;
+    return (desiredTop / (bounds.viewport.height - bounds.row.height)).clamp(
+      0.0,
+      1.0,
+    );
+  }
+
+  Duration _animationDuration(double distance, double viewportHeight) {
+    if (MediaQuery.disableAnimationsOf(context) ||
+        distance > viewportHeight * 1.2) {
+      return Duration.zero;
+    }
+    return distance <= viewportHeight * .2
+        ? const Duration(milliseconds: 150)
+        : const Duration(milliseconds: 210);
   }
 
   void _keepCurrentCueVisible() {
-    if (!_following || widget.followSuspended) return;
+    if ((!widget.followController.shouldAutoFollow && _oneShotCueId == null) ||
+        widget.followController.isSuspended ||
+        widget.followSuspended) {
+      return;
+    }
     final cueId = widget.activeCueId;
     if (cueId == null) {
       if (_requestedCueId != null || _lastAutoScrolledCueId != null) {
@@ -404,7 +520,8 @@ final class _SubtitleTranscriptState extends State<SubtitleTranscript> {
         final generation = _scrollGeneration;
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (mounted &&
-              _following &&
+              (widget.followController.shouldAutoFollow ||
+                  _oneShotCueId == cueId) &&
               _scrollGeneration == generation &&
               widget.activeCueId == null) {
             _cancelDrivenScroll();
@@ -434,15 +551,40 @@ final class _SubtitleTranscriptState extends State<SubtitleTranscript> {
     _cancelDrivenScroll();
     final target = _rowKeys[cueId]?.currentContext;
     if (target != null) {
+      final bounds = _cueBounds(cueId);
+      if (widget.followController.scrollStrategy ==
+              FollowScrollStrategy.safeReadingZone &&
+          _isCueWithinReadingZone(cueId)) {
+        _completeScroll(cueId);
+        return;
+      }
+      final viewportHeight = bounds?.viewport.height ?? 0;
+      final targetTop = bounds == null
+          ? 0.0
+          : bounds.viewport.top + viewportHeight * _cueAlignment(cueId);
+      final distance = bounds == null
+          ? viewportHeight
+          : bounds.row.top - targetTop;
+      if (distance.abs() <= 1) {
+        _completeScroll(cueId);
+        return;
+      }
+      final duration = _animationDuration(distance.abs(), viewportHeight);
+      final startOffset = _scrollController.offset;
       _animating = true;
       await Scrollable.ensureVisible(
         target,
         alignment: _cueAlignment(cueId),
-        duration: const Duration(milliseconds: 160),
+        duration: duration,
         curve: Curves.easeOutCubic,
       );
       if (!_isCurrentRequest(generation, cueId)) return;
       _animating = false;
+      if (distance.abs() > 1) {
+        widget.followController.recordAutomaticScroll(
+          (_scrollController.offset - startOffset).abs(),
+        );
+      }
       if (_isCueReadable(cueId)) {
         _completeScroll(cueId);
         return;
@@ -456,6 +598,7 @@ final class _SubtitleTranscriptState extends State<SubtitleTranscript> {
       _anchorRevision++;
       _rowKeys.clear();
     });
+    widget.followController.recordAutomaticScroll(0);
     await WidgetsBinding.instance.endOfFrame;
     if (!_isCurrentRequest(generation, cueId)) return;
     final anchoredTarget = _rowKeys[cueId]?.currentContext;
@@ -491,5 +634,6 @@ final class _SubtitleTranscriptState extends State<SubtitleTranscript> {
   void _completeScroll(String cueId) {
     _lastAutoScrolledCueId = cueId;
     _requestedCueId = null;
+    if (_oneShotCueId == cueId) _oneShotCueId = null;
   }
 }

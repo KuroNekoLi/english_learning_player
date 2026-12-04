@@ -3,6 +3,7 @@ import 'package:english_learning_player/core/design_system/editorial_tokens.dart
 import 'package:english_learning_player/features/learning/domain/learning_session.dart';
 import 'package:english_learning_player/features/player/widgets/subtitle_cue_card.dart';
 import 'package:english_learning_player/features/player/widgets/subtitle_transcript.dart';
+import 'package:english_learning_player/features/player/subtitle_follow_controller.dart';
 import 'package:english_learning_player/features/subtitles/domain/subtitle_models.dart';
 import 'package:english_learning_player/features/subtitles/domain/subtitle_timeline.dart';
 import 'package:material_ui/material_ui.dart';
@@ -49,11 +50,14 @@ Future<void> mount(
   ValueNotifier<int?> active, {
   bool dark = false,
   ValueNotifier<bool>? suspended,
+  SubtitleFollowController? controller,
 }) async {
   tester.view.devicePixelRatio = 1;
   tester.view.physicalSize = const Size(390, 780);
   addTearDown(tester.view.resetDevicePixelRatio);
   addTearDown(tester.view.resetPhysicalSize);
+  final followController = controller ?? SubtitleFollowController();
+  if (controller == null) addTearDown(followController.dispose);
   await tester.pumpWidget(
     MaterialApp(
       theme: dark ? EditorialTheme.dark : EditorialTheme.light,
@@ -64,6 +68,7 @@ Future<void> mount(
             listenable: suspended ?? active,
             builder: (context, _) => SubtitleTranscript(
               followSuspended: suspended?.value ?? false,
+              followController: followController,
               timeline: data,
               materialId: 'lesson',
               materialTitle: 'Fixture',
@@ -253,6 +258,57 @@ void main() {
     expectActive(tester, 1001);
     await tester.pumpAndSettle();
     expectActive(tester, 1001);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('safe reading zone aligns a short cue inside the zone', (
+    tester,
+  ) async {
+    final active = ValueNotifier<int?>(0);
+    final controller = SubtitleFollowController();
+    addTearDown(active.dispose);
+    addTearDown(controller.dispose);
+    await mount(tester, timeline(20), active, controller: controller);
+    for (var cue = 1; cue <= 8; cue++) {
+      active.value = cue;
+      await tester.pumpAndSettle();
+    }
+    final viewportRect = tester.getRect(viewport);
+    final cueRect = tester.getRect(card(8));
+    expect(
+      cueRect.top,
+      greaterThanOrEqualTo(viewportRect.top + viewportRect.height * .2 - 1),
+    );
+    expect(
+      cueRect.bottom,
+      lessThanOrEqualTo(viewportRect.top + viewportRect.height * .6 + 1),
+    );
+  });
+
+  testWidgets('safe reading zone reduces scroll requests on short cue runs', (
+    tester,
+  ) async {
+    Future<(int, double)> measure(FollowScrollStrategy strategy) async {
+      final active = ValueNotifier<int?>(0);
+      final controller = SubtitleFollowController(scrollStrategy: strategy);
+      addTearDown(active.dispose);
+      addTearDown(controller.dispose);
+      await mount(tester, timeline(1002), active, controller: controller);
+      for (var cue = 1; cue <= 8; cue++) {
+        active.value = cue;
+        await tester.pumpAndSettle();
+      }
+      return (
+        controller.automaticScrollCount,
+        controller.estimatedScrollDistance,
+      );
+    }
+
+    final fixed = await measure(FollowScrollStrategy.fixedAnchor);
+    await tester.pumpWidget(const SizedBox.shrink());
+    final safe = await measure(FollowScrollStrategy.safeReadingZone);
+    expect(safe.$1, lessThan(fixed.$1));
+    expect(safe.$2, lessThan(fixed.$2));
     expect(tester.takeException(), isNull);
   });
 

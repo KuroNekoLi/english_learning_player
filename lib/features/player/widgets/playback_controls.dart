@@ -14,11 +14,13 @@ final class PlaybackControls extends StatefulWidget {
     required this.state,
     required this.viewModel,
     this.onRetryAudio,
+    this.onExplicitSeek,
   });
 
   final PlayerViewState state;
   final PlayerViewModel viewModel;
   final VoidCallback? onRetryAudio;
+  final VoidCallback? onExplicitSeek;
 
   @override
   State<PlaybackControls> createState() => _PlaybackControlsState();
@@ -175,7 +177,10 @@ final class _PlaybackControlsState extends State<PlaybackControls> {
                   style: controlStyle,
                   onPressed: !state.isReady || state.englishTrack == null
                       ? null
-                      : () => unawaited(viewModel.previousCue()),
+                      : () => unawaited(() async {
+                          await viewModel.previousCue();
+                          widget.onExplicitSeek?.call();
+                        }()),
                   icon: const Icon(Icons.skip_previous_rounded),
                 ),
                 IconButton(
@@ -183,7 +188,10 @@ final class _PlaybackControlsState extends State<PlaybackControls> {
                   style: controlStyle,
                   onPressed: learning?.currentCue == null
                       ? null
-                      : () => unawaited(viewModel.replay()),
+                      : () => unawaited(() async {
+                          await viewModel.replay();
+                          widget.onExplicitSeek?.call();
+                        }()),
                   icon: const Icon(Icons.replay_rounded),
                 ),
               ],
@@ -250,7 +258,10 @@ final class _PlaybackControlsState extends State<PlaybackControls> {
                     style: controlStyle,
                     onPressed: !state.isReady || state.englishTrack == null
                         ? null
-                        : () => unawaited(viewModel.nextCue()),
+                        : () => unawaited(() async {
+                            await viewModel.nextCue();
+                            widget.onExplicitSeek?.call();
+                          }()),
                     icon: const Icon(Icons.skip_next_rounded),
                   ),
                   IconButton(
@@ -314,7 +325,10 @@ final class _PlaybackControlsState extends State<PlaybackControls> {
                         onChangeEnd: canSeek
                             ? (value) {
                                 setState(() => _dragPosition = null);
-                                unawaited(viewModel.seekTo(value.round()));
+                                unawaited(() async {
+                                  await viewModel.seekTo(value.round());
+                                  widget.onExplicitSeek?.call();
+                                }());
                               }
                             : null,
                       ),

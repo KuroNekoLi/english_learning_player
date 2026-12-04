@@ -9,6 +9,7 @@ import 'package:english_learning_player/features/player/widgets/subtitle_cue_car
 import 'package:english_learning_player/features/player/widgets/playback_controls.dart';
 import 'package:english_learning_player/features/learning_content/domain/personal_learning.dart';
 import 'package:english_learning_player/features/learning_content/personal_learning_view_model.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:drift/native.dart';
 import 'package:english_learning_player/core/db/local_database.dart';
@@ -31,6 +32,7 @@ import 'package:english_learning_player/features/learning_content/learning_playb
 import 'package:english_learning_player/core/design_system/editorial_theme.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:english_learning_player/features/player/subtitle_style.dart';
+import 'package:english_learning_player/features/player/subtitle_follow_controller.dart';
 import 'package:english_learning_player/features/dictionary/domain/saved_dictionary_word.dart';
 import 'package:english_learning_player/core/audio/audio_engine_provider.dart';
 import 'package:english_learning_player/core/audio/audio_engine.dart';
@@ -54,7 +56,6 @@ import 'package:english_learning_player/features/progress/progress_dependencies.
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:flutter/rendering.dart';
 
 import '../../fakes/fake_audio_engine.dart';
 import '../../fakes/fake_audio_media_session.dart';
@@ -289,6 +290,29 @@ void main() {
     );
     await tester.pumpAndSettle();
   }
+
+  testWidgets('follow control restores visible cue without seeking audio', (
+    tester,
+  ) async {
+    await loadLearningFixture(tester);
+    audio.advanceTo(1800);
+    await tester.pumpAndSettle();
+    final seeks = audio.seekCalls;
+
+    final following = find.byTooltip('字幕跟隨中，點擊自由瀏覽');
+    expect(following, findsOneWidget);
+    await tester.tap(following);
+    await tester.pumpAndSettle();
+    final restore = find.byTooltip('回到播放位置並恢復跟隨');
+    expect(restore, findsOneWidget);
+    await tester.tap(restore);
+    await tester.pumpAndSettle();
+
+    expect(find.byTooltip('字幕跟隨中，點擊自由瀏覽'), findsOneWidget);
+    expect(audio.seekCalls, seeks);
+    expect(audio.snapshot.positionMs, 1800);
+    expect(tester.takeException(), isNull);
+  });
 
   Future<void> drainClipEvents(
     WidgetTester tester,
@@ -1251,6 +1275,9 @@ void main() {
   ) async {
     await tester.pumpWidget(buildApp());
     await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('字幕跟隨中，點擊自由瀏覽'));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('回到播放位置並恢復跟隨'), findsOneWidget);
     final slider = find.byKey(const ValueKey('playbackPositionSlider'));
     final gesture = await tester.startGesture(tester.getCenter(slider));
     await gesture.moveBy(const Offset(40, 0));
@@ -1263,6 +1290,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(audio.seekCalls, 1);
     expect(audio.snapshot.positionMs, greaterThan(0));
+    expect(find.byTooltip('字幕跟隨中，點擊自由瀏覽'), findsOneWidget);
   });
 
   testWidgets(
@@ -1563,12 +1591,20 @@ void main() {
     expect(migrated.compactPlayer, isTrue);
     expect(migrated.englishSize, 24);
     expect(migrated.lineHeight, 1.6);
+    expect(migrated.followPolicy, FollowPolicy.manualResume);
     expect(
       SubtitleStyle.fromJson(migrated.copyWith(compactPlayer: false).toJson())
           .compactPlayer,
       isFalse,
     );
     expect(const SubtitleStyle().compactPlayer, isTrue);
+    final delayed = migrated.copyWith(
+      followPolicy: FollowPolicy.delayedResume,
+      followResumeDelaySeconds: 3,
+    );
+    final restored = SubtitleStyle.fromJson(delayed.toJson());
+    expect(restored.followPolicy, FollowPolicy.delayedResume);
+    expect(restored.followResumeDelaySeconds, 3);
   });
 
   testWidgets(

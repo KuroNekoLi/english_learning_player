@@ -4,6 +4,7 @@ import '../../../core/design_system/editorial_tokens.dart';
 import '../../../core/design_system/editorial_typography.dart';
 
 import '../subtitle_style.dart';
+import '../subtitle_follow_controller.dart';
 
 final class SubtitleStyleSheet extends StatefulWidget {
   const SubtitleStyleSheet({super.key, required this.initial});
@@ -113,6 +114,45 @@ final class _SubtitleStyleSheetState extends State<SubtitleStyleSheet> {
                   ),
                 ),
               ),
+              const SizedBox(height: 8),
+              const Text('字幕跟隨'),
+              const SizedBox(height: 4),
+              Wrap(
+                spacing: 8,
+                runSpacing: 4,
+                children: [
+                  for (final (policy, label) in const [
+                    (FollowPolicy.manualResume, '手動恢復'),
+                    (FollowPolicy.delayedResume, '延遲恢復'),
+                    (FollowPolicy.disabled, '關閉自動跟隨'),
+                  ])
+                    ChoiceChip(
+                      label: Text(label),
+                      selected: _style.followPolicy == policy,
+                      onSelected: (_) => setState(
+                        () => _style = _style.copyWith(followPolicy: policy),
+                      ),
+                    ),
+                ],
+              ),
+              if (_style.followPolicy == FollowPolicy.delayedResume) ...[
+                const Text('停止滑動後自動恢復'),
+                Wrap(
+                  spacing: 8,
+                  children: [
+                    for (final seconds in const [3, 5, 10])
+                      ChoiceChip(
+                        label: Text('$seconds 秒'),
+                        selected: _style.followResumeDelaySeconds == seconds,
+                        onSelected: (_) => setState(
+                          () => _style = _style.copyWith(
+                            followResumeDelaySeconds: seconds,
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ],
               const SizedBox(height: 8),
               const Text('英文閱讀字型'),
               Wrap(

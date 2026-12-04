@@ -82,3 +82,4 @@ WCAG 2.2 AA 作為色彩設計基準（不是已通過完整 WCAG 或 App Store 
 2026-12-03 WP-32.6.3：Level 2 使用可調高度的 modal sheet 與既有教材卡，避免改變字幕列高；Level 3 仍採可見 Tab。明暗主題及窄螢幕截圖見 [Web QA](agent/wp-32.6.3-visual-qa/index.html)。
 
 2026-12-03 WP-32.6.4：ReadingWorkspaceSpacing 為局部 density token，不改全域 Editorial baseline。正常字體雙層 Header 92px、transport 90px、字幕區 72.3%（393×660）。44px 局部觸控目標、固定字幕 metadata slots、語言 Dropdown、進階播放 Sheet、沉浸閱讀、Tab 自適應；完整 Android 48dp／WCAG／實機仍待驗。三輪截圖：[QA](agent/wp-32.6.4-workspace-qa/index.html)。
+2026-12-04 WP-06.2：Follow Control 沿用 Editorial primary / onSurfaceVariant、既有間距與 44px 觸控尺寸，放在字幕 Tab 同列；不新增品牌 token。Following/Browsing 以 Tooltip、Semantics 與圖示狀態表達。Widget Golden 已審查更新；Chrome 158 device-emulation 矩陣含 393×661、390×650 深色、320×600、desktop 與 200% 文字縮放，Follow 控制維持 44×44。觸控捲動／恢復跟隨已存操作紀錄；非實體 iPhone 驗收。見 [WP-06.2 交棒](agent/wp-06.2-follow-scroll-ux-v2/README.md)。

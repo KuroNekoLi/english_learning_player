@@ -64,3 +64,6 @@
 本次交棒目的為保存已確認的產品視覺基線與真實開發證據，非宣告正式發布。
 
 2026-12-02 WP-06.1：修正字幕列 Active 高亮與長距離自動跟隨；未改品牌色或字體 Token。收藏按鈕預留既有 48px 操作區，明暗 Golden 的列高差異已檢視。實作與回歸結果見 [WP-06.1 交棒](wp-06.1-transcript-follow-handoff.md)；實機 UX 驗收仍待完成。
+
+
+2026-12-04 WP-06.2 Follow Control：沿用 Editorial 色彩、間距與 icon button，44px 手機觸控區放於既有三 Tab header；沒有新 token，因此 tokens JSON 未變。新 Golden 已審查。Chrome 158 device-emulation viewport 矩陣及 touch scroll 操作紀錄已存；恢復跟隨不改音訊位置。非 iPhone 實機，無連續錄影，詳見 [WP-06.2 交棒](wp-06.2-follow-scroll-ux-v2/README.md)。

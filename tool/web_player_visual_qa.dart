@@ -367,6 +367,15 @@ Future<void> main() async {
           themeMode: Uri.base.queryParameters['theme'] == 'dark'
               ? ThemeMode.dark
               : ThemeMode.light,
+          builder: (context, child) {
+            final scale =
+                double.tryParse(Uri.base.queryParameters['scale'] ?? '1') ?? 1;
+            return MediaQuery(
+              data: MediaQuery.of(context)
+                  .copyWith(textScaler: TextScaler.linear(scale)),
+              child: child!,
+            );
+          },
           home: PlayerPage(material: material),
         ),
       ),
@@ -429,6 +438,22 @@ class _MeasureState extends State<_Measure> {
         }
         if (e.widget.key == const ValueKey('primaryPlayPauseButton')) {
           key = 'primaryPlay';
+        }
+        if (e.widget.key == const ValueKey('subtitleFollowControl')) {
+          key = 'followControl';
+          if (e.widget is IconButton) {
+            sizes['followTooltip'] = (e.widget as IconButton).tooltip ?? '';
+          }
+        }
+        if (e.widget.key is ValueKey<String> &&
+            (e.widget.key as ValueKey<String>).value.startsWith(
+              'workspace-tab-',
+            )) {
+          key = (e.widget.key as ValueKey<String>).value;
+        }
+        if (e.widget is IconButton &&
+            (e.widget as IconButton).tooltip == '字幕設定') {
+          key = 'subtitleSettings';
         }
         if (e.widget is Tooltip) {
           final message = (e.widget as Tooltip).message;

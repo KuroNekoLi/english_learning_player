@@ -11,22 +11,31 @@ import '../domain/original_word_context.dart';
 
 /// The transcript shares one coordinator so only one cue can open a popup.
 final class DictionaryLookupCoordinator {
+  DictionaryLookupCoordinator({this.onChanged});
+
+  ValueChanged<bool>? onChanged;
   VoidCallback? _dismiss;
+
+  bool get isOpen => _dismiss != null;
 
   void show(VoidCallback dismiss) {
     if (_dismiss == dismiss) return;
     close();
     _dismiss = dismiss;
+    onChanged?.call(true);
   }
 
   void forget(VoidCallback dismiss) {
-    if (_dismiss == dismiss) _dismiss = null;
+    if (_dismiss != dismiss) return;
+    _dismiss = null;
+    onChanged?.call(false);
   }
 
   void close() {
     final dismiss = _dismiss;
     _dismiss = null;
     dismiss?.call();
+    if (dismiss != null) onChanged?.call(false);
   }
 }
 
@@ -296,9 +305,11 @@ final class _DictionaryWordTextState extends State<DictionaryWordText> {
             final target = _targetAt(event.globalPosition);
             if (target != null) _show(target, pinned: true);
           },
-          child: Text.rich(
-            TextSpan(style: widget.style, children: children),
-            key: _paragraph,
+          child: SelectionContainer.disabled(
+            child: Text.rich(
+              TextSpan(style: widget.style, children: children),
+              key: _paragraph,
+            ),
           ),
         ),
       ),
