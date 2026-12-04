@@ -8,11 +8,11 @@ Delta harness：`flutter test --no-pub test/features/sync/firebase_sync_delta_ru
 
 | 教材數 | Full Fake requests | Delta Fake queries | Request 減少 | Full Fake response bytes | Delta request / response bytes | SQLite full 可見 writes / delta changed rows | Full refresh ms¹ / Delta median / p95 |
 |---:|---:|---:|---:|---:|---:|---:|---:|
-| 100 | 303 | 8 | 97.36% | 80,885 | 2,512 / 16 | 402 / 0 | 360.541 / 3 / 5 |
-| 500 | 1,507 | 8 | 99.47% | 407,433 | 2,512 / 16 | 2,002 / 0 | 964.174 / 3 / 4 |
-| 1,000 | 3,012 | 8 | 99.73% | 815,622 | 2,512 / 16 | 4,002 / 0 | 1,329.148 / 3 / 4 |
-| 5,000 | 15,052 | 8 | 99.95% | 4,109,142 | 2,512 / 16 | 20,002 / 0 | 5,701.702 / 2 / 2 |
-| 10,000 | 30,102 | 8 | 99.97% | 8,226,046 | 2,512 / 16 | 40,002 / 0 | 11,123.709 / 2 / 2 |
+| 100 | 303 | 8 | 97.36% | 80,885 | 1,592 / 16 | 402 / 0 | 360.541 / 3 / 6 |
+| 500 | 1,507 | 8 | 99.47% | 407,433 | 1,592 / 16 | 2,002 / 0 | 964.174 / 2 / 2 |
+| 1,000 | 3,012 | 8 | 99.73% | 815,622 | 1,592 / 16 | 4,002 / 0 | 1,329.148 / 2 / 2 |
+| 5,000 | 15,052 | 8 | 99.95% | 4,109,142 | 1,592 / 16 | 20,002 / 0 | 5,701.702 / 2 / 2 |
+| 10,000 | 30,102 | 8 | 99.97% | 8,226,046 | 1,592 / 16 | 40,002 / 0 | 11,123.709 / 1 / 1 |
 
 ¹ Full refresh column is the single-run baseline measurement recorded in `BENCHMARK_BASELINE.md`; delta is the median of three new runs. This is descriptive, not a controlled latency comparison. The delta test uses 8 `runQuery` POSTs, each returning an empty `[]` (2 bytes); it issues no material document read, Storage request, or catalog write. The test executes the actual Runtime branch with an initialized v26 store and actual SQLite material catalog rows. Request reduction compares HTTP call counts only; body bytes are kept directionally separate because full path is GET response payload while delta sends query JSON.
 
@@ -20,7 +20,7 @@ Delta harness：`flutter test --no-pub test/features/sync/firebase_sync_delta_ru
 
 - No-change per-material metadata reads fell from one per material in the measured full Fake path to **zero** in the measured delta Fake path (100% reduction for that specific document check). The 95% target for no-change per-material metadata checks is met in this Fake scenario.
 - The delta Runtime benchmark verifies 8 HTTP calls, 0 event docs, 0 material reads, 0 Storage calls and 0 SQLite changed rows at all five local catalog sizes. It does **not** establish billable Firestore reads: empty query billing, indexes and Emulator usage metrics were not measured.
-- No-change JSON request body upload is 2,512 bytes and response is 16 bytes per refresh in this Fake endpoint setup. TLS, headers, auth tokens, compression and real network behavior are excluded.
+- After correcting the REST `runQuery` resource path, no-change JSON request body upload is 1,592 bytes and response is 16 bytes per refresh in this Fake endpoint setup. TLS, headers, auth tokens, compression and real network behavior are excluded. Firestore's REST contract puts the parent in the URL and the structured query in the body; the Emulator exposed the prior duplicate-parent request.
 - Runtime event tests additionally prove one material create hydrates the authoritative Firestore document, applies the catalog row, and then persists its cursor; an invalid authoritative document leaves the staged event pending with cursor unchanged. Independent subtitle/Learning/progress/library/wordBank hydration, delete/update bursts, >100 pagination, trigger delay and Runtime Emulator end-to-end remain untested.
 - Baseline SQL writes are visible writes from the full catalog replace path; delta `total_changes()` is the actual per-run SQLite row-change counter (0 for an empty feed). It does not count SQL reads/statements; those remain uninstrumented.
 - First delta initialization still runs the full refresh, so these values apply only after the scopes are initialized and feature flag is enabled. Production flag remains default-off.

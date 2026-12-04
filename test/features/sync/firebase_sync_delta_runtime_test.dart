@@ -125,7 +125,7 @@ void main() {
         http.requests.every(
           (request) =>
               request.$1 == 'POST' &&
-              request.$2.pathSegments.last == 'events:runQuery',
+              request.$2.pathSegments.last.endsWith(':runQuery'),
         ),
         isTrue,
       );
@@ -266,14 +266,10 @@ final class _EmptyHttp extends FirebaseHttp {
   }) async {
     requests.add((method, uri));
     requestBytes += bytes?.length ?? 0;
-    if (uri.pathSegments.last == 'events:runQuery') {
-      final request = bytes == null
-          ? const <String, dynamic>{}
-          : jsonDecode(utf8.decode(bytes)) as Map<String, dynamic>;
-      final parent = request['parent'] as String? ?? '';
+    if (uri.pathSegments.last.endsWith(':runQuery')) {
       if (includeMaterialEvent &&
           !_materialEventReturned &&
-          parent.endsWith('/syncChanges/materials')) {
+          uri.path.endsWith('/syncChanges/materials:runQuery')) {
         _materialEventReturned = true;
         return _response(_materialEventPage());
       }

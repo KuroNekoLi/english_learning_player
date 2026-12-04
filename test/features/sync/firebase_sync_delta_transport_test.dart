@@ -39,12 +39,13 @@ void main() {
       expect(events.single.eventId, 'source-event');
       expect(events.single.position.documentName, contains('/events/event-a'));
       expect(http.method, 'POST');
-      expect(http.uri!.pathSegments.last, 'events:runQuery');
-      expect(http.authorization, 'Bearer fake-id-token');
+      expect(http.uri!.pathSegments.last, 'materials:runQuery');
       expect(
-        http.requestBody!['parent'],
-        'projects/demo-english-learning-player/databases/(default)/documents/users/owner/syncChanges/materials',
+        http.uri!.path,
+        endsWith('/users/owner/syncChanges/materials:runQuery'),
       );
+      expect(http.authorization, 'Bearer fake-id-token');
+      expect(http.requestBody!.containsKey('parent'), isFalse);
       final query =
           http.requestBody!['structuredQuery'] as Map<String, dynamic>;
       expect(query['limit'], 100);

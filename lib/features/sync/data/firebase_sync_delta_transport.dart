@@ -60,21 +60,13 @@ final class FirebaseSyncDeltaTransport {
     }
 
     final endpoint = _documents.endpoint.firestore(const []);
-    final parent = [
-      ...endpoint.pathSegments.skip(1),
-      'users',
-      cloudOwnerUid,
-      'syncChanges',
-      scope.entityScope,
-    ].join('/');
     final uri = endpoint.replace(
       pathSegments: [
         ...endpoint.pathSegments,
         'users',
         cloudOwnerUid,
         'syncChanges',
-        scope.entityScope,
-        'events:runQuery',
+        '${scope.entityScope}:runQuery',
       ],
     );
     final structuredQuery = <String, Object>{
@@ -106,10 +98,7 @@ final class FirebaseSyncDeltaTransport {
       uri,
       authorization: () async => 'Bearer ${await session.tokenFor(caller)}',
       contentType: 'application/json',
-      bytes: FirebaseHttp.encode({
-        'parent': parent,
-        'structuredQuery': structuredQuery,
-      }),
+      bytes: FirebaseHttp.encode({'structuredQuery': structuredQuery}),
     );
     await _documents.http.requireSuccess(response);
     final decoded = jsonDecode(
