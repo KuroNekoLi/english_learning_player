@@ -47,6 +47,16 @@ WP-33 incremental sync is implemented; Firestore Rules and eight journal Functio
 
 ## Current validation and limitations
 
+### WP-33.17 Hardening in progress (2026-12-05)
+
+- Work started from `main` at `62b0248d8520df3a41b080ec43290cc6711e7764`, with a clean working tree. No prior user changes were overwritten.
+- Outbox now has a persisted dispatch fence and schema v30 migration. Existing progress operations are conservatively treated as possibly sent. Queue order blocks same-stream successors while an earlier sent/unknown operation remains unresolved. Canonical-equal backward seeks delete only unsent stale work; sent payloads remain immutable.
+- Accepted same-stream commits alone rebase unsent successors and emit a Debug-only `progress_rebase` diagnostic. Progress Snapshot projection reads current source state inside its Firestore transaction, which makes duplicate/delayed/delete/re-create trigger handling converge and avoids high-water/journal writes for unchanged data.
+- Catalog and Sparse Progress initialization/retry are separated in Runtime; cached audio also refreshes Progress, but the player no longer waits on that network read. Ordinary local-checkpoint pulses are non-forced; Runtime owns the 120-second interval. Automatic Catalog polling skips Progress, while startup/resume and network recovery wake its independent queue.
+- Focused checks report 0 analyzer issues, 50 Dart tests passing, 6 Progress Snapshot Node tests passing, and `git diff --check` clean. `npm run test:firebase` passed: 39 Node tests plus 5 Flutter Emulator tests. macOS Debug build passed; runner attached, but the host could not foreground the UI. Full suite, iPhone, and cross-device behavior are unverified.
+- SQLite regression observed 2 active Outbox rows after 20 local updates behind one unknown sent operation; the newer unsent state coalesced into one successor. Runtime Fake observed 1 Sync State GET per each of 10 unchanged polls. Neither is a production billing measurement.
+- Do not deploy production Functions or modify production Firebase data as part of this hardening. User explicitly requested a reviewable working diff without commit/push.
+
 - Latest final checks: `flutter test --no-pub --reporter json`: **755 passed, 6 skipped, 0 failed**; focused log/bootstrap/delta suite **20 passed**; `flutter analyze --no-pub`: **0 issues**; formatter **394 files, 0 changed**; `git diff --check`: passed.
 - `flutter build web --release --no-pub`, `flutter build apk --debug --no-pub`, `flutter build macos --debug --no-pub`, and `flutter build ios --no-codesign --no-pub` all succeeded. Web Wasm dry run reported existing `flutter_tts` JS interop lint; Android/Apple builds emitted plugin migration warnings. No devices were exercised.
 - Final `npm run test:firebase` passed 25 Node Rules/Functions/Storage tests and 5 Flutter Emulator transport tests. Emulator used the demo project; no production data writes occurred.

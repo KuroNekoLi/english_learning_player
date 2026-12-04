@@ -18,11 +18,12 @@ final class PlaybackProgressRecorder {
   final Duration interval;
   DateTime? _lastCheckpointAt;
   int? _lastPositionMs;
+  CheckpointState? _lastState;
   bool _wasPlaying = false;
   Future<void> _writes = Future<void>.value();
   bool _disposed = false;
 
-  Future<void> onPlaybackSnapshot({
+  Future<bool> onPlaybackSnapshot({
     required int positionMs,
     required bool playing,
     bool completed = false,
@@ -61,6 +62,7 @@ final class PlaybackProgressRecorder {
       );
     }
     _lastPositionMs = positionMs;
+    return shouldWrite;
   }
 
   Future<void> onPauseCompleted() =>
@@ -97,7 +99,9 @@ final class PlaybackProgressRecorder {
     if (position != null) {
       await _write(
         position,
-        finalState,
+        _lastState == CheckpointState.completed
+            ? CheckpointState.completed
+            : finalState,
         _clock().toUtc(),
         reason: 'session_close',
       );
@@ -124,6 +128,7 @@ final class PlaybackProgressRecorder {
     _ensureActive();
     final previousCheckpointAt = _lastCheckpointAt;
     _lastPositionMs = positionMs;
+    _lastState = state;
     _lastCheckpointAt = now;
     final write = _writes.then((_) async {
       _ensureActive();

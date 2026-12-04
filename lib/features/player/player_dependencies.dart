@@ -106,7 +106,9 @@ final playerSubtitlesProvider = FutureProvider<PlayerSubtitles>((ref) async {
 
 /// Additional time allowed for cloud resume after the audio source is ready.
 final playerRemoteResumeBudgetProvider = Provider<Duration>(
-  (ref) => const Duration(milliseconds: 1500),
+  // Use a result that is already available, but never hold audio open while
+  // waiting for a remote progress read. A late result remains data-only.
+  (ref) => Duration.zero,
 );
 
 /// Deadline for obtaining a source descriptor/cache lease, before the audio

@@ -272,6 +272,7 @@ final class FirebaseSyncRuntime {
       );
       metrics.catalogSnapshotRead = true;
       metrics.cursorAfter = '${snapshot.epoch}:${snapshot.highWater}';
+      await _initializeProgressSnapshot(snapshot.epoch, metrics);
       final catalog = await _readProjectedV2Catalog();
       onCatalog?.call();
       return catalog;
@@ -287,46 +288,9 @@ final class FirebaseSyncRuntime {
         'account_snapshot_not_ready',
       );
     }
-    if (remote.progressRevision != local.progressRevision &&
-        !remote.progressReady) {
-      throw const SyncFailure(
-        SyncFailureKind.transient,
-        'progress_snapshot_not_ready',
-      );
-    }
     if (remote.epoch == local.epoch &&
-        remote.progressRevision != local.progressRevision &&
-        remote.progressReady) {
-      final transport = progressSnapshotTransport;
-      if (transport == null || progress is! SparseProgressSnapshotImporter) {
-        throw const SyncFailure(
-          SyncFailureKind.transient,
-          'progress_snapshot_import_unavailable',
-        );
-      }
-      final importer = progress as SparseProgressSnapshotImporter;
-      metrics.progressSnapshotFetches = 1;
-      final snapshot = await transport.fetch(uid);
-      FirebaseSyncLog.progressEvent(
-        'progress_pull',
-        reason: 'sparse_snapshot',
-        count: snapshot.entries.length,
-        revision: snapshot.revision,
-      );
-      await _checkConsent();
-      if (snapshot.epoch != remote.epoch ||
-          snapshot.revision != remote.progressRevision) {
-        throw const SyncFailure(
-          SyncFailureKind.transient,
-          'progress_snapshot_state_mismatch',
-        );
-      }
-      await importer.applySparseProgressSnapshot(
-        projectId: transport.documents.endpoint.project,
-        epoch: remote.epoch,
-        snapshot: snapshot,
-        nowMs: _clock().millisecondsSinceEpoch,
-      );
+        remote.progressRevision != local.progressRevision) {
+      await _refreshProgressSnapshot(remote, metrics);
       local = (await syncV2Store!.read())!;
     }
     if (syncV2Store!.matches(local, remote)) {
@@ -347,12 +311,12 @@ final class FirebaseSyncRuntime {
       );
       metrics.catalogSnapshotRead = true;
       metrics.cursorAfter = '${snapshot.epoch}:${snapshot.highWater}';
+      await _initializeProgressSnapshot(snapshot.epoch, metrics);
       final catalog = await _readProjectedV2Catalog();
       onCatalog?.call();
       return catalog;
     }
     if (remote.catalogRevision < local.catalogRevision ||
-        remote.progressRevision != local.progressRevision ||
         remote.wordBankRevision != local.wordBankRevision) {
       metrics.failureCode = 'sync_v2_scope_reset_or_delta_unavailable';
       throw const SyncFailure(
@@ -416,6 +380,89 @@ final class FirebaseSyncRuntime {
     }
     onCatalog?.call();
     return List.unmodifiable(changed);
+  }
+
+  Future<void> _initializeProgressSnapshot(
+    int epoch,
+    _SyncRunMetrics metrics,
+  ) async {
+    try {
+      await _checkConsent();
+      metrics.syncStateGets++;
+      final remote = await syncStateTransport!.fetch(uid);
+      await _checkConsent();
+      if (remote.epoch != epoch || !remote.progressReady) return;
+      await _refreshProgressSnapshot(remote, metrics);
+    } on Object catch (error) {
+      if (error is SyncFailure &&
+          (error.code == 'consent_required' ||
+              error.kind == SyncFailureKind.unauthenticated)) {
+        rethrow;
+      }
+      metrics.progressFailureCode = error is SyncFailure
+          ? safeSyncCode(error.code)
+          : 'progress_initialization_deferred';
+      FirebaseSyncLog.progressEvent(
+        'progress_pull',
+        reason: 'initialization_deferred',
+      );
+    }
+  }
+
+  Future<void> _refreshProgressSnapshot(
+    SyncState remote,
+    _SyncRunMetrics metrics,
+  ) async {
+    final transport = progressSnapshotTransport;
+    if (!remote.progressReady ||
+        transport == null ||
+        progress is! SparseProgressSnapshotImporter) {
+      return;
+    }
+    try {
+      final local = await syncV2Store!.read();
+      if (local == null ||
+          local.epoch != remote.epoch ||
+          local.progressRevision == remote.progressRevision) {
+        return;
+      }
+      final importer = progress as SparseProgressSnapshotImporter;
+      metrics.progressSnapshotFetches++;
+      final snapshot = await transport.fetch(uid);
+      FirebaseSyncLog.progressEvent(
+        'progress_pull',
+        reason: 'sparse_snapshot',
+        count: snapshot.entries.length,
+        revision: snapshot.revision,
+      );
+      await _checkConsent();
+      if (snapshot.epoch != remote.epoch ||
+          snapshot.revision != remote.progressRevision) {
+        throw const SyncFailure(
+          SyncFailureKind.transient,
+          'progress_snapshot_state_mismatch',
+        );
+      }
+      await importer.applySparseProgressSnapshot(
+        projectId: transport.documents.endpoint.project,
+        epoch: remote.epoch,
+        snapshot: snapshot,
+        nowMs: _clock().millisecondsSinceEpoch,
+      );
+    } on Object catch (error) {
+      if (error is SyncFailure &&
+          (error.code == 'consent_required' ||
+              error.kind == SyncFailureKind.unauthenticated)) {
+        rethrow;
+      }
+      metrics.progressFailureCode = error is SyncFailure
+          ? safeSyncCode(error.code)
+          : 'progress_snapshot_refresh_failed';
+      FirebaseSyncLog.progressEvent(
+        'progress_pull',
+        reason: 'refresh_deferred',
+      );
+    }
   }
 
   Future<List<CloudMaterialMetadata>> _readProjectedV2Catalog() async {
@@ -1170,34 +1217,47 @@ final class FirebaseSyncRuntime {
 
   /// Sync only progress outbox operations without forcing a catalog scan.
   /// Called by the background loop even when there are no media operations.
-  Future<SyncRunResult> syncProgress({bool force = false}) {
+  Future<SyncRunResult> syncProgress({
+    bool force = false,
+    bool periodic = false,
+  }) {
     if (isReadOnly) return Future.value(SyncRunResult.idle);
     final active = _progressSyncPass;
     if (active != null) {
       if (force) _forceProgressSyncQueued = true;
       return active;
     }
-    final pass = _runProgressSyncSeries(force: force);
+    final pass = _runProgressSyncSeries(force: force, periodic: periodic);
     _progressSyncPass = pass.whenComplete(() {
       _progressSyncPass = null;
     });
     return _progressSyncPass!;
   }
 
-  Future<SyncRunResult> _runProgressSyncSeries({required bool force}) async {
-    var result = await _runProgressSync(force: force);
+  Future<SyncRunResult> _runProgressSyncSeries({
+    required bool force,
+    required bool periodic,
+  }) async {
+    var result = await _runProgressSync(force: force, periodic: periodic);
     while (_forceProgressSyncQueued) {
       _forceProgressSyncQueued = false;
-      result = await _runProgressSync(force: true);
+      result = await _runProgressSync(force: true, periodic: false);
     }
     return result;
   }
 
-  Future<SyncRunResult> _runProgressSync({required bool force}) async {
+  Future<SyncRunResult> _runProgressSync({
+    required bool force,
+    required bool periodic,
+  }) async {
     final runner = progressCoordinator;
     if (runner == null) return SyncRunResult.idle;
     final now = _clock().toUtc();
     final last = _lastProgressRemoteSyncAt;
+    if (periodic && last == null) {
+      _lastProgressRemoteSyncAt = now;
+      return SyncRunResult.idle;
+    }
     if (!force && !ProgressSyncPolicy.cloudCheckpointDue(last, now)) {
       return SyncRunResult.idle;
     }
@@ -1256,6 +1316,7 @@ final class _SyncRunMetrics {
   int cursorAcknowledgements = 0;
   String? failureCode;
   String? failureType;
+  String? progressFailureCode;
   bool catalogSnapshotRead = false;
   int snapshotFetches = 0;
   int syncStateGets = 0;
@@ -1278,6 +1339,7 @@ final class _SyncRunMetrics {
       'progressSnapshotFetches=$progressSnapshotFetches '
       'durationMs=${_duration.elapsedMilliseconds} '
       'failure=${failureCode ?? "none"} '
+      'progressFailure=${progressFailureCode ?? "none"} '
       'failureType=${failureType ?? "none"}',
     );
   }

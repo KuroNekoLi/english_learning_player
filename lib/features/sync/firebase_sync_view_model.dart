@@ -260,19 +260,28 @@ final class FirebaseSyncViewModel extends Notifier<FirebaseSyncViewState> {
           if (!refreshCatalog) return;
         }
       }
-      _phase(owner, pass, SyncPhase.progress);
-      final progressResult = await current.syncProgress();
-      if (!await _canPresent(current) || !_currentPass(owner, pass)) return;
-      notifyNetworkAvailable();
-      if (progressResult != SyncRunResult.idle && !state.busy) {
-        state = state.copyWith(
-          status: _message(progressResult, SyncPhase.progress),
+      final progressTrigger = switch (triggerSource) {
+        'startup' || 'resume' => true,
+        'network_restored' => true,
+        _ => false,
+      };
+      if (progressTrigger) {
+        _phase(owner, pass, SyncPhase.progress);
+        final progressResult = await current.syncProgress(
+          force: triggerSource == 'network_restored',
         );
+        if (!await _canPresent(current) || !_currentPass(owner, pass)) return;
+        if (progressResult != SyncRunResult.idle && !state.busy) {
+          state = state.copyWith(
+            status: _message(progressResult, SyncPhase.progress),
+          );
+        }
+        if (progressResult == SyncRunResult.waitingForAuthentication ||
+            progressResult == SyncRunResult.waitingForConsent) {
+          return;
+        }
       }
-      if (progressResult == SyncRunResult.waitingForAuthentication ||
-          progressResult == SyncRunResult.waitingForConsent) {
-        return;
-      }
+      notifyNetworkAvailable();
       if (!refreshCatalog) return;
       await _observeQueue(current, owner, pass);
       if (!_currentPass(owner, pass)) return;

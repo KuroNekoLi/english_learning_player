@@ -598,7 +598,10 @@ void main() {
         state: CheckpointState.paused,
         nowMs: DateTime.now().millisecondsSinceEpoch,
       );
-      await sync.syncAutomatically(refreshCatalog: false);
+      await sync.syncAutomatically(
+        refreshCatalog: false,
+        triggerSource: 'network_restored',
+      );
       expect(
         (await sendingProgressTransport.canonical(
           uid,

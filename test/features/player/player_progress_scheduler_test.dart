@@ -9,7 +9,7 @@ import '../../fakes/fake_progress_repository.dart';
 
 void main() {
   test(
-    'foreground progress upload runs at 120 seconds independent of catalog',
+    'playback progress pulses follow local checkpoints and priority flushes',
     () async {
       final sourceUri = Uri.parse('file:///progress-scheduler.mp3');
       final audio = FakeAudioEngine({sourceUri: 600000});
@@ -43,16 +43,17 @@ void main() {
 
       await audio.play();
       await pumpEventQueue();
+      expect(periodicUploads, 1);
       clock = clock.add(const Duration(seconds: 119));
       audio.advanceTo(119000);
       await pumpEventQueue();
       expect(repository.checkpoints, isNotEmpty);
-      expect(periodicUploads, 0);
+      expect(periodicUploads, 2);
 
       clock = clock.add(const Duration(seconds: 1));
       audio.advanceTo(120000);
       await pumpEventQueue();
-      expect(periodicUploads, 1);
+      expect(periodicUploads, 2);
 
       await audio.pause();
       await resources.savePosition(audio.snapshot, reason: 'pause');
@@ -65,7 +66,7 @@ void main() {
       audio.advanceTo(150000);
       await pumpEventQueue();
       expect(repository.checkpoints, hasLength(localBeforePreview));
-      expect(periodicUploads, 1);
+      expect(periodicUploads, 2);
 
       await resources.close(CheckpointState.paused);
       await audio.dispose();

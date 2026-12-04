@@ -125,6 +125,10 @@ void main() {
       projectId: project,
     );
     final snapshotTransport = _SnapshotTransport()..fail = true;
+    final progressRepository = SqliteProgressRepository(
+      scope: account,
+      db: database,
+    );
     final v2Runtime = FirebaseSyncRuntime(
       uid: ownerUid,
       scopeId: localUid,
@@ -148,7 +152,7 @@ void main() {
       consent: runtime.consent,
       repository: runtime.repository,
       subtitles: runtime.subtitles,
-      progress: SqliteProgressRepository(scope: account, db: database),
+      progress: progressRepository,
       progressTransport: null,
       progressCoordinator: null,
     );
@@ -166,10 +170,15 @@ void main() {
     expect(http.requests, isEmpty);
     expect(await v2Store.read(), isNull);
     snapshotTransport.fail = false;
+    http.syncStateProgressRevision = 2;
     final initial = await v2Runtime.refresh();
     expect(initial.map((item) => item.materialId), ['snapshot-material']);
-    expect(http.requests, isEmpty);
+    expect(http.requests, hasLength(2));
+    expect(http.requests[0].$2.path, endsWith('/syncV2/state'));
+    expect(http.requests[1].$2.path, endsWith('/snapshots/progress'));
     expect(await v2Store.read(), isNotNull);
+    expect(await progressRepository.canonical('snapshot-material'), isNotNull);
+    expect((await v2Store.read())?.progressRevision, 2);
 
     http.resetCounters();
     for (var round = 0; round < 10; round++) {
@@ -212,7 +221,7 @@ void main() {
     );
 
     http.resetCounters();
-    http.syncStateProgressRevision = 2;
+    http.syncStateProgressRevision = 3;
     http.includeV2CatalogEvent = false;
     await v2Runtime.refresh(triggerSource: 'automatic');
     expect(http.requests, hasLength(2));
@@ -224,7 +233,7 @@ void main() {
       ),
       isNotNull,
     );
-    expect((await v2Store.read())?.progressRevision, 2);
+    expect((await v2Store.read())?.progressRevision, 3);
   });
 
   test('automatic progress uploads are throttled to 120 seconds and priority flush bypasses the delay', () async {
@@ -311,6 +320,47 @@ void main() {
     syncClock = syncClock.add(const Duration(seconds: 1));
     expect(await progressRuntime.syncProgress(), SyncRunResult.uploaded);
     expect(remote.calls, 3);
+
+    final periodicRuntime = FirebaseSyncRuntime(
+      uid: ownerUid,
+      scopeId: localUid,
+      isReadOnly: false,
+      hasDueMedia: (_) async => false,
+      transport: runtime.transport,
+      coordinator: null,
+      downloader: runtime.downloader,
+      consent: runtime.consent,
+      repository: runtime.repository,
+      subtitles: runtime.subtitles,
+      progress: localProgress,
+      progressTransport: null,
+      progressCoordinator: coordinator,
+      clock: () => syncClock,
+    );
+    syncClock = syncClock.add(const Duration(seconds: 15));
+    await localProgress.recordCheckpoint(
+      stream: stream,
+      positionMs: 60000,
+      state: CheckpointState.playing,
+      nowMs: syncClock.millisecondsSinceEpoch,
+    );
+    expect(
+      await periodicRuntime.syncProgress(periodic: true),
+      SyncRunResult.idle,
+    );
+    expect(remote.calls, 3);
+    syncClock = syncClock.add(const Duration(seconds: 119));
+    expect(
+      await periodicRuntime.syncProgress(periodic: true),
+      SyncRunResult.idle,
+    );
+    expect(remote.calls, 3);
+    syncClock = syncClock.add(const Duration(seconds: 1));
+    expect(
+      await periodicRuntime.syncProgress(periodic: true),
+      SyncRunResult.uploaded,
+    );
+    expect(remote.calls, 4);
   });
 
   test(
@@ -594,12 +644,12 @@ final class _EmptyHttp extends FirebaseHttp {
           'fields': _structuredFields({
             'schemaVersion': 1,
             'epoch': 3,
-            'revision': 2,
-            'highWater': 2,
+            'revision': syncStateProgressRevision,
+            'highWater': syncStateProgressRevision,
             'entries': [
               {
                 'materialId': 'snapshot-material',
-                'revision': 2,
+                'revision': syncStateProgressRevision,
                 'checkpoint': {
                   'ownerId': 'cloud-owner',
                   'materialId': 'snapshot-material',

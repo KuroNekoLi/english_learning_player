@@ -11,7 +11,7 @@ class LocalDatabase extends GeneratedDatabase {
   LocalDatabase(super.executor);
 
   @override
-  int get schemaVersion => 29;
+  int get schemaVersion => 30;
 
   @override
   Iterable<TableInfo<Table, Object?>> get allSchemaEntities => const [];
@@ -160,6 +160,7 @@ class LocalDatabase extends GeneratedDatabase {
       if (from < 27) await _ensureSyncDeltaReconciledAtColumn();
       if (from < 28) await _ensureMaterialSourceFileNameColumn();
       if (from < 29) await _createSyncV2Schema();
+      if (from < 30) await transaction(_addProgressDispatchFence);
     },
     beforeOpen: (details) async {
       await customStatement('PRAGMA foreign_keys = ON');
@@ -850,6 +851,7 @@ class LocalDatabase extends GeneratedDatabase {
         payload_version INTEGER NOT NULL CHECK (payload_version > 0),
         payload_json TEXT NOT NULL,
         payload_hash TEXT NOT NULL,
+        first_dispatched_at_ms INTEGER,
         attempts INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
         next_retry_at_ms INTEGER NOT NULL,
         lease_until_ms INTEGER,
@@ -879,6 +881,23 @@ class LocalDatabase extends GeneratedDatabase {
         FOREIGN KEY (owner_id, material_id)
           REFERENCES materials (owner_id, id) ON DELETE CASCADE
       )
+    ''');
+  }
+
+  Future<void> _addProgressDispatchFence() async {
+    final columns = await customSelect('PRAGMA table_info(sync_outbox)').get();
+    if (!columns.any(
+      (row) => row.read<String>('name') == 'first_dispatched_at_ms',
+    )) {
+      await customStatement(
+        'ALTER TABLE sync_outbox ADD COLUMN first_dispatched_at_ms INTEGER',
+      );
+    }
+    // Existing rows have no reliable dispatch history. Freeze every historical
+    // progress payload conservatively; new operations start with a NULL fence.
+    await customStatement('''
+      UPDATE sync_outbox SET first_dispatched_at_ms = updated_at_ms
+      WHERE entity_type = 'progress' AND first_dispatched_at_ms IS NULL
     ''');
   }
 

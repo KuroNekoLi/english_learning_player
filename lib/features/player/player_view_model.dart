@@ -25,6 +25,7 @@ import '../library/library_view_model.dart';
 import '../library/material_repository.dart';
 import '../progress/progress_dependencies.dart';
 import '../sync/firebase_sync_dependencies.dart';
+import '../sync/data/sync_diagnostics.dart';
 import '../subtitles/domain/subtitle_models.dart';
 import '../subtitles/services/subtitle_import_service.dart';
 import '../subtitles/subtitle_dependencies.dart';
@@ -180,17 +181,18 @@ final class PlayerViewModel extends Notifier<PlayerViewState> {
             pending.clock,
           ),
         );
-        if (!material.hasOfflineAudio || material.cloudAudioUpdateAvailable) {
-          remoteProgress =
-              traceStartupStage(
-                trace,
-                'remote_progress_refresh',
-                () => progressive.refreshProgress(material),
-              ).then<Object?>(
-                (_) => null,
-                onError: (Object error, StackTrace stack) => error,
-              );
-        }
+        // Progress freshness is independent of audio cache freshness. Start
+        // the read for cached and cloud-only materials alike; startup only
+        // consumes an already-finished result and never waits on the network.
+        remoteProgress =
+            traceStartupStage(
+              trace,
+              'remote_progress_refresh',
+              () => progressive.refreshProgress(material),
+            ).then<Object?>(
+              (_) => null,
+              onError: (Object error, StackTrace stack) => error,
+            );
         final source = await traceStartupStage(
           trace,
           'audio_source_open',
@@ -251,24 +253,16 @@ final class PlayerViewModel extends Notifier<PlayerViewState> {
                             'outcome': 'local_fallback',
                           });
                         }
-                        // A successful audio-source authorization is still
-                        // required. A late auth/consent rejection revokes the
-                        // current generation; no late response may seek it.
-                        unawaited(
-                          remoteProgress!
-                              .then<void>((lateError) async {
-                                if (_isCurrent(generation) &&
-                                    _isResumeAuthorizationFailure(lateError)) {
-                                  await _revokeStartup(material, generation);
-                                }
-                              })
-                              .catchError((Object _, StackTrace _) {}),
-                        );
                         return null;
                       },
                     );
-                    if (_isResumeAuthorizationFailure(error)) throw error!;
-                    if (error != null && error is! SyncFailure) throw error;
+                    if (error != null && kDebugMode) {
+                      trace?.event('remote_progress_unavailable', {
+                        'code': error is SyncFailure
+                            ? safeSyncCode(error.code)
+                            : 'progress_refresh_failed',
+                      });
+                    }
                   },
             isCurrent: () => _isCurrent(generation),
           );
@@ -328,9 +322,12 @@ final class PlayerViewModel extends Notifier<PlayerViewState> {
           isCurrent: () => _isCurrent(generation),
           onPlayback: _updatePlayback,
           onPriorityCheckpoint: () =>
-              _flushProgressToCloud(scope.ownerId, scope.cloudUid),
-          onPeriodicProgressSync: () =>
               _flushProgressToCloud(scope.ownerId, scope.cloudUid, force: true),
+          onPeriodicProgressSync: () => _flushProgressToCloud(
+            scope.ownerId,
+            scope.cloudUid,
+            periodic: true,
+          ),
         ),
       );
       if (!_isCurrent(generation)) return;
@@ -950,14 +947,18 @@ final class PlayerViewModel extends Notifier<PlayerViewState> {
         onPlayback: _updatePlayback,
         onPriorityCheckpoint: () {
           final scope = ref.read(accountScopeProvider);
-          return _flushProgressToCloud(scope.ownerId, scope.cloudUid);
+          return _flushProgressToCloud(
+            scope.ownerId,
+            scope.cloudUid,
+            force: true,
+          );
         },
         onPeriodicProgressSync: () {
           final scope = ref.read(accountScopeProvider);
           return _flushProgressToCloud(
             scope.ownerId,
             scope.cloudUid,
-            force: true,
+            periodic: true,
           );
         },
       );
@@ -1404,7 +1405,8 @@ final class PlayerViewModel extends Notifier<PlayerViewState> {
   Future<void> _flushProgressToCloud(
     String ownerId,
     String cloudUid, {
-    bool force = true,
+    bool force = false,
+    bool periodic = false,
   }) async {
     if (!ref.mounted) return;
     try {
@@ -1415,7 +1417,7 @@ final class PlayerViewModel extends Notifier<PlayerViewState> {
           runtime.uid != cloudUid) {
         return;
       }
-      await runtime.syncProgress(force: force);
+      await runtime.syncProgress(force: force, periodic: periodic);
     } catch (_) {
       // The durable local progress outbox remains queued for the next poll.
     }

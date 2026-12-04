@@ -21,10 +21,11 @@ final class SqliteProgressQueue {
       final rows = await _db
           .customSelect(
             '''
-        SELECT op_id, operation, payload_json, payload_hash, attempts FROM sync_outbox
+        SELECT op_id, operation, payload_json, payload_hash, attempts, created_at_ms
+        FROM sync_outbox
         WHERE owner_id = ? AND entity_type = 'progress' AND next_retry_at_ms <= ?
           AND (state = 'queued' OR (state = 'leased' AND lease_until_ms <= ?))
-        ORDER BY created_at_ms, op_id LIMIT 1
+        ORDER BY created_at_ms, op_id LIMIT 50
       ''',
             variables: [
               Variable.withString(_scope.ownerId),
@@ -34,12 +35,57 @@ final class SqliteProgressQueue {
           )
           .get();
       if (rows.isEmpty) return null;
-      final row = rows.single;
+      QueryRow? selected;
+      for (final candidate in rows) {
+        final payload = jsonDecode(
+          candidate.read<String>('payload_json'),
+        ) as Map<String, dynamic>;
+        final pending = await _db
+            .customSelect(
+              '''SELECT op_id, payload_json, created_at_ms FROM sync_outbox
+             WHERE owner_id = ? AND entity_type = 'progress' AND entity_id = ?
+               AND first_dispatched_at_ms IS NOT NULL
+               AND state IN ('queued', 'leased', 'waitingForAuth', 'needsAttention')''',
+              variables: [
+                Variable.withString(_scope.ownerId),
+                Variable.withString(_readString(payload, 'materialId')),
+              ],
+            )
+            .get();
+        final hasOlderUnresolved = pending.any((row) {
+          if (row.read<String>('op_id') == candidate.read<String>('op_id')) {
+            return false;
+          }
+          final other = jsonDecode(
+            row.read<String>('payload_json'),
+          ) as Map<String, dynamic>;
+          final otherCreatedAt = row.read<int>('created_at_ms');
+          final candidateCreatedAt = candidate.read<int>('created_at_ms');
+          final earlier =
+              otherCreatedAt < candidateCreatedAt ||
+              (otherCreatedAt == candidateCreatedAt &&
+                  row
+                          .read<String>('op_id')
+                          .compareTo(candidate.read<String>('op_id')) <
+                      0);
+          return other['deviceId'] == payload['deviceId'] &&
+              other['sessionId'] == payload['sessionId'] &&
+              earlier;
+        });
+        if (!hasOlderUnresolved) {
+          selected = candidate;
+          break;
+        }
+      }
+      if (selected == null) return null;
+      final row = selected;
       await _db.customStatement(
-        '''UPDATE sync_outbox SET state = 'leased', lease_until_ms = ?, updated_at_ms = ?
+        '''UPDATE sync_outbox SET state = 'leased', lease_until_ms = ?, updated_at_ms = ?,
+          first_dispatched_at_ms = COALESCE(first_dispatched_at_ms, ?)
         WHERE owner_id = ? AND op_id = ?''',
         [
           nowMs + const Duration(minutes: 2).inMilliseconds,
+          nowMs,
           nowMs,
           _scope.ownerId,
           row.read<String>('op_id'),
@@ -63,6 +109,14 @@ final class SqliteProgressQueue {
         resolution: resolution,
       );
     });
+  }
+
+  String _readString(Map<String, dynamic> payload, String key) {
+    final value = payload[key];
+    if (value is! String || value.isEmpty) {
+      throw const FormatException('Invalid progress operation payload.');
+    }
+    return value;
   }
 
   Future<void> defer({

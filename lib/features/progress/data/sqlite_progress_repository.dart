@@ -69,7 +69,13 @@ final class SqliteProgressRepository
             ],
           )
           .getSingleOrNull();
+      final hasDifferentPending = await _hasDifferentPendingProgress(
+        stream,
+        positionMs,
+        state,
+      );
       if (previousLocal != null &&
+          !hasDifferentPending &&
           previousLocal.read<int>('position_ms') == positionMs &&
           previousLocal.read<String>('state') == state.name) {
         FirebaseSyncLog.progressEvent(
@@ -135,13 +141,22 @@ final class SqliteProgressRepository
         baseRevision: baseRevision,
       );
       final payload = encodeProgressCheckpoint(checkpoint);
-      final queuedSame = await _hasEquivalentQueuedProgress(stream, checkpoint);
       final canonical = await _positions.canonical(stream.materialId);
       final alreadyCanonical =
           canonical != null &&
           canonical.checkpoint.positionMs == checkpoint.positionMs &&
           canonical.checkpoint.state == checkpoint.state;
-      if (!queuedSame && !alreadyCanonical) {
+      if (alreadyCanonical) {
+        await _removeUnsentProgressForStream(stream);
+        if (await _hasDispatchedPendingProgress(stream)) {
+          await _insertOutbox(
+            stream,
+            payload,
+            nowMs,
+            operation: 'writeProgress',
+          );
+        }
+      } else {
         await _insertOutbox(stream, payload, nowMs, operation: 'writeProgress');
       }
       await _resume.recordLocal(checkpoint, nowMs);
@@ -456,11 +471,13 @@ final class SqliteProgressRepository
       ''',
         [nowMs, _scope.ownerId, opId],
       );
-      await _rebaseUnsentProgress(
-        checkpoint.stream,
-        result.canonicalRevision,
-        nowMs,
-      );
+      if (result.status == ProgressCommitStatus.accepted) {
+        await _rebaseUnsentProgress(
+          checkpoint.stream,
+          result.canonicalRevision,
+          nowMs,
+        );
+      }
     });
   }
 
@@ -563,7 +580,8 @@ final class SqliteProgressRepository
           .customSelect(
             '''SELECT op_id, payload_json FROM sync_outbox
         WHERE owner_id = ? AND entity_type = 'progress' AND entity_id = ?
-          AND operation = 'writeProgress' AND state = 'queued' AND attempts = 0
+          AND operation = 'writeProgress' AND state = 'queued'
+          AND first_dispatched_at_ms IS NULL
         ORDER BY created_at_ms, op_id''',
             variables: [
               Variable.withString(stream.ownerId),
@@ -642,13 +660,14 @@ final class SqliteProgressRepository
           '''SELECT op_id, payload_json FROM sync_outbox
              WHERE owner_id = ? AND entity_type = 'progress'
                AND entity_id = ? AND operation = 'writeProgress'
-               AND state = 'queued' AND attempts = 0''',
+               AND state = 'queued' AND first_dispatched_at_ms IS NULL''',
           variables: [
             Variable.withString(stream.ownerId),
             Variable.withString(stream.materialId),
           ],
         )
         .get();
+    var rebased = 0;
     for (final row in rows) {
       final payload =
           jsonDecode(row.read<String>('payload_json')) as Map<String, dynamic>;
@@ -660,7 +679,8 @@ final class SqliteProgressRepository
       final encoded = jsonEncode(payload);
       await _db.customStatement(
         '''UPDATE sync_outbox SET payload_json = ?, payload_hash = ?, updated_at_ms = ?
-           WHERE owner_id = ? AND op_id = ? AND state = 'queued' AND attempts = 0''',
+           WHERE owner_id = ? AND op_id = ? AND state = 'queued'
+             AND first_dispatched_at_ms IS NULL''',
         [
           encoded,
           hashProgressPayload(encoded),
@@ -669,19 +689,29 @@ final class SqliteProgressRepository
           row.read<String>('op_id'),
         ],
       );
+      rebased++;
+    }
+    if (rebased > 0) {
+      FirebaseSyncLog.progressEvent(
+        'progress_rebase',
+        reason: 'accepted_same_stream',
+        count: rebased,
+        revision: canonicalRevision,
+      );
     }
   }
 
-  Future<bool> _hasEquivalentQueuedProgress(
+  Future<bool> _hasDifferentPendingProgress(
     ProgressStream stream,
-    ProgressCheckpoint checkpoint,
+    int positionMs,
+    CheckpointState state,
   ) async {
     final rows = await _db
         .customSelect(
           '''SELECT payload_json FROM sync_outbox
       WHERE owner_id = ? AND entity_type = 'progress' AND entity_id = ?
-        AND operation = 'writeProgress' AND state = 'queued'
-      ORDER BY created_at_ms DESC LIMIT 1''',
+        AND operation = 'writeProgress' AND state IN ('queued', 'leased', 'waitingForAuth', 'needsAttention')
+      ORDER BY created_at_ms DESC''',
           variables: [
             Variable.withString(stream.ownerId),
             Variable.withString(stream.materialId),
@@ -689,13 +719,62 @@ final class SqliteProgressRepository
         )
         .get();
     if (rows.isEmpty) return false;
-    final previous = jsonDecode(
-      rows.single.read<String>('payload_json'),
-    ) as Map<String, dynamic>;
-    return previous['deviceId'] == stream.deviceId &&
-        previous['sessionId'] == stream.sessionId &&
-        previous['positionMs'] == checkpoint.positionMs &&
-        previous['state'] == checkpoint.state.name;
+    return rows.any((row) {
+      final previous =
+          jsonDecode(row.read<String>('payload_json')) as Map<String, dynamic>;
+      return previous['deviceId'] == stream.deviceId &&
+          previous['sessionId'] == stream.sessionId &&
+          (previous['positionMs'] != positionMs ||
+              previous['state'] != state.name);
+    });
+  }
+
+  Future<void> _removeUnsentProgressForStream(ProgressStream stream) async {
+    final rows = await _db
+        .customSelect(
+          '''SELECT op_id, payload_json FROM sync_outbox
+         WHERE owner_id = ? AND entity_type = 'progress' AND entity_id = ?
+           AND operation = 'writeProgress' AND state = 'queued'
+           AND first_dispatched_at_ms IS NULL''',
+          variables: [
+            Variable.withString(stream.ownerId),
+            Variable.withString(stream.materialId),
+          ],
+        )
+        .get();
+    for (final row in rows) {
+      final payload =
+          jsonDecode(row.read<String>('payload_json')) as Map<String, dynamic>;
+      if (payload['deviceId'] == stream.deviceId &&
+          payload['sessionId'] == stream.sessionId) {
+        await _db.customStatement(
+          '''DELETE FROM sync_outbox WHERE owner_id = ? AND op_id = ?
+             AND state = 'queued' AND first_dispatched_at_ms IS NULL''',
+          [stream.ownerId, row.read<String>('op_id')],
+        );
+      }
+    }
+  }
+
+  Future<bool> _hasDispatchedPendingProgress(ProgressStream stream) async {
+    final rows = await _db
+        .customSelect(
+          '''SELECT payload_json FROM sync_outbox
+         WHERE owner_id = ? AND entity_type = 'progress' AND entity_id = ?
+           AND operation = 'writeProgress' AND state IN ('queued', 'leased', 'waitingForAuth', 'needsAttention')
+           AND first_dispatched_at_ms IS NOT NULL''',
+          variables: [
+            Variable.withString(stream.ownerId),
+            Variable.withString(stream.materialId),
+          ],
+        )
+        .get();
+    return rows.any((row) {
+      final payload =
+          jsonDecode(row.read<String>('payload_json')) as Map<String, dynamic>;
+      return payload['deviceId'] == stream.deviceId &&
+          payload['sessionId'] == stream.sessionId;
+    });
   }
 
   void _checkOwner(String ownerId) {

@@ -1,6 +1,7 @@
 'use strict';
 
 const { createHash } = require('node:crypto');
+const { isDeepStrictEqual } = require('node:util');
 const {
   MAX_FIRESTORE_DOCUMENT_BYTES,
   firestoreDocumentSizeBytes,
@@ -27,10 +28,15 @@ function validateProgressSnapshot(snapshot) {
   return snapshot;
 }
 
-function applyProgressSnapshot(snapshot, materialId, operation, canonical) {
+function applyProgressSnapshot(snapshot, materialId, operation, canonical, options = {}) {
   if (!/^[A-Za-z0-9_-]{1,128}$/.test(materialId) ||
       !['upsert', 'delete'].includes(operation)) {
     throw new TypeError('Invalid sparse progress mutation.');
+  }
+  const existing = snapshot.entries.find((entry) => entry.materialId === materialId);
+  if (!options.authoritative && operation === 'upsert' && existing && canonical &&
+      existing.revision > canonical.revision) {
+    return snapshot;
   }
   const entries = snapshot.entries.filter((entry) => entry.materialId !== materialId);
   if (operation === 'upsert') {
@@ -63,15 +69,14 @@ function createProgressSnapshotProjector({ db, FieldValue }) {
     const after = event.data?.after;
     const before = event.data?.before;
     if (!after || !before) throw new Error('Missing progress source snapshots.');
-    const operation = after.exists ? 'upsert' : 'delete';
-    const canonical = after.exists ? after.data() : null;
     const receiptId = createHash('sha256').update(event.id).digest('hex');
     const snapshotRef = db.doc(`users/${uid}/snapshots/progress`);
     const stateRef = db.doc(`users/${uid}/syncV2/state`);
     const receiptRef = db.doc(`users/${uid}/syncV2/progressReceipts/${receiptId}`);
+    const sourceRef = db.doc(`users/${uid}/progress/${materialId}`);
     return db.runTransaction(async (tx) => {
-      const [receipt, snapshotDoc, stateDoc] = await Promise.all([
-        tx.get(receiptRef), tx.get(snapshotRef), tx.get(stateRef),
+      const [receipt, snapshotDoc, stateDoc, sourceDoc] = await Promise.all([
+        tx.get(receiptRef), tx.get(snapshotRef), tx.get(stateRef), tx.get(sourceRef),
       ]);
       if (receipt.exists) return receipt.data().sequence;
       if (!snapshotDoc.exists || !stateDoc.exists || stateDoc.data().progressReady !== true) {
@@ -84,8 +89,22 @@ function createProgressSnapshotProjector({ db, FieldValue }) {
       if (current.epoch !== state.epoch || current.highWater !== state.progressRevision) {
         throw new Error('Progress snapshot and Sync State are inconsistent.');
       }
+      // Trigger payloads can arrive late or out of order (including around
+      // delete/re-create). Project the authoritative source visible inside the
+      // transaction instead of replaying the possibly stale event image.
+      const operation = sourceDoc.exists ? 'upsert' : 'delete';
+      const canonical = sourceDoc.exists ? sourceDoc.data() : null;
+      const existing = current.entries.find((entry) => entry.materialId === materialId);
+      const unchanged = operation === 'delete'
+        ? existing == null
+        : existing != null && existing.revision === canonical.revision &&
+          isDeepStrictEqual(existing.checkpoint, canonical.checkpoint);
+      if (unchanged) {
+        tx.create(receiptRef, { sequence: current.highWater, eventId: event.id, ignored: true });
+        return current.highWater;
+      }
       const sequence = state.progressRevision + 1;
-      const next = applyProgressSnapshot(current, materialId, operation, canonical);
+      const next = applyProgressSnapshot(current, materialId, operation, canonical, { authoritative: true });
       next.revision = sequence;
       next.highWater = sequence;
       const bytes = firestoreDocumentSizeBytes(

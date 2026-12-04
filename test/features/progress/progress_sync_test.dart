@@ -129,6 +129,94 @@ void main() {
     },
   );
 
+  test(
+    'backward seek to canonical removes a never-dispatched newer checkpoint',
+    () async {
+      final checkpoint = stream();
+      await progress.recordCheckpoint(
+        stream: checkpoint,
+        positionMs: 300000,
+        state: CheckpointState.paused,
+        nowMs: now.millisecondsSinceEpoch,
+      );
+      expect(await coordinator().runOne(), ProgressSyncRunResult.committed);
+      await progress.recordCheckpoint(
+        stream: checkpoint,
+        positionMs: 600000,
+        state: CheckpointState.paused,
+        nowMs: now.add(const Duration(seconds: 1)).millisecondsSinceEpoch,
+      );
+      await progress.recordCheckpoint(
+        stream: checkpoint,
+        positionMs: 300000,
+        state: CheckpointState.paused,
+        nowMs: now.add(const Duration(seconds: 2)).millisecondsSinceEpoch,
+        reason: 'seek',
+      );
+      final pending = await database
+          .customSelect(
+            "SELECT op_id FROM sync_outbox WHERE entity_type = 'progress' AND state != 'completed'",
+          )
+          .get();
+      expect(pending, isEmpty);
+      expect(await progress.resumePosition(materialId), 300000);
+    },
+  );
+
+  test('backward seek preserves possibly dispatched operation and queues latest state', () async {
+    final checkpoint = stream();
+    await progress.recordCheckpoint(
+      stream: checkpoint,
+      positionMs: 300000,
+      state: CheckpointState.paused,
+      nowMs: now.millisecondsSinceEpoch,
+    );
+    expect(await coordinator().runOne(), ProgressSyncRunResult.committed);
+    await progress.recordCheckpoint(
+      stream: checkpoint,
+      positionMs: 600000,
+      state: CheckpointState.paused,
+      nowMs: now.add(const Duration(seconds: 1)).millisecondsSinceEpoch,
+    );
+    final original = await progress.claimNext(
+      now.add(const Duration(seconds: 1)),
+    );
+    expect(original, isNotNull);
+    await progress.waitForAuthentication(original!.opId, now);
+    await progress.recordCheckpoint(
+      stream: checkpoint,
+      positionMs: 300000,
+      state: CheckpointState.paused,
+      nowMs: now.add(const Duration(seconds: 2)).millisecondsSinceEpoch,
+      reason: 'seek',
+    );
+    expect(
+      await progress.claimNext(now.add(const Duration(seconds: 3))),
+      isNull,
+      reason: 'A later checkpoint must wait for the unknown older operation.',
+    );
+    for (var index = 0; index < 20; index++) {
+      await progress.recordCheckpoint(
+        stream: checkpoint,
+        positionMs: 301000 + index * 1000,
+        state: CheckpointState.paused,
+        nowMs: now.add(Duration(seconds: 4 + index)).millisecondsSinceEpoch,
+      );
+    }
+    final rows = await database.customSelect(
+      '''SELECT op_id, payload_json, payload_hash, first_dispatched_at_ms, state
+         FROM sync_outbox WHERE entity_type = 'progress' AND state != 'completed'
+         ORDER BY created_at_ms, op_id''',
+    ).get();
+    expect(rows, hasLength(2));
+    expect(rows.first.read<String>('op_id'), original.opId);
+    expect(rows.first.read<String>('payload_json'), contains('600000'));
+    expect(rows.first.read<String>('payload_hash'), original.payloadHash);
+    expect(rows.first.read<int>('first_dispatched_at_ms'), isNotNull);
+    expect(rows.last.read<String>('payload_json'), contains('320000'));
+    expect(rows.last.read<int?>('first_dispatched_at_ms'), isNull);
+  });
+
   test('unchanged position and state do not advance sequence or write again', () async {
     final first = await progress.recordCheckpoint(
       stream: stream(),
@@ -790,7 +878,7 @@ void main() {
       ),
     ]) {
       await progress.recordCheckpoint(
-        stream: stream(),
+        stream: stream(session: 'receipt-$localPosition'),
         positionMs: localPosition,
         state: CheckpointState.paused,
         nowMs: now.millisecondsSinceEpoch,

@@ -11,6 +11,17 @@
 - macOS Debug App built and launched against the demo Emulator; no sign-in or progress sync was performed on that running App.
 - Production deployment/data writes, iPhone installation, two-device resume, OS-suspended delivery and production read-cost measurement remain unverified.
 
+## WP-33.17 Hardening — 2026-12-05
+
+- Added regressions for a backward seek to the existing Canonical position clearing a newer unsent checkpoint, and for a possibly dispatched operation retaining its original payload/hash while a later state queues behind it. The queue now prevents a later same-stream operation from overtaking an unresolved dispatched operation. Successful same-stream Rebase emits a Debug-only `progress_rebase` event.
+- SQLite schema v30 adds `sync_outbox.first_dispatched_at_ms`. Migration marks all historical progress Outbox rows as possibly dispatched because previous dispatch cannot be inferred safely. New operations stay mergeable until claimed; claim persists the fence before transport can be called.
+- Added Progress Snapshot projector coverage for lower-revision pure reducer input and delayed old trigger events. Projector transactions read current source state, including absent/re-created documents, and leave Snapshot/Sync State/Journal high-water unchanged when the projection already matches.
+- Runtime bootstrap now attempts Sparse Progress initialization after Catalog Snapshot; subsequent Progress failures are separately logged/deferred so Catalog can proceed. Cached-material playback starts a remote Progress refresh without waiting for it. Ordinary local-checkpoint pulses are non-forced and the Runtime alone enforces 120 seconds; automatic Catalog polling skips Progress, while startup/resume and network recovery can wake its independent queue.
+- Focused `flutter analyze --no-pub`: **0 issues**. Focused progress, player scheduler, V2 Runtime, and schema migration tests: **50 passed**. `node --test test/firebase/progress_snapshot.test.cjs`: **6 passed**, including delayed delete after re-create. `git diff --check`: passed.
+- Request/Outbox observations from those tests: after 20 successive local checkpoints behind one unresolved dispatched operation, active progress Outbox rows remained **2** (one immutable sent/unknown operation plus one coalesced latest successor); seeking back to Canonical with no sent operation left **0** pending rows. Initial Runtime bootstrap recorded **1 Account Snapshot fetch, 1 Sync State GET, and 1 Sparse Progress Snapshot fetch** via test transports; each of the next 10 idle polls recorded **1 Sync State GET** and no other scope fetch. These are test-harness counts, not live Firebase billing data. No production before/after request measurement was made.
+- `npm run test:firebase`: **39 Node tests + 5 Flutter Emulator tests passed** on the demo Auth/Firestore/Storage/Functions Emulators after this hardening change. Standalone `node --test test/firebase/progress_snapshot.test.cjs`: **6 passed**. macOS Debug build **succeeded**; `flutter run` built and attached a VM service, but the host reported `Failed to foreground app; open returned 1`, so UI/manual playback acceptance was not completed.
+- Not run for this hardening change: full Flutter suite, iPhone or two-device validation. No production Firebase writes, deployment, commit, or push were performed.
+
 ## Baseline
 
 - `flutter test --no-pub --reporter expanded`: 612 passed、5 skipped、0 failed；已在 WP-33 harness 加入後重跑完成。

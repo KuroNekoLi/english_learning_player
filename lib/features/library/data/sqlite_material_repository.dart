@@ -346,6 +346,8 @@ final class SqliteMaterialRepository
       ON CONFLICT(project_id, local_uid, cloud_owner_uid) DO UPDATE SET
         epoch = excluded.epoch,
         catalog_revision = excluded.catalog_revision,
+        progress_revision = 0,
+        word_bank_revision = 0,
         initialized_at_ms = excluded.initialized_at_ms
       ''',
       [

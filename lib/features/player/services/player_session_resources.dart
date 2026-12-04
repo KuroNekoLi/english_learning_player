@@ -21,7 +21,6 @@ final class PlayerSessionResources {
   Future<void> Function()? _onPriorityCheckpoint;
   Future<void> Function()? _onPeriodicProgressSync;
   DateTime Function() _clock = DateTime.now;
-  DateTime? _lastPeriodicProgressSyncAt;
   bool _periodicProgressSyncInFlight = false;
   Timer? _prioritySeekTimer;
 
@@ -46,7 +45,6 @@ final class PlayerSessionResources {
     final deviceId = await repository.deviceId();
     if (!isCurrent()) return;
     _clock = clock ?? DateTime.now;
-    _lastPeriodicProgressSyncAt = _clock().toUtc();
     final recorder = _progress = PlaybackProgressRecorder(
       repository: repository,
       stream: (
@@ -70,8 +68,9 @@ final class PlayerSessionResources {
     PlaybackProgressRecorder recorder,
     PlaybackSnapshot snapshot,
   ) async {
+    var checkpointed = false;
     try {
-      await recorder.onPlaybackSnapshot(
+      checkpointed = await recorder.onPlaybackSnapshot(
         positionMs: snapshot.positionMs,
         playing: snapshot.playing,
         completed: snapshot.processingState == AudioProcessingState.completed,
@@ -84,15 +83,7 @@ final class PlayerSessionResources {
       _flushPriorityCheckpoint();
       return;
     }
-    if (!snapshot.playing) return;
-    final now = _clock().toUtc();
-    if (!ProgressSyncPolicy.cloudCheckpointDue(
-      _lastPeriodicProgressSyncAt,
-      now,
-    )) {
-      return;
-    }
-    _lastPeriodicProgressSyncAt = now;
+    if (!snapshot.playing || !checkpointed) return;
     _flushPeriodicProgressSync();
   }
 

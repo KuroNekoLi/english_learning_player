@@ -313,6 +313,17 @@ void main() {
         'queued', 1, 1)''',
         ['a' * 64],
       );
+      await old.customStatement(
+        '''
+        INSERT INTO sync_outbox (
+          owner_id, op_id, entity_type, entity_id, operation, payload_version,
+          payload_json, payload_hash, attempts, next_retry_at_ms, state,
+          created_at_ms, updated_at_ms
+        ) VALUES ('owner', 'progress-op', 'progress', 'm1', 'writeProgress',
+          1, '{}', ?, 0, 2, 'queued', 2, 2)
+      ''',
+        ['b' * 64],
+      );
       await old.customStatement('DROP TABLE sync_delta_inbox');
       await old.customStatement('DROP TABLE sync_delta_cursor');
       await old.customStatement('PRAGMA user_version = 24');
@@ -321,13 +332,16 @@ void main() {
       final upgraded = LocalDatabase(NativeDatabase(file));
       addTearDown(upgraded.close);
       final rows = await upgraded
-          .customSelect('SELECT op_id FROM sync_outbox')
+          .customSelect(
+            'SELECT op_id, first_dispatched_at_ms FROM sync_outbox WHERE op_id = \'progress-op\'',
+          )
           .get();
       final version = await upgraded
           .customSelect('PRAGMA user_version')
           .getSingle();
-      expect(rows.single.read<String>('op_id'), 'op');
-      expect(version.read<int>('user_version'), 29);
+      expect(rows.single.read<String>('op_id'), 'progress-op');
+      expect(rows.single.read<int>('first_dispatched_at_ms'), 2);
+      expect(version.read<int>('user_version'), 30);
       await upgraded.customSelect('SELECT * FROM sync_delta_cursor').get();
       await upgraded.customSelect('SELECT * FROM sync_delta_inbox').get();
       await upgraded.customSelect('SELECT * FROM sync_delta_state').get();
