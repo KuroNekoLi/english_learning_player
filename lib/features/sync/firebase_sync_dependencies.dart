@@ -125,7 +125,7 @@ final firebaseSyncRuntimeProvider = FutureProvider<FirebaseSyncRuntime?>((
     deltaStore: SqliteSyncDeltaStore(db),
     useIncrementalSync: const bool.fromEnvironment(
       'ELP_SYNC_DELTA_ENABLED',
-      defaultValue: false,
+      defaultValue: true,
     ),
     hasDueMedia: (now) async =>
         await outbox.hasDueMedia(now) || await library.hasDue(now),

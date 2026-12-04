@@ -70,4 +70,14 @@
 - `npm run test:firebase`: **25 Node Emulator tests + 5 Flutter Emulator tests passed**, including Auth Emulator owner creation → Functions journal trigger → authenticated scoped Firestore REST `runQuery` reading the emitted event.
 - `flutter test --no-pub --reporter expanded`: **636 passed, 5 skipped, 0 failed**. This updates prior schema-version assertions and covers periodic reconciliation, v27 migration and existing regressions.
 - `flutter analyze --no-pub`: **0 issues**. `dart format --output=none --set-exit-if-changed .`: **378 files, 0 changed** after formatting the modified sources.
-- Device/manual acceptance remains with the user. No production Firebase Rules/Functions/Indexes or feature-flag rollout was performed; `ELP_SYNC_DELTA_ENABLED` remains default-off.
+- Device/manual acceptance remains with the user. `ELP_SYNC_DELTA_ENABLED` now defaults on in source and can be disabled using `--dart-define=ELP_SYNC_DELTA_ENABLED=false`.
+
+# WP-33 production backend deployment (2026-12-04)
+
+- Target: Firebase project `english-learning-player-auth` (project number `577523898008`).
+- Firestore Rules deployed and released. The journal path grants scoped Owner/Reader reads and denies client writes. Firestore index definitions are empty (`indexes: []`, `fieldOverrides: []`); no composite indexes were added.
+- Deployed eight Functions: `journalMaterialChange`, `journalProgressChange`, `journalSubtitleChange`, `journalWordBankChange`, `journalLibraryChange`, `journalLearningChange`, `journalWordContextChange`, and `journalStandaloneSubtitleChange` (all `us-central1`). Production listing verified all eight ACTIVE. Three pre-existing Functions (`openMaterialPlayback`, `provisionReadOnlyLogin`, `syncProgress`) remain ACTIVE and were not redeployed.
+- Deployment required restoring the managed Cloud Functions service-agent role on `service-577523898008@gcf-admin-robot.iam.gserviceaccount.com` for Eventarc provisioning. The Firebase deployment then completed successfully.
+- Source defaults `ELP_SYNC_DELTA_ENABLED` to true; explicit `--dart-define=ELP_SYNC_DELTA_ENABLED=false` keeps a build-time rollback path. No Flutter App release was performed, so installed clients retain their current behavior until updated.
+- No production material backfill, content write/delete, or account data modification was performed. This is backend deployment evidence; manual device, cross-client and production runtime acceptance remain open.
+- Validation in this turn: Flutter suite **636 passed, 5 skipped, 0 failed**; Flutter analyzer **0 issues**; Firebase Emulator suite **25 Node + 5 Flutter tests passed**. The full formatter check reported **378 files, 0 changed** before this turn's documentation-only edits; the two flag-modified Dart files were formatted and unchanged by `dart format`.

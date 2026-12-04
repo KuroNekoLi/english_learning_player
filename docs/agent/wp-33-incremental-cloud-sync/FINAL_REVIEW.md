@@ -2,7 +2,7 @@
 
 ## Readiness
 
-**Local implementation and Emulator research only; not production-ready for enabling delta sync.** The feature flag `ELP_SYNC_DELTA_ENABLED` remains default-off. No production Firebase Rules, Functions, indexes, material backfill, or releases were changed. The ADR is accepted for local/Emulator continuation, not production rollout approval.
+**The sync implementation and production backend deployment are complete, but end-to-end production readiness remains open.** `ELP_SYNC_DELTA_ENABLED` is default-on in source; `--dart-define=ELP_SYNC_DELTA_ENABLED=false` remains an explicit rollback switch. In project `english-learning-player-auth`, Firestore Rules and eight WP-33 journal Functions were deployed. The three pre-existing Functions were not changed; Firestore composite index definitions remain empty. No material backfill, material data write/delete, or App release was performed. Device/manual and expanded delta behavior acceptance remain open.
 
 ## Architecture and data flow
 
@@ -58,8 +58,8 @@ sequenceDiagram
 2. No-change 100–10,000 Fake Runtime counts/durations are measured. Separately benchmark add/update/delete and child-only events; use Emulator usage metrics for read/write proxies. Keep billable reads distinct from HTTP request count.
 3. Finish diagnostics counters for total HTTP/Firestore reads/writes, Storage/cache, retry, SQLite/catalog and playback; assert identifiers/payloads are redacted.
 4. Perform actual playback continuity and cross-client tests on available devices/browser; all four build targets have compiled, but behavioral acceptance remains open.
-5. Review and deploy no production changes unless separately authorized. Use isolated project/test account to validate index/Rules/Functions deployment plan and rollback first.
+5. Before broad App rollout, review the known production gaps and validate rollback on an isolated test account. Backend deployment is complete; no App release or production data backfill was performed.
 
 ## Git delivery
 
-WP-33 local/Emulator changes are delivered using Traditional Chinese Conventional Commits. Production Firebase remains unchanged. See `PLAN.md`, `TEST_REPORT.md`, and `BENCHMARK_RESULTS.md` for stage-by-stage evidence and remaining gaps.
+WP-33 changes are delivered using Traditional Chinese Conventional Commits. Production backend deployment is recorded in `TEST_REPORT.md` and `PROGRESS_HANDOFF.md`; user data was not backfilled or modified. See `PLAN.md` and `BENCHMARK_RESULTS.md` for stage-by-stage evidence and remaining gaps.

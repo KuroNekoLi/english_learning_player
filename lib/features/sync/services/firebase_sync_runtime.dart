@@ -33,7 +33,7 @@ final class FirebaseSyncRuntime {
     this.wordBank,
     this.diagnostics,
     this.deltaStore,
-    this.useIncrementalSync = false,
+    this.useIncrementalSync = true,
     this.reconciliationInterval = const Duration(hours: 24),
     required this.hasDueMedia,
     required this.transport,

@@ -17,7 +17,7 @@
 | Cursor 遺失、scope 改變或 protocol 不符 | 新 scope 不重用舊 cursor；首次增量啟用執行 full refresh/初始化；保留低頻 full reconciliation | v26 scope 隔離/migration PASS；Runtime cursor loss fallback 故障注入未完成 |
 | Owner / Reader 權限 | Reader 可讀 delta、不可寫；非授權 UID 不可讀；客戶端不能寫 journal | Firestore Emulator Rules tests PASS（Owner/Reader/other/clients） |
 | 同步途中切帳號 / App 重啟 | Account UID、cloud owner、project、entity、protocol 隔離；舊 account pass 不得提交到新 scope | Cursor scope 隔離與既有 account guards；Runtime 中途切帳號注入未完成 |
-| 新舊版 App 並存 | 舊版仍讀原資料路徑；新版需先部署兼容 Rules/Functions；不要求舊版認識 journal | default-off flag 與相容設計已檢查；混版 Emulator matrix 未跑 |
+| 新舊版 App 並存 | 舊版仍讀原資料路徑；新版需部署兼容 Rules/Functions；不要求舊版認識 journal | Rules/Functions 已部署；source flag default-on；混版 Emulator matrix 未跑 |
 | CodePilot 外部發布與 App 上傳同時發生 | 所有 Firestore document writers 共用 trigger；事件可亂序/重送，client 以完整 document path 排序且重讀 authoritative document | Emulator Admin 直接寫入 journal trigger PASS，等價於直接 Firestore writer；CodePilot 工具需 project registration/approval，尚未直接驗證 |
 | 音訊播放期間同步 | Playback descriptor/stream 不因 delta hydration 變更位置；播放開啟時仍立即讀取字幕/Learning/進度 | 既有播放路徑保留；沒有播放中併發/網路連續性測量，效能影響 UNKNOWN |
 

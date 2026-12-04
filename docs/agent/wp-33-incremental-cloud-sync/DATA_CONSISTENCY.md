@@ -1,6 +1,6 @@
 # WP-33 — Data Consistency
 
-狀態：WP-33 增量同步核心與 24 小時週期對帳已實作；production rollout 仍未核准。
+狀態：WP-33 增量同步核心與 24 小時週期對帳已實作；正式 Firestore Rules 與 8 個 journal Functions 已部署。尚未回填或修改正式教材資料，App 發布與裝置端一致性驗收仍待完成。
 
 | 情境 | 要求的安全行為 |
 |---|---|

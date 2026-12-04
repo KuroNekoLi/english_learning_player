@@ -21,7 +21,7 @@
 保留 WP-32.3.1 的固定 Firestore `learningDocuments/current` 與 Storage `learning/{materialId}/current`。SHA-256 相同可命中本機 bytes，但仍驗證 manifest 和當前字幕 anchors。同步故障不得把未驗證內容設為 current。
 # WP-33 Delta Protocol v1 — Local Persistence
 
-WP-33.2 完成本機 scope、inbox 與 applied cursor 契約。WP-33.3 加入 Cloud Function trigger writer、REST feed reader 及 materials catalog delta；正式環境尚未部署。
+WP-33.2 完成本機 scope、inbox 與 applied cursor 契約。WP-33.3 加入 Cloud Function trigger writer、REST feed reader 及 materials catalog delta；正式 Firestore Rules 與 8 個 journal Functions 已部署至 `english-learning-player-auth`。尚無 App 發布或正式 runtime 驗收。
 
 ## Scope
 
