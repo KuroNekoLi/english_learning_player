@@ -37,3 +37,10 @@
 - Repeated events with the same entity hydration key share one Future per refresh pass; repeated material results are reported once. This reduces duplicate reads when journal events fan out for one material. No P0/P1/P2 queue or active-playback scheduler was added; current event feed order is a coarse priority only.
 - `flutter test --no-pub test/features/sync/sqlite_sync_delta_store_test.dart test/features/sync/firebase_sync_delta_transport_test.dart`: **11 passed**.
 - `flutter analyze --no-pub`: **0 issues**. Targeted suite does not instantiate FirebaseSyncRuntime, so direct assertion of hydration coalescing and impact on playback remain unverified.
+
+# WP-33.5 adaptive scheduling
+
+- `SyncLanding` now uses one-shot adaptive polling: due local work remains at 5 seconds; idle local queue checks back off from 15 seconds to 5 minutes. Catalog reconciliation backs off from 2 to 15 minutes after repeated idle checks. App resume, sync opt-in and non-offline connectivity changes request an immediate pass; connectivity recovery clears transient view-model retry delay.
+- Unexpected thrown failures use a 5-second exponential base, capped at 5 minutes, with 0.75–1.25 jitter. Existing persistent outbox retry/lease remains authoritative for individual operations.
+- `flutter test --no-pub test/features/sync/adaptive_sync_schedule_test.dart test/features/sync/sync_landing_test.dart`: **3 passed**. Policy duration/caps and opt-in launch covered; real network transitions, retry timing, playback contention and timer behavior under OS background throttling are unverified.
+- `flutter analyze --no-pub`: **0 issues**. This remains polling-based; local outbox mutation does not wake the scheduler immediately. Remote reconciliation is bounded at 15 minutes while idle.

@@ -1,3 +1,5 @@
+import 'dart:math';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/db/account_database_providers.dart';
@@ -94,13 +96,21 @@ final class FirebaseSyncViewModel extends Notifier<FirebaseSyncViewState> {
   FirebaseSyncViewState build() {
     ref.watch(accountScopeProvider);
     _retryAfter = null;
+    _automaticRetryCount = 0;
     _activePass = null;
     return const FirebaseSyncViewState();
   }
 
   DateTime? _retryAfter;
+  int _automaticRetryCount = 0;
+  final Random _retryJitter = Random.secure();
   Object? _activePass;
   final Set<String> _activeDownloads = {};
+
+  void notifyNetworkAvailable() {
+    _retryAfter = null;
+    _automaticRetryCount = 0;
+  }
 
   bool _currentPass(String owner, Object pass) =>
       ref.mounted &&
@@ -221,6 +231,7 @@ final class FirebaseSyncViewModel extends Notifier<FirebaseSyncViewState> {
       _phase(owner, pass, SyncPhase.progress);
       final progressResult = await current.syncProgress();
       if (!await _canPresent(current) || !_currentPass(owner, pass)) return;
+      notifyNetworkAvailable();
       if (progressResult != SyncRunResult.idle && !state.busy) {
         state = state.copyWith(
           status: _message(progressResult, SyncPhase.progress),
@@ -255,7 +266,13 @@ final class FirebaseSyncViewModel extends Notifier<FirebaseSyncViewState> {
       }
     } catch (error) {
       if (!_currentPass(owner, pass)) return;
-      _retryAfter = DateTime.now().add(const Duration(seconds: 30));
+      _automaticRetryCount++;
+      final exponent = min(_automaticRetryCount - 1, 5);
+      final baseSeconds = min(5 * (1 << exponent), 300);
+      final jitter = 0.75 + _retryJitter.nextDouble() * 0.5;
+      _retryAfter = DateTime.now().add(
+        Duration(milliseconds: (baseSeconds * 1000 * jitter).round()),
+      );
       if (!state.busy &&
           !(error is SyncFailure && error.code == 'consent_required')) {
         _recordIssue(owner, pass, error);

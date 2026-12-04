@@ -7,7 +7,7 @@
 | WP-33.2 狀態與游標 | 完成（本機 SQLite） | v26 scoped cursor/inbox/state；apply + acknowledgement + cursor 原子交易；重播、回滾、逆序及舊 schema 保留遷移測試通過。全套回歸首次發現舊測試硬編碼 schema 24，更新至現版；WP-33.8 再跑全套。 |
 | WP-33.3 目錄增量 | 完成（驗收有保留項） | 已新增 Admin trigger journal 和 REST `runQuery` transport、單筆目錄 upsert/delete、feature flag；Rules/Functions Emulator 通過。Runtime delta E2E、分頁失敗注入仍待 WP-33.8。 |
 | WP-33.4 Hydration | 部分完成 | 變更事件按教材/集合合併 hydration；播放啟動仍直接驗證當前字幕與進度。未實作瀏覽器可見項 P1 / 近期項 P2 排程；範圍與限制見 TEST_REPORT。 |
-| WP-33.5 排程 | 待決策 | Outbox/啟動/resume/網路恢復觸發、退避與單一 flight；低頻 reconciliation。 |
+| WP-33.5 排程 | 部分完成 | 已有啟動/opt-in/resume/網路恢復觸發、閒置退避（5 秒→最多 5 分鐘）、reconciliation（2→最多 15 分鐘）及抖動；Outbox 新增不是即時通知，等待自調整本機佇列輪詢。 |
 | WP-33.6 一致性 | 待決策 | failure matrix、帳號切換和舊客戶端測試通過；進度衝突沿既有 ADR。 |
 | WP-33.7 診斷 | 待決策 | 擴充既有匿名診斷，Release 不顯示敏感 debug 訊息。 |
 | WP-33.8 回歸與效能 | 待決策 | 100–10,000 合成量級 Fake 與 Emulator 分開報告；回歸和跨平台靜態/建置檢查完成。 |

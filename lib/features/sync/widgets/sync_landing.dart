@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -9,6 +10,7 @@ import '../firebase_sync_dependencies.dart';
 import '../firebase_sync_view_model.dart';
 import '../sync_preference.dart';
 import '../data/background_download_port.dart';
+import '../services/adaptive_sync_schedule.dart';
 
 /// Keeps the first sync choice on the account screen after the sign-in route is
 /// replaced. The media runner lives with the app, independently of this screen.
@@ -30,10 +32,11 @@ final class SyncLanding extends ConsumerStatefulWidget {
 
 final class _SyncLandingState extends ConsumerState<SyncLanding>
     with WidgetsBindingObserver {
-  static const _queueInterval = Duration(seconds: 5);
-  static const _catalogInterval = Duration(minutes: 2);
+  static const _initialQueueInterval = Duration(seconds: 5);
   Timer? _timer;
+  StreamSubscription<List<ConnectivityResult>>? _connectivity;
   DateTime? _nextCatalog;
+  int _idlePolls = 0;
   SyncPreferenceKey? _key;
   bool _asking = false;
   bool _running = false;
@@ -42,7 +45,11 @@ final class _SyncLandingState extends ConsumerState<SyncLanding>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    _timer = Timer.periodic(_queueInterval, (_) => unawaited(_tick()));
+    _schedule(_initialQueueInterval);
+    _connectivity = Connectivity().onConnectivityChanged.listen(
+      _networkChanged,
+      onError: (Object _) {},
+    );
   }
 
   @override
@@ -56,6 +63,7 @@ final class _SyncLandingState extends ConsumerState<SyncLanding>
   @override
   void dispose() {
     _timer?.cancel();
+    unawaited(_connectivity?.cancel());
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
@@ -73,17 +81,51 @@ final class _SyncLandingState extends ConsumerState<SyncLanding>
             SyncPreference.enabled) {
       return;
     }
+    _timer?.cancel();
+    _timer = null;
     _running = true;
     try {
       final now = DateTime.now();
       final refresh = _nextCatalog == null || !now.isBefore(_nextCatalog!);
-      if (refresh) _nextCatalog = now.add(_catalogInterval);
       await ref
           .read(firebaseSyncViewModelProvider.notifier)
           .syncAutomatically(refreshCatalog: refresh);
+      final state = ref.read(firebaseSyncViewModelProvider);
+      final pending = state.queue?.pending ?? 0;
+      _idlePolls = pending == 0 ? _idlePolls + 1 : 0;
+      if (refresh) {
+        _nextCatalog = DateTime.now().add(
+          AdaptiveSyncSchedule.catalogInterval(idlePolls: _idlePolls),
+        );
+      }
     } finally {
       _running = false;
+      if (mounted) {
+        final state = ref.read(firebaseSyncViewModelProvider);
+        _schedule(
+          AdaptiveSyncSchedule.queueDelay(
+            idlePolls: _idlePolls,
+            hasPendingWork: (state.queue?.pending ?? 0) > 0,
+          ),
+        );
+      }
     }
+  }
+
+  void _networkChanged(List<ConnectivityResult> results) {
+    if (results.isEmpty ||
+        results.every((result) => result == ConnectivityResult.none)) {
+      return;
+    }
+    _idlePolls = 0;
+    _nextCatalog = null;
+    ref.read(firebaseSyncViewModelProvider.notifier).notifyNetworkAvailable();
+    unawaited(_tick());
+  }
+
+  void _schedule(Duration delay) {
+    _timer?.cancel();
+    _timer = Timer(delay, () => unawaited(_tick()));
   }
 
   @override
