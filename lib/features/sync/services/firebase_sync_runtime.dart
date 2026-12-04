@@ -9,6 +9,7 @@ import '../../../core/sync/sync_contracts.dart';
 import '../../../core/sync/sync_delta_event.dart';
 import '../../../core/media_cache/remote_playback_descriptor.dart';
 import '../../../core/sync/progress_policy.dart';
+import '../../../core/sync/progress_sync_policy.dart';
 import '../../dictionary/data/firebase_word_bank_sync.dart';
 import '../../library/data/sqlite_material_repository.dart';
 import '../../progress/data/progress_repository.dart';
@@ -58,7 +59,9 @@ final class FirebaseSyncRuntime {
     required this.progress,
     required this.progressTransport,
     required this.progressCoordinator,
-  }) : scopeId = scopeId ?? uid;
+    DateTime Function()? clock,
+  }) : scopeId = scopeId ?? uid,
+       _clock = clock ?? DateTime.now;
 
   final String uid;
   final String scopeId;
@@ -74,6 +77,7 @@ final class FirebaseSyncRuntime {
   final FirebaseProgressSnapshotTransport? progressSnapshotTransport;
   final bool useIncrementalSync;
   final Duration reconciliationInterval;
+  final DateTime Function() _clock;
   final Future<bool> Function(DateTime now) hasDueMedia;
   Future<SyncRunResult>? _mediaPass;
   Future<List<CloudMaterialMetadata>>? _catalogPass;
@@ -172,6 +176,7 @@ final class FirebaseSyncRuntime {
   bool _learningUnavailable = false;
   DateTime? _lastProgressRemoteSyncAt;
   Future<SyncRunResult>? _progressSyncPass;
+  bool _forceProgressSyncQueued = false;
   SyncPhase mediaResultPhase = SyncPhase.media;
   String? mediaIssueCode;
   String? _learningErrorCode;
@@ -302,6 +307,12 @@ final class FirebaseSyncRuntime {
       final importer = progress as SparseProgressSnapshotImporter;
       metrics.progressSnapshotFetches = 1;
       final snapshot = await transport.fetch(uid);
+      FirebaseSyncLog.progressEvent(
+        'progress_pull',
+        reason: 'sparse_snapshot',
+        count: snapshot.entries.length,
+        revision: snapshot.revision,
+      );
       await _checkConsent();
       if (snapshot.epoch != remote.epoch ||
           snapshot.revision != remote.progressRevision) {
@@ -314,7 +325,7 @@ final class FirebaseSyncRuntime {
         projectId: transport.documents.endpoint.project,
         epoch: remote.epoch,
         snapshot: snapshot,
-        nowMs: DateTime.now().millisecondsSinceEpoch,
+        nowMs: _clock().millisecondsSinceEpoch,
       );
       local = (await syncV2Store!.read())!;
     }
@@ -1011,6 +1022,12 @@ final class FirebaseSyncRuntime {
     if (source == null) return;
     await _checkConsent();
     final progressSnapshot = await source.canonical(uid, materialId);
+    FirebaseSyncLog.progressEvent(
+      'progress_pull',
+      reason: 'material_open',
+      count: progressSnapshot == null ? 0 : 1,
+      revision: progressSnapshot?.revision,
+    );
     await _checkConsent();
     if (progressSnapshot != null) {
       final checkpoint = isReadOnly
@@ -1030,7 +1047,7 @@ final class FirebaseSyncRuntime {
       await progress.mergeRemoteCanonical(
         checkpoint: checkpoint,
         revision: progressSnapshot.revision,
-        nowMs: DateTime.now().millisecondsSinceEpoch,
+        nowMs: _clock().millisecondsSinceEpoch,
       );
     }
   }
@@ -1155,20 +1172,33 @@ final class FirebaseSyncRuntime {
   /// Called by the background loop even when there are no media operations.
   Future<SyncRunResult> syncProgress({bool force = false}) {
     if (isReadOnly) return Future.value(SyncRunResult.idle);
-    return _progressSyncPass ??= _runProgressSync(force: force)
-        .whenComplete(() {
-          _progressSyncPass = null;
-        });
+    final active = _progressSyncPass;
+    if (active != null) {
+      if (force) _forceProgressSyncQueued = true;
+      return active;
+    }
+    final pass = _runProgressSyncSeries(force: force);
+    _progressSyncPass = pass.whenComplete(() {
+      _progressSyncPass = null;
+    });
+    return _progressSyncPass!;
+  }
+
+  Future<SyncRunResult> _runProgressSyncSeries({required bool force}) async {
+    var result = await _runProgressSync(force: force);
+    while (_forceProgressSyncQueued) {
+      _forceProgressSyncQueued = false;
+      result = await _runProgressSync(force: true);
+    }
+    return result;
   }
 
   Future<SyncRunResult> _runProgressSync({required bool force}) async {
     final runner = progressCoordinator;
     if (runner == null) return SyncRunResult.idle;
-    final now = DateTime.now().toUtc();
+    final now = _clock().toUtc();
     final last = _lastProgressRemoteSyncAt;
-    if (!force &&
-        last != null &&
-        now.difference(last) < const Duration(seconds: 120)) {
+    if (!force && !ProgressSyncPolicy.cloudCheckpointDue(last, now)) {
       return SyncRunResult.idle;
     }
     var committed = false;
@@ -1178,21 +1208,21 @@ final class FirebaseSyncRuntime {
           committed = true;
           continue;
         case ProgressSyncRunResult.idle:
-          if (committed) _lastProgressRemoteSyncAt = DateTime.now().toUtc();
+          if (committed) _lastProgressRemoteSyncAt = _clock().toUtc();
           return committed ? SyncRunResult.uploaded : SyncRunResult.idle;
         case ProgressSyncRunResult.waitingForConsent:
           return SyncRunResult.waitingForConsent;
         case ProgressSyncRunResult.waitingForAuthentication:
           return SyncRunResult.waitingForAuthentication;
         case ProgressSyncRunResult.retryScheduled:
-          _lastProgressRemoteSyncAt = DateTime.now().toUtc();
+          _lastProgressRemoteSyncAt = _clock().toUtc();
           return SyncRunResult.retryScheduled;
         case ProgressSyncRunResult.needsAttention:
-          _lastProgressRemoteSyncAt = DateTime.now().toUtc();
+          _lastProgressRemoteSyncAt = _clock().toUtc();
           return SyncRunResult.needsAttention;
       }
     }
-    if (committed) _lastProgressRemoteSyncAt = DateTime.now().toUtc();
+    if (committed) _lastProgressRemoteSyncAt = _clock().toUtc();
     return SyncRunResult.uploaded;
   }
 }

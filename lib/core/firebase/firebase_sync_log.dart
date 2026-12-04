@@ -68,6 +68,26 @@ final class FirebaseSyncLog {
     );
   }
 
+  static void progressEvent(
+    String name, {
+    String? reason,
+    int? positionMs,
+    int? count,
+    int? revision,
+  }) {
+    if (!kDebugMode) return;
+    final safeName = _safeDiagnosticToken(name);
+    final safeReason = reason == null ? null : _safeDiagnosticToken(reason);
+    debugPrint(
+      'ELP_SYNC_PROGRESS run=${runId ?? "unscoped"} trigger=$trigger '
+      'event=$safeName'
+      '${safeReason == null ? "" : " reason=$safeReason"}'
+      '${positionMs == null ? "" : " positionMs=$positionMs"}'
+      '${count == null ? "" : " count=$count"}'
+      '${revision == null ? "" : " revision=$revision"}',
+    );
+  }
+
   static Future<T> run<T>(String source, Future<T> Function() action) async {
     final id = const Uuid().v4().substring(0, 8);
     final trigger = _knownTriggers.contains(source) ? source : 'other';
@@ -189,6 +209,9 @@ final class FirebaseSyncLog {
     }
   }
 }
+
+String? _safeDiagnosticToken(String value) =>
+    RegExp(r'^[a-z0-9_]{1,48}$').hasMatch(value) ? value : 'other';
 
 final class FirebaseHttpTrace {
   FirebaseHttpTrace({

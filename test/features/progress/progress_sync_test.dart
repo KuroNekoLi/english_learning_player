@@ -7,6 +7,7 @@ import 'package:english_learning_player/core/db/account_scope.dart';
 import 'package:english_learning_player/core/db/local_database.dart';
 import 'package:english_learning_player/core/files/app_media_store.dart';
 import 'package:english_learning_player/core/sync/progress_policy.dart';
+import 'package:english_learning_player/core/sync/progress_sync_policy.dart';
 import 'package:english_learning_player/core/sync/sync_contracts.dart';
 import 'package:english_learning_player/features/library/data/sqlite_material_repository.dart';
 import 'package:english_learning_player/features/library/domain/audio_import_source.dart';
@@ -124,6 +125,95 @@ void main() {
       expect(
         rows.single.read<String>('payload_json'),
         contains('"sequence":2'),
+      );
+    },
+  );
+
+  test('unchanged position and state do not advance sequence or write again', () async {
+    final first = await progress.recordCheckpoint(
+      stream: stream(),
+      positionMs: 15000,
+      state: CheckpointState.playing,
+      nowMs: now.millisecondsSinceEpoch,
+    );
+    final firstRows = await database
+        .customSelect(
+          "SELECT payload_json FROM sync_outbox WHERE entity_type = 'progress'",
+        )
+        .get();
+
+    final repeated = await progress.recordCheckpoint(
+      stream: stream(),
+      positionMs: 15000,
+      state: CheckpointState.playing,
+      nowMs: now.add(const Duration(seconds: 15)).millisecondsSinceEpoch,
+    );
+
+    final nextSequence = await database
+        .customSelect(
+          '''SELECT next_sequence FROM progress_stream_state
+             WHERE owner_id = ? AND material_id = ? AND device_id = ? AND session_id = ?''',
+          variables: [
+            Variable.withString(scope.ownerId),
+            Variable.withString(materialId),
+            const Variable<String>('mac'),
+            const Variable<String>('session-1'),
+          ],
+        )
+        .getSingle();
+    final rows = await database
+        .customSelect(
+          "SELECT payload_json FROM sync_outbox WHERE entity_type = 'progress'",
+        )
+        .get();
+    expect(repeated.sequence, first.sequence);
+    expect(nextSequence.read<int>('next_sequence'), 2);
+    expect(rows, hasLength(1));
+    expect(
+      rows.single.read<String>('payload_json'),
+      firstRows.single.read<String>('payload_json'),
+    );
+  });
+
+  test(
+    'a previously attempted operation keeps its payload and operation id',
+    () async {
+      await progress.recordCheckpoint(
+        stream: stream(),
+        positionMs: 15000,
+        state: CheckpointState.playing,
+        nowMs: now.millisecondsSinceEpoch,
+      );
+      final claimed = await progress.claimNext(now);
+      expect(claimed, isNotNull);
+      await progress.defer(
+        opId: claimed!.opId,
+        code: 'network_error',
+        retryable: true,
+        now: now,
+        retryAt: now.add(const Duration(seconds: 1)),
+      );
+      await progress.recordCheckpoint(
+        stream: stream(),
+        positionMs: 30000,
+        state: CheckpointState.playing,
+        nowMs: now.add(const Duration(seconds: 15)).millisecondsSinceEpoch,
+      );
+
+      final rows = await database.customSelect(
+        '''SELECT op_id, payload_json, attempts FROM sync_outbox
+             WHERE entity_type = 'progress' ORDER BY created_at_ms, op_id''',
+      ).get();
+      expect(rows, hasLength(2));
+      expect(rows.first.read<String>('op_id'), claimed.opId);
+      expect(rows.first.read<int>('attempts'), 1);
+      expect(
+        rows.first.read<String>('payload_json'),
+        contains('"positionMs":15000'),
+      );
+      expect(
+        rows.last.read<String>('payload_json'),
+        contains('"positionMs":30000'),
       );
     },
   );
@@ -684,6 +774,7 @@ void main() {
   });
 
   test('a receipt naming another owner or material is never merged', () async {
+    var localPosition = 3000;
     for (final remoteStream in [
       (
         ownerId: 'other',
@@ -700,7 +791,7 @@ void main() {
     ]) {
       await progress.recordCheckpoint(
         stream: stream(),
-        positionMs: 3000,
+        positionMs: localPosition,
         state: CheckpointState.paused,
         nowMs: now.millisecondsSinceEpoch,
       );
@@ -728,6 +819,7 @@ void main() {
         random: () => 0.5,
       );
       expect(await runner.runOne(), ProgressSyncRunResult.needsAttention);
+      localPosition += 100;
     }
     expect(await progress.canonical(materialId), isNull);
     expect(await progress.unresolvedCandidates(materialId), isEmpty);
@@ -1013,6 +1105,20 @@ void main() {
       );
     },
   );
+
+  test('progress policy permits 30 periodic uploads in a fake hour', () {
+    var clock = now;
+    var lastCloudSync = clock;
+    var uploads = 0;
+    for (var elapsed = 15; elapsed <= 3600; elapsed += 15) {
+      clock = now.add(Duration(seconds: elapsed));
+      if (ProgressSyncPolicy.cloudCheckpointDue(lastCloudSync, clock)) {
+        uploads++;
+        lastCloudSync = clock;
+      }
+    }
+    expect(uploads, 30);
+  });
 }
 
 Future<String> _importMaterial(

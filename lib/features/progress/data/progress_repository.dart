@@ -26,6 +26,7 @@ abstract interface class ProgressRepository {
     required int positionMs,
     required CheckpointState state,
     required int nowMs,
+    String reason = 'checkpoint',
   });
 
   Future<CanonicalProgress?> canonical(String materialId);

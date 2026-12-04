@@ -329,6 +329,8 @@ final class PlayerViewModel extends Notifier<PlayerViewState> {
           onPlayback: _updatePlayback,
           onPriorityCheckpoint: () =>
               _flushProgressToCloud(scope.ownerId, scope.cloudUid),
+          onPeriodicProgressSync: () =>
+              _flushProgressToCloud(scope.ownerId, scope.cloudUid, force: true),
         ),
       );
       if (!_isCurrent(generation)) return;
@@ -790,7 +792,11 @@ final class PlayerViewModel extends Notifier<PlayerViewState> {
     final playback = state.playback;
     if (!state.isReady || playback == null) return;
     if (playback.playing) {
-      await _runAudioCommand(_audioEngine.pause, persistProgress: true);
+      await _runAudioCommand(
+        _audioEngine.pause,
+        persistProgress: true,
+        progressReason: 'pause',
+      );
     } else {
       await _runAudioCommand(_audioEngine.play);
     }
@@ -806,6 +812,7 @@ final class PlayerViewModel extends Notifier<PlayerViewState> {
     await _runAudioCommand(
       () => _audioEngine.seekTo(Duration(milliseconds: positionMs)),
       persistProgress: true,
+      progressReason: 'seek',
       preserveContextualPause: preserveContextualPause,
     );
   }
@@ -944,6 +951,14 @@ final class PlayerViewModel extends Notifier<PlayerViewState> {
         onPriorityCheckpoint: () {
           final scope = ref.read(accountScopeProvider);
           return _flushProgressToCloud(scope.ownerId, scope.cloudUid);
+        },
+        onPeriodicProgressSync: () {
+          final scope = ref.read(accountScopeProvider);
+          return _flushProgressToCloud(
+            scope.ownerId,
+            scope.cloudUid,
+            force: true,
+          );
         },
       );
       if (!_isCurrent(resume.generation)) return;
@@ -1361,6 +1376,7 @@ final class PlayerViewModel extends Notifier<PlayerViewState> {
   Future<void> _runAudioCommand(
     Future<void> Function() command, {
     bool persistProgress = false,
+    String progressReason = 'seek',
     bool preserveContextualPause = false,
   }) async {
     if (!preserveContextualPause) cancelContextualPause();
@@ -1373,7 +1389,10 @@ final class PlayerViewModel extends Notifier<PlayerViewState> {
       if (!_isCurrent(generation)) return;
       state = state.copyWith(playback: _audioEngine.snapshot, clearError: true);
       if (persistProgress) {
-        await _resources.savePosition(_audioEngine.snapshot);
+        await _resources.savePosition(
+          _audioEngine.snapshot,
+          reason: progressReason,
+        );
       }
     } catch (_) {
       if (_isCurrent(generation)) {
@@ -1382,7 +1401,11 @@ final class PlayerViewModel extends Notifier<PlayerViewState> {
     }
   }
 
-  Future<void> _flushProgressToCloud(String ownerId, String cloudUid) async {
+  Future<void> _flushProgressToCloud(
+    String ownerId,
+    String cloudUid, {
+    bool force = true,
+  }) async {
     if (!ref.mounted) return;
     try {
       final runtime = await ref.read(firebaseSyncRuntimeProvider.future);
@@ -1392,7 +1415,7 @@ final class PlayerViewModel extends Notifier<PlayerViewState> {
           runtime.uid != cloudUid) {
         return;
       }
-      await runtime.syncProgress(force: true);
+      await runtime.syncProgress(force: force);
     } catch (_) {
       // The durable local progress outbox remains queued for the next poll.
     }

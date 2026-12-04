@@ -201,10 +201,13 @@ exports.syncProgress = onCall({
         if (selected && choice && revision === resolution.observedCanonicalRevision &&
             choice.positionMs === checkpoint.positionMs && choice.state === checkpoint.state) {
           tx.delete(candidate);
-          result = accept();
+          result = acceptIfChanged();
         } else {
           result = { ...result, status: 'conflict', candidateId };
         }
+      } else if (current?.checkpoint?.positionMs === checkpoint.positionMs &&
+          current?.checkpoint?.state === checkpoint.state) {
+        result = unchangedCanonical();
       } else if (checkpoint.baseRevision === revision) {
         result = accept();
       } else {
@@ -219,6 +222,24 @@ exports.syncProgress = onCall({
       const canonicalRevision = revision + 1;
       tx.set(canonical, { revision: canonicalRevision, checkpoint, updatedAt: FieldValue.serverTimestamp() });
       return { status: 'accepted', canonicalRevision, canonicalCheckpoint: checkpoint };
+    }
+
+    function acceptIfChanged() {
+      return current?.checkpoint?.positionMs === checkpoint.positionMs &&
+          current?.checkpoint?.state === checkpoint.state
+        ? unchangedCanonical()
+        : accept();
+    }
+
+    function unchangedCanonical() {
+      // Progress is state synchronization: identical checkpoints advance the
+      // stream receipt but must not rewrite canonical progress, journal, or
+      // the sparse snapshot projection.
+      return {
+        status: 'accepted',
+        canonicalRevision: revision,
+        canonicalCheckpoint: current.checkpoint,
+      };
     }
   });
 });

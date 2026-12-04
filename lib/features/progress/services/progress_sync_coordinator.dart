@@ -1,4 +1,5 @@
 import '../../../core/db/account_scope.dart';
+import '../../../core/firebase/firebase_sync_log.dart';
 import '../../../core/sync/sync_contracts.dart';
 import '../../../core/sync/progress_policy.dart';
 import '../data/progress_repository.dart';
@@ -67,6 +68,11 @@ final class ProgressSyncCoordinator {
       return ProgressSyncRunResult.waitingForAuthentication;
     }
     try {
+      FirebaseSyncLog.progressEvent(
+        'cloud_checkpoint',
+        reason: 'outbox_upload',
+        positionMs: operation.checkpoint.positionMs,
+      );
       final result = await _transport.commit(
         uid: identity.uid,
         opId: operation.opId,
@@ -88,6 +94,22 @@ final class ProgressSyncCoordinator {
         result: result,
         nowMs: _clock().toUtc().millisecondsSinceEpoch,
       );
+      if (result.status == ProgressCommitStatus.conflict ||
+          result.status == ProgressCommitStatus.ignoredStale) {
+        FirebaseSyncLog.progressEvent(
+          'progress_conflict',
+          reason: result.status.name,
+          positionMs: operation.checkpoint.positionMs,
+          revision: result.canonicalRevision,
+        );
+      } else {
+        FirebaseSyncLog.progressEvent(
+          'cloud_commit',
+          reason: 'accepted',
+          positionMs: operation.checkpoint.positionMs,
+          revision: result.canonicalRevision,
+        );
+      }
       return ProgressSyncRunResult.committed;
     } on SyncFailure catch (failure) {
       if (failure.kind == SyncFailureKind.unauthenticated ||

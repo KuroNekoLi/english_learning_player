@@ -18,6 +18,7 @@ final class FakeProgressRepository implements ProgressRepository {
     required int positionMs,
     required CheckpointState state,
     required int nowMs,
+    String reason = 'checkpoint',
   }) async {
     final checkpoint = ProgressCheckpoint(
       stream: stream,

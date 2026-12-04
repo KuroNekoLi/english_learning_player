@@ -2,13 +2,20 @@
 
 狀態：WP-33.11–33.16 的 snapshot bootstrap、Sync State gate、sparse progress 與 direct delta 已接入 Flutter Runtime；本機測試和四平台建置已完成，整體最終驗收仍未達成。Client `ELP_ACCOUNT_SNAPSHOT_SYNC_ENABLED` 預設開啟；server `ELP_ACCOUNT_SNAPSHOT_ENABLED` 與 `ELP_PROGRESS_SNAPSHOT_ENABLED` 預設關閉，且尚未安全 backfill/驗證 Ready projector。因此目前新 client 遇到未 Ready 的 Snapshot 會帶 backoff 等待，不會退回舊版昂貴 full sync。部署 readiness、Emulator 成功路徑、大型帳號和真機驗證仍是發布阻擋項。本文件集把已觀察證據、量測數據、決策及未驗證條件分開記錄。
 
+## WP-33.17 Playback Progress Synchronization Optimization
+
+- Progress cadence, Outbox coalescing, priority flush, sparse pull and progress diagnostics: see [WP-33.17](WP-33.17.md).
+- Local 15-second persistence and foreground 120-second progress-only uploads are event-driven; OS suspension can delay only the cloud attempt, not local durability.
+- Identical canonical position/state does not rewrite canonical Firestore progress, so it does not fan out a journal or snapshot projection event.
+- Current validation and limitations are recorded in [TEST_REPORT.md](TEST_REPORT.md).
+
 ## Phase 2 Runtime/Backfill follow-up (2026-12-04)
 
 - 本機 Rules 現在允許同帳號 Owner／指定 Reader 讀取 catalog/progress Snapshot、Sync State 與必要 Journal；Receipts 和其他帳號仍不可讀，Client 無法寫入後端投影或 revision。正式 Rules 尚未部署。
 - 已確認先前 Progress callable 的 HTTP 400 對應 `FAILED_PRECONDITION: Publish the material first.`；該檢查會額外讀 Material 並阻擋孤立 Progress。已移除 Material 讀取/存在性限制；Firestore Emulator 上未發布教材 Progress 可成功提交，且不建立 Catalog Material。
 - 增加可重跑 Backfill tool：集合群組讀取 subtitle/Learning current manifests，僅寫 Snapshot、Sparse Progress Snapshot、Sync State；high-water 沿用 Journal 游標，不生成沒有 Journal event 的合成序號。執行需明確確認寫入暫停與 projector queue 已排空。Emulator 測試覆蓋原子 Ready 發布及重跑。
 - 根據一次性帳號 metadata 盤點所做的 Snapshot 離線序列化估算約 456 KB，低於 700 KiB 安全線；來源路徑對應仍需在正式 Backfill 執行時逐筆驗證。本階段保留 Firestore 單文件：它比 Storage 物件加 Firestore high-water 的雙發布流程簡單，且 Projector 可在同一 Firestore transaction 更新 Snapshot、Journal、Sync State。超過安全線時 Backfill 會停止；大型帳號 Storage fallback 尚未實作。
-- WP-33.17 follow-up：本機 15 秒 recorder 保留；同 stream queued progress 合併到最新 checkpoint；背景 remote progress 最短間隔 120 秒，手動同步、pause/seek、切教材會強制 flush。Preview 暫停 recorder；Runtime integration test 覆蓋 throttle 與 force bypass。
+- WP-33.17 follow-up：播放進度改由 `ProgressSyncPolicy` 管理本機 15 秒保存、前景 120 秒 progress-only flush 與 seek debounce。pause/switch/completion/lifecycle 走 priority flush；同 position/state 不重寫 SQLite；未送 Outbox 合併，已嘗試操作保留 opId/hash，收到 receipt 後重設同 stream 後續未送 payload 的 base revision。Preview 暫停正式進度。細節及當前驗收見 [WP-33.17](WP-33.17.md)。
 - 本輪只做本機與 Emulator，未修改正式 Firebase Rules/Functions/資料，亦未執行現有帳號 Backfill。結果與未完成驗收見 [TEST_REPORT.md](TEST_REPORT.md) 與 [PROGRESS_HANDOFF.md](PROGRESS_HANDOFF.md)。
 
 ## 文件索引
@@ -28,6 +35,7 @@
 - [WP-33.10.md](WP-33.10.md)：正式監控後的 Firestore 成本最佳化範圍、修正與限制。
 - [WP-33.11.md](WP-33.11.md)：iPhone X Read Amplification 原始 Log 基線、HTTP 404 解讀、分類缺口及稽核結果。
 - [WP-33.12.md](WP-33.12.md)：Account Catalog Snapshot schema、來源檔名相容性與合成尺寸 benchmark。
+- [WP-33.17.md](WP-33.17.md)：播放進度本機/雲端節流、Outbox 合併與診斷驗收。
 - [WP-33.13.md](WP-33.13.md)：transactional Catalog Projector/Journal V2 reducer 與 readiness gate；safe backfill 和大目錄 Storage publication 未完成。
 - [WP-33.14.md](WP-33.14.md)：Flutter Snapshot bootstrap 正式 DI/runtime 接線及 SQLite atomic apply；Ready Emulator path 待驗。
 - [WP-33.15.md](WP-33.15.md)：Sync State gate、sparse progress、direct payload delta 與 lazy hydration Runtime 接線；完整 Emulator scenarios 待驗。

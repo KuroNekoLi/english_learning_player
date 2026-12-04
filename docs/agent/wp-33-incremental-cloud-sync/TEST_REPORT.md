@@ -2,6 +2,15 @@
 
 日期：2026-12-04（Asia/Taipei）
 
+## WP-33.17 — Playback Progress Optimization
+
+- Focused `progress_sync_test.dart`, `firebase_sync_delta_runtime_test.dart`, and `player_progress_scheduler_test.dart`: **37 passed**.
+- `npm run test:firebase`: **passed** using demo Auth/Firestore/Storage/Functions Emulators. New callable test accepts progress before Material publication without creating a Material; repeating the same position/state keeps canonical revision and Firestore update time unchanged.
+- `flutter analyze --no-pub`: **0 issues**. `dart format --output=none --set-exit-if-changed .`: **396 files, 0 changed**. `node --check firebase-functions/index.cjs`, `node --check test/firebase/progress_sync_emulator.test.cjs`, and `git diff --check`: passed.
+- Fake-clock policy check allowed **30** 120-second periodic windows across one simulated hour. Runtime tests verify the 120-second boundary and forced bypass; this measures client policy, not billed Firestore reads.
+- macOS Debug App built and launched against the demo Emulator; no sign-in or progress sync was performed on that running App.
+- Production deployment/data writes, iPhone installation, two-device resume, OS-suspended delivery and production read-cost measurement remain unverified.
+
 ## Baseline
 
 - `flutter test --no-pub --reporter expanded`: 612 passed、5 skipped、0 failed；已在 WP-33 harness 加入後重跑完成。

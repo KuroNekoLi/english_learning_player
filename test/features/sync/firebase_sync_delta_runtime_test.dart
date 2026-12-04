@@ -267,6 +267,7 @@ void main() {
       progress: localProgress,
       progressTransport: null,
       progressCoordinator: coordinator,
+      clock: () => syncClock,
     );
     final time = DateTime.utc(2026, 12, 4).millisecondsSinceEpoch;
     final stream = (
@@ -297,6 +298,19 @@ void main() {
       SyncRunResult.uploaded,
     );
     expect(remote.calls, 2);
+
+    syncClock = syncClock.add(const Duration(seconds: 119));
+    await localProgress.recordCheckpoint(
+      stream: stream,
+      positionMs: 45000,
+      state: CheckpointState.playing,
+      nowMs: syncClock.millisecondsSinceEpoch,
+    );
+    expect(await progressRuntime.syncProgress(), SyncRunResult.idle);
+    expect(remote.calls, 2);
+    syncClock = syncClock.add(const Duration(seconds: 1));
+    expect(await progressRuntime.syncProgress(), SyncRunResult.uploaded);
+    expect(remote.calls, 3);
   });
 
   test(

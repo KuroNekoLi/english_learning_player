@@ -4,6 +4,7 @@ import 'package:uuid/uuid.dart';
 
 import '../../../core/audio/audio_engine.dart';
 import '../../../core/sync/progress_policy.dart';
+import '../../../core/sync/progress_sync_policy.dart';
 import '../../learning/domain/learning_session.dart';
 import '../../library/material_repository.dart';
 import '../../progress/data/progress_repository.dart';
@@ -17,6 +18,12 @@ final class PlayerSessionResources {
   PlaybackProgressRecorder? _progress;
   StreamSubscription<PlaybackSnapshot>? _playbackSubscription;
   StreamSubscription<LearningSessionState>? _learningSubscription;
+  Future<void> Function()? _onPriorityCheckpoint;
+  Future<void> Function()? _onPeriodicProgressSync;
+  DateTime Function() _clock = DateTime.now;
+  DateTime? _lastPeriodicProgressSyncAt;
+  bool _periodicProgressSyncInFlight = false;
+  Timer? _prioritySeekTimer;
 
   void attachLearning(
     LearningSession session,
@@ -33,9 +40,13 @@ final class PlayerSessionResources {
     required bool Function() isCurrent,
     required void Function(PlaybackSnapshot) onPlayback,
     Future<void> Function()? onPriorityCheckpoint,
+    Future<void> Function()? onPeriodicProgressSync,
+    DateTime Function()? clock,
   }) async {
     final deviceId = await repository.deviceId();
     if (!isCurrent()) return;
+    _clock = clock ?? DateTime.now;
+    _lastPeriodicProgressSyncAt = _clock().toUtc();
     final recorder = _progress = PlaybackProgressRecorder(
       repository: repository,
       stream: (
@@ -44,35 +55,64 @@ final class PlayerSessionResources {
         deviceId: deviceId,
         sessionId: const Uuid().v4(),
       ),
-      clock: DateTime.now,
+      clock: _clock,
     );
     _onPriorityCheckpoint = onPriorityCheckpoint;
+    _onPeriodicProgressSync = onPeriodicProgressSync;
     _playbackSubscription = audio.snapshots.listen((snapshot) {
       if (!isCurrent() || previewSuspended) return;
-      unawaited(
-        recorder
-            .onPlaybackSnapshot(
-              positionMs: snapshot.positionMs,
-              playing: snapshot.playing,
-            )
-            .catchError((Object _) {}),
-      );
+      unawaited(_recordSnapshot(recorder, snapshot));
       onPlayback(snapshot);
     });
   }
 
-  Future<void> savePosition(PlaybackSnapshot snapshot) async {
+  Future<void> _recordSnapshot(
+    PlaybackProgressRecorder recorder,
+    PlaybackSnapshot snapshot,
+  ) async {
+    try {
+      await recorder.onPlaybackSnapshot(
+        positionMs: snapshot.positionMs,
+        playing: snapshot.playing,
+        completed: snapshot.processingState == AudioProcessingState.completed,
+      );
+    } catch (_) {
+      return;
+    }
+    if (previewSuspended) return;
+    if (snapshot.processingState == AudioProcessingState.completed) {
+      _flushPriorityCheckpoint();
+      return;
+    }
+    if (!snapshot.playing) return;
+    final now = _clock().toUtc();
+    if (!ProgressSyncPolicy.cloudCheckpointDue(
+      _lastPeriodicProgressSyncAt,
+      now,
+    )) {
+      return;
+    }
+    _lastPeriodicProgressSyncAt = now;
+    _flushPeriodicProgressSync();
+  }
+
+  Future<void> savePosition(
+    PlaybackSnapshot snapshot, {
+    String reason = 'seek',
+  }) async {
     if (previewSuspended) return;
     await _progress?.onSeekCompleted(
       snapshot.positionMs,
       playing: snapshot.playing,
+      reason: reason,
     );
-    _flushPriorityCheckpoint();
+    _flushPriorityCheckpoint(debounce: reason == 'seek');
   }
 
   Future<void> onLifecycleExit(PlaybackSnapshot snapshot) async {
     if (previewSuspended) return;
     await _progress?.onLifecycleExit(positionMs: snapshot.positionMs);
+    _flushPriorityCheckpoint();
   }
 
   Future<void> close(CheckpointState finalState) {
@@ -80,6 +120,8 @@ final class PlayerSessionResources {
     final snapshots = _playbackSubscription;
     _progress = null;
     _playbackSubscription = null;
+    _prioritySeekTimer?.cancel();
+    _prioritySeekTimer = null;
     final releaseLearning = closeLearning();
     final previous = _closeTail;
     final current = Future.wait<void>([
@@ -88,6 +130,7 @@ final class PlayerSessionResources {
       () async {
         await snapshots?.cancel();
         await recorder?.dispose(finalState: finalState);
+        _onPeriodicProgressSync = null;
         await _onPriorityCheckpoint?.call();
       }(),
     ]).then<void>((_) {});
@@ -117,11 +160,30 @@ final class PlayerSessionResources {
     await session?.dispose();
   }
 
-  Future<void> Function()? _onPriorityCheckpoint;
-
-  void _flushPriorityCheckpoint() {
+  void _flushPriorityCheckpoint({bool debounce = false}) {
     final callback = _onPriorityCheckpoint;
     if (callback == null) return;
+    if (debounce) {
+      _prioritySeekTimer?.cancel();
+      _prioritySeekTimer = Timer(ProgressSyncPolicy.prioritySeekDebounce, () {
+        _prioritySeekTimer = null;
+        unawaited(callback().catchError((Object _) {}));
+      });
+      return;
+    }
+    _prioritySeekTimer?.cancel();
+    _prioritySeekTimer = null;
     unawaited(callback().catchError((Object _) {}));
+  }
+
+  void _flushPeriodicProgressSync() {
+    final callback = _onPeriodicProgressSync;
+    if (callback == null || _periodicProgressSyncInFlight) return;
+    _periodicProgressSyncInFlight = true;
+    unawaited(
+      callback()
+          .catchError((Object _) {})
+          .whenComplete(() => _periodicProgressSyncInFlight = false),
+    );
   }
 }
