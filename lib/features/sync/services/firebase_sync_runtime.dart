@@ -245,6 +245,56 @@ final class FirebaseSyncRuntime {
       ),
   ];
 
+  List<SyncDeltaScope> _catalogDeltaScopes() => [
+    for (final scope in _deltaScopes())
+      if (scope.entityScope != 'wordBank' &&
+          scope.entityScope != 'wordContexts')
+        scope,
+  ];
+
+  List<SyncDeltaScope> _wordBankDeltaScopes() => [
+    for (final scope in _deltaScopes())
+      if (scope.entityScope == 'wordBank' ||
+          scope.entityScope == 'wordContexts')
+        scope,
+  ];
+
+  /// Word bank collections need a full pull only for bootstrap and the
+  /// existing low-frequency reconciliation interval. Ordinary catalog polls
+  /// consume targeted journal documents instead.
+  Future<bool> requiresWordBankFullRefresh() async {
+    final store = deltaStore;
+    if (!useIncrementalSync || store == null) return true;
+    final scopes = _wordBankDeltaScopes();
+    for (final scope in scopes) {
+      if (!await store.isInitialized(scope)) return true;
+    }
+    return store.reconciliationDue(
+      scopes,
+      nowMs: DateTime.now().millisecondsSinceEpoch,
+      intervalMs: reconciliationInterval.inMilliseconds,
+    );
+  }
+
+  /// Commits a successful word bank baseline independently from the catalog
+  /// baseline, so a transient word bank failure cannot reset catalog sync.
+  Future<void> markWordBankFullRefreshSuccessful() async {
+    final store = deltaStore;
+    if (!useIncrementalSync || store == null) return;
+    final now = DateTime.now().millisecondsSinceEpoch;
+    for (final scope in _wordBankDeltaScopes()) {
+      if (await store.isInitialized(scope)) {
+        await store.markReconciled([scope], reconciledAtMs: now);
+      } else {
+        await store.initializeScope(
+          scope,
+          highWater: null,
+          initializedAtMs: now,
+        );
+      }
+    }
+  }
+
   Future<List<CloudMaterialMetadata>> _refreshIncremental(
     void Function()? onCatalog,
     void Function(int done, int total)? onHydration,
@@ -254,8 +304,9 @@ final class FirebaseSyncRuntime {
     final store = deltaStore!;
     await _checkConsent();
     final scopes = _deltaScopes();
+    final catalogScopes = _catalogDeltaScopes();
     final uninitialized = <SyncDeltaScope>[];
-    for (final scope in scopes) {
+    for (final scope in catalogScopes) {
       if (!await store.isInitialized(scope)) uninitialized.add(scope);
     }
     if (uninitialized.isNotEmpty) {
@@ -263,7 +314,7 @@ final class FirebaseSyncRuntime {
       final catalog = await _refresh(onCatalog, onHydration, metrics);
       if (!_learningUnavailable && allowReconciliation) {
         final now = DateTime.now().millisecondsSinceEpoch;
-        for (final scope in scopes) {
+        for (final scope in uninitialized) {
           await store.initializeScope(
             scope,
             // Start from the beginning of the journal after the full sync.
@@ -280,7 +331,7 @@ final class FirebaseSyncRuntime {
     final nowMs = DateTime.now().millisecondsSinceEpoch;
     if (allowReconciliation &&
         await store.reconciliationDue(
-          scopes,
+          catalogScopes,
           nowMs: nowMs,
           intervalMs: reconciliationInterval.inMilliseconds,
         )) {
@@ -288,7 +339,7 @@ final class FirebaseSyncRuntime {
       final catalog = await _refresh(onCatalog, onHydration, metrics);
       if (!_learningUnavailable) {
         await store.markReconciled(
-          scopes,
+          catalogScopes,
           reconciledAtMs: DateTime.now().millisecondsSinceEpoch,
         );
       }
@@ -311,6 +362,7 @@ final class FirebaseSyncRuntime {
         >{};
     onHydration?.call(0, 0);
     for (final scope in scopes) {
+      if (!await store.isInitialized(scope)) continue;
       while (true) {
         final cursor = await store.readCursor(scope);
         metrics.cursorBefore ??= cursor?.createdAt;
@@ -372,7 +424,7 @@ final class FirebaseSyncRuntime {
       'learning' ||
       'progress' => '${event.entityScope}:$id',
       'standaloneSubtitles' || 'library' => event.entityScope,
-      'wordBank' || 'wordContexts' => 'wordBank',
+      'wordBank' || 'wordContexts' => '${event.entityScope}:${event.entityId}',
       _ => '${event.entityScope}:${event.entityId}',
     };
   }
@@ -455,12 +507,16 @@ final class FirebaseSyncRuntime {
       case 'wordBank':
       case 'wordContexts':
         final source = wordBank;
-        if (source == null || !await source.run(refresh: true)) {
+        if (source == null) {
           throw const SyncFailure(
             SyncFailureKind.transient,
             'word_bank_sync_unavailable',
           );
         }
+        await source.syncDeltaEvent(
+          entityScope: event.entityScope,
+          entityId: event.entityId,
+        );
         break;
       default:
         throw const SyncFailure(

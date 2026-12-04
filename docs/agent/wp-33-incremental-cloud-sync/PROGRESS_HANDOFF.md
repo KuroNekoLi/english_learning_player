@@ -15,6 +15,7 @@ WP-33 incremental sync is implemented; Firestore Rules and eight journal Functio
 - WP-33.7 Debug-only aggregate `ELP_SYNC` trace has safe IDs and excludes account/entity/payload data. Full transport/Storage/cache/SQLite/playback instrumentation remains incomplete.
 - WP-33.8 Full Flutter suite/build and Emulator validation recorded in `TEST_REPORT.md`. Isolated Runtime Fake now measures no-change at 100–10,000 (3 runs each: fixed 8 journal queries, 0 events, 0 SQLite row changes); it also covers one material create and cursor-safe failed hydration. Other event workloads and Emulator cost proxies remain open.
 - WP-33.9 Migration/rollback plan, v26→v27 migration and 24-hour persistent reconciliation implemented. Backend deployment is complete; readiness for broad client release still depends on additional delta entity/pagination evidence and manual device checks.
+- WP-33.10 removes full `wordBank`/`wordContexts` listing from ordinary delta catalog polls, hydrates journal events by document ID, and separates word-bank baseline/reconciliation scopes from catalog scopes. Debug-only count logs omit account and document identifiers. Details and limits: `WP-33.10.md`.
 
 ## Current validation and limitations
 
@@ -24,11 +25,12 @@ WP-33 incremental sync is implemented; Firestore Rules and eight journal Functio
 - Production verification: 11 Functions are ACTIVE (8 WP-33 journal triggers plus 3 pre-existing functions); Firestore index definitions are empty. Firestore Rules and only the 8 new journal Functions were deployed. Deployment restored the managed Cloud Functions service-agent role required by Eventarc. No materials were backfilled or changed.
 - Device tests, browser acceptance, audio continuity under sync, 100–10k Emulator benchmark and actual billable reads are not yet verified.
 - CodePilot Gateway was reachable but the ELP checkout was not registered/approved in its project registry. Docker-based runner was unavailable because its daemon was not running. Local tools were used for code/tests.
+- Debug diagnostics are local only; installed client versions and actual production reads by device/collection remain unknown without a new App release and Cloud Monitoring/manual device checks.
 
 ## Next actions
 
-1. Expand Runtime delta coverage to updates, deletes, child-only collections, >100 event pagination, trigger delay and account switch; no-change benchmark and basic material success/failure are covered.
+1. Expand Runtime delta coverage to wordBank/context updates/deletes, >100 event pagination, trigger delay, process restart and account switch; no-change benchmark and one targeted wordBank event are covered.
 2. Add failure injection for process crash/replay, playback contention and cache/hash mismatch; measure Emulator usage separately.
-3. Finish HTTP/Firestore, Storage/cache, retry and SQLite diagnostic counters; measure real playback continuity.
+3. Measure production Cloud Monitoring after App rollout; distinguish active client versions only with an approved version-reporting mechanism. Current Debug logs are not uploaded.
 4. User will manually validate device behavior after building/installing a client from the updated source. To build with legacy full sync, set `--dart-define=ELP_SYNC_DELTA_ENABLED=false`.
 5. Backend production deploy is complete; no material backfill, real account content write, or App release was performed.

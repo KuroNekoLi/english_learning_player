@@ -81,3 +81,13 @@
 - Source defaults `ELP_SYNC_DELTA_ENABLED` to true; explicit `--dart-define=ELP_SYNC_DELTA_ENABLED=false` keeps a build-time rollback path. No Flutter App release was performed, so installed clients retain their current behavior until updated.
 - No production material backfill, content write/delete, or account data modification was performed. This is backend deployment evidence; manual device, cross-client and production runtime acceptance remain open.
 - Validation in this turn: Flutter suite **636 passed, 5 skipped, 0 failed**; Flutter analyzer **0 issues**; Firebase Emulator suite **25 Node + 5 Flutter tests passed**. The full formatter check reported **378 files, 0 changed** before this turn's documentation-only edits; the two flag-modified Dart files were formatted and unchanged by `dart format`.
+
+# WP-33.10 Firestore cost optimization
+
+- `flutter test --no-pub test/features/sync/firebase_sync_delta_runtime_test.dart --reporter expanded`: passed, including the new check that uninitialized word bank scopes do not cause a catalog baseline retry and are omitted from the delta feed until their own baseline succeeds.
+- Added an Emulator assertion to the word bank convergence flow: one `wordBank` journal event hydrates the named document using the targeted path; diagnostics report one targeted read.
+- `flutter analyze --no-pub`: **0 issues** after the WP-33.10 source changes.
+- `flutter test --no-pub --reporter expanded`: **645 passed, 5 skipped, 0 failed** across the working tree.
+- `npm run test:firebase`: **25 Node tests + 4 Flutter Emulator transport tests passed**. The Emulator used `demo-english-learning-player`; it did not access production data.
+- `flutter analyze --no-pub`: **0 issues**; `dart format --output=none --set-exit-if-changed .`: **380 files, 0 changed**.
+- These local/Fake/Emulator results do not measure production billable reads. No App release or production Cloud Monitoring comparison was performed.

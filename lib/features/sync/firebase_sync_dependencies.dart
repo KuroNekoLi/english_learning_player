@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show debugPrint, kDebugMode;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/firebase/firebase_endpoint.dart';
@@ -137,6 +138,20 @@ final firebaseSyncRuntimeProvider = FutureProvider<FirebaseSyncRuntime?>((
       consent: consent,
       readOnly: session.isReadOnly,
       subtitles: subtitles,
+      onMetrics: (metrics) {
+        if (!kDebugMode ||
+            (metrics.mode == 'local_queue' &&
+                metrics.wordBankDocumentsReturned == 0 &&
+                metrics.wordContextDocumentsReturned == 0)) {
+          return;
+        }
+        debugPrint(
+          'ELP_SYNC wordBank mode=${metrics.mode} '
+          'wordBankDocsReturned=${metrics.wordBankDocumentsReturned} '
+          'wordContextDocsReturned=${metrics.wordContextDocumentsReturned} '
+          'targetedDocReads=${metrics.targetedDocumentReads}',
+        );
+      },
     ),
     transport: transport,
     coordinator: session.isReadOnly

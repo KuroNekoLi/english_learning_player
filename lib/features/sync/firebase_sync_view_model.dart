@@ -192,11 +192,18 @@ final class FirebaseSyncViewModel extends Notifier<FirebaseSyncViewState> {
       // Quiet background polls need not block the account screen. The actual
       // stage is still visible in the diagnostics panel while the pass runs.
       _phase(owner, pass, SyncPhase.wordBank);
+      final refreshWordBank =
+          refreshCatalog &&
+          current.wordBank != null &&
+          await current.requiresWordBankFullRefresh();
       final wordBankIssue = await _syncWordBank(
         current,
-        refresh: refreshCatalog,
+        refresh: refreshWordBank,
       );
       if (!await _canPresent(current) || !_currentPass(owner, pass)) return;
+      if (refreshWordBank && wordBankIssue == null) {
+        await current.markWordBankFullRefreshSuccessful();
+      }
       if (wordBankIssue != null && !state.busy) {
         state = state.copyWith(
           status: wordBankIssue,
@@ -253,7 +260,7 @@ final class FirebaseSyncViewModel extends Notifier<FirebaseSyncViewState> {
         owner,
         pass,
         triggerSource: triggerSource,
-        allowReconciliation: wordBankIssue == null,
+        allowReconciliation: true,
       );
       if (!await _canPresent(current) ||
           !_currentPass(owner, pass) ||
@@ -368,6 +375,9 @@ final class FirebaseSyncViewModel extends Notifier<FirebaseSyncViewState> {
           _phase(owner, pass, SyncPhase.wordBank);
           final wordBankIssue = await _syncWordBank(current, refresh: true);
           if (!await _canPresent(current) || !_currentPass(owner, pass)) return;
+          if (wordBankIssue == null && current.wordBank != null) {
+            await current.markWordBankFullRefreshSuccessful();
+          }
           _phase(owner, pass, SyncPhase.media);
           var result = await current.sync(
             mediaOnly: true,
@@ -398,7 +408,7 @@ final class FirebaseSyncViewModel extends Notifier<FirebaseSyncViewState> {
             current,
             owner,
             pass,
-            allowReconciliation: wordBankIssue == null,
+            allowReconciliation: true,
           );
           final conflicts = {
             for (final material in catalog)

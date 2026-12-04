@@ -12,6 +12,7 @@
 | WP-33.7 診斷 | 部分完成 | 增加 Debug 聚合 run trace（runId/trigger/mode/cursor timestamp/journal pages/events/hydration/ACK/duration/safe failure）。Firestore 全部讀寫、Storage/cache、retry、catalog 與 playback 指標尚未完整接線。 |
 | WP-33.8 回歸與效能 | 部分完成 | Full Flutter regression 636 passed/5 skipped、分析、Functions/Rules Emulator 與四平台 build 證據記錄。delta Runtime Fake no-change 量到 100–10k，每輪固定 8 requests/0 SQLite row changes。其他 delta event workload、Emulator 成本與裝置驗收未完成。 |
 | WP-33.9 遷移與審查 | 後端部署完成；App release readiness 未通過 | 已實作 v26→v27 migration、24 小時持久化對帳；authenticated Emulator REST query 通過。正式 Rules 與 8 個 journal Functions 已部署，未新增索引或回填教材。Runtime delta 大量分頁/其他 entity、成本/播放指標及裝置驗收等 release blockers 未清。 |
+| WP-33.10 Firestore 成本最佳化 | 核心修正完成；正式成本驗證待辦 | 增量 journal 改為單文件單字庫 hydration；單字庫 bootstrap/reconcile 狀態與 catalog scopes 分離；Debug 診斷列出 wordBank / wordContexts 文件數。正式版本歸因、實際每日用量與每日 10,000 讀取目標仍待發布及 Cloud Monitoring 驗證。 |
 
 ## 工作規則
 

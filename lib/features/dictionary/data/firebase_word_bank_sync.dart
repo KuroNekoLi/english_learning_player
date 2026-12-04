@@ -12,6 +12,24 @@ import '../domain/original_word_context.dart';
 import 'dictionary_repository.dart';
 import 'word_bank_repository.dart';
 
+typedef FirebaseWordBankMetricsSink = void Function(
+  FirebaseWordBankSyncMetrics metrics,
+);
+
+final class FirebaseWordBankSyncMetrics {
+  const FirebaseWordBankSyncMetrics({
+    required this.mode,
+    required this.wordBankDocumentsReturned,
+    required this.wordContextDocumentsReturned,
+    required this.targetedDocumentReads,
+  });
+
+  final String mode;
+  final int wordBankDocumentsReturned;
+  final int wordContextDocumentsReturned;
+  final int targetedDocumentReads;
+}
+
 final class FirebaseWordBankSync {
   FirebaseWordBankSync({
     required this.uid,
@@ -20,6 +38,7 @@ final class FirebaseWordBankSync {
     required this.consent,
     required this.readOnly,
     this.subtitles,
+    this.onMetrics,
   });
 
   final String uid;
@@ -28,6 +47,7 @@ final class FirebaseWordBankSync {
   final SyncConsentProvider consent;
   final bool readOnly;
   final FirebaseSubtitleSync? subtitles;
+  final FirebaseWordBankMetricsSink? onMetrics;
   Future<bool>? _pass;
   DateTime? _retryAfter;
 
@@ -36,7 +56,78 @@ final class FirebaseWordBankSync {
 
   Future<bool> run({required bool refresh}) => _pass ??= _run(refresh: refresh);
 
+  /// Hydrates only the authoritative document named by a delta event.
+  Future<void> syncDeltaEvent({
+    required String entityScope,
+    required String entityId,
+  }) async {
+    if (entityId.isEmpty || entityId.contains('/')) {
+      throw const SyncFailure(
+        SyncFailureKind.invalidData,
+        'invalid_word_bank_event_id',
+      );
+    }
+    await _checkConsent();
+    var wordBankReads = 0;
+    var contextReads = 0;
+    switch (entityScope) {
+      case 'wordBank':
+        final record = await documents.readDocument(uid, [
+          ..._collection,
+          entityId,
+        ]);
+        wordBankReads = record == null ? 0 : 1;
+        await _checkConsent();
+        if (record == null) {
+          await local.removeRemoteWord(entityId);
+        } else {
+          final change = _decode(record);
+          await local.merge([change]);
+          await local.retainLegacyContexts([change], pending: !readOnly);
+          final source = subtitles;
+          if (source != null && change.payload.isNotEmpty) {
+            await _refreshOriginalContexts(
+              source,
+              onlyWords: {normalizeOriginalContextWord(change.word)},
+            );
+          }
+        }
+        break;
+      case 'wordContexts':
+        final record = await documents.readDocument(uid, [
+          ..._contextCollection,
+          entityId,
+        ]);
+        contextReads = record == null ? 0 : 1;
+        await _checkConsent();
+        if (record == null) {
+          await local.removeRemoteContext(entityId);
+        } else {
+          await local.mergeContexts([_decodeContext(record)]);
+        }
+        break;
+      default:
+        throw const SyncFailure(
+          SyncFailureKind.invalidData,
+          'invalid_word_bank_event_scope',
+        );
+    }
+    await local.backfillContextsFromSubtitles(queueForUpload: !readOnly);
+    await _publishPending();
+    await _checkConsent();
+    onMetrics?.call(
+      FirebaseWordBankSyncMetrics(
+        mode: 'delta_event',
+        wordBankDocumentsReturned: wordBankReads,
+        wordContextDocumentsReturned: contextReads,
+        targetedDocumentReads: 1,
+      ),
+    );
+  }
+
   Future<bool> _run({required bool refresh}) async {
+    var wordBankDocumentsReturned = 0;
+    var wordContextDocumentsReturned = 0;
     try {
       if (!refresh && (_retryAfter?.isAfter(DateTime.now()) ?? false)) {
         return false;
@@ -56,6 +147,7 @@ final class FirebaseWordBankSync {
       var changed = false;
       if (refresh) {
         final records = await documents.listDocuments(uid, _collection);
+        wordBankDocumentsReturned = records.length;
         final changes = <WordBankChange>[];
         for (final record in records) {
           try {
@@ -74,6 +166,7 @@ final class FirebaseWordBankSync {
           uid,
           _contextCollection,
         );
+        wordContextDocumentsReturned = contextRecords.length;
         final contexts = <WordBankContextChange>[];
         for (final record in contextRecords) {
           try {
@@ -99,40 +192,61 @@ final class FirebaseWordBankSync {
       }
 
       // Re-read the queue because a pull can resolve a migrated favorite.
-      if (!readOnly) {
-        for (final item in await local.pending()) {
-          final reconciled = await _publish(
-            item.change,
-            migrated: item.migrated,
-          );
-          changed = changed || reconciled;
-        }
-        for (final context in await local.pendingContexts()) {
-          final published = await _publishContext(context);
-          changed = changed || published;
-        }
-      }
+      changed = await _publishPending() || changed;
       _retryAfter = null;
       return changed;
     } catch (_) {
       _retryAfter = DateTime.now().add(const Duration(seconds: 30));
       rethrow;
     } finally {
+      onMetrics?.call(
+        FirebaseWordBankSyncMetrics(
+          mode: refresh ? 'full_refresh' : 'local_queue',
+          wordBankDocumentsReturned: wordBankDocumentsReturned,
+          wordContextDocumentsReturned: wordContextDocumentsReturned,
+          targetedDocumentReads: 0,
+        ),
+      );
       _pass = null;
     }
   }
 
-  Future<bool> _refreshOriginalContexts(FirebaseSubtitleSync source) async {
+  Future<bool> _publishPending() async {
+    if (readOnly) return false;
+    var changed = false;
+    for (final item in await local.pending()) {
+      final reconciled = await _publish(item.change, migrated: item.migrated);
+      changed = changed || reconciled;
+    }
+    for (final context in await local.pendingContexts()) {
+      final published = await _publishContext(context);
+      changed = changed || published;
+    }
+    return changed;
+  }
+
+  Future<bool> _refreshOriginalContexts(
+    FirebaseSubtitleSync source, {
+    Set<String>? onlyWords,
+  }) async {
     final input = await local.remoteContextInputs();
+    final snapshots = onlyWords == null
+        ? input.snapshots
+        : input.snapshots
+              .where(
+                (entry) =>
+                    onlyWords.contains(normalizeOriginalContextWord(entry.key)),
+              )
+              .toList(growable: false);
     final words =
-        input.snapshots
+        snapshots
             .map((entry) => normalizeOriginalContextWord(entry.key))
             .toSet()
             .toList()
           ..sort();
     if (words.isEmpty) return false;
     final fallbackByMaterial = <String, Map<String, OriginalWordContext>>{};
-    for (final entry in input.snapshots) {
+    for (final entry in snapshots) {
       for (final context in entry.originalContexts) {
         fallbackByMaterial
             .putIfAbsent(context.materialId, () => {})

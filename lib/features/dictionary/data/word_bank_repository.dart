@@ -258,10 +258,14 @@ final class WordBankRepository {
               _contextId(change.payload) != change.contextId) {
             continue;
           }
-          final inserted = await _database.customInsert(
-            '''INSERT OR IGNORE INTO dictionary_word_contexts
+          final inserted = await _database.customUpdate(
+            '''INSERT INTO dictionary_word_contexts
                (owner_id, word, context_id, payload_json, pending, created_at_ms)
-               VALUES (?, ?, ?, ?, 0, ?)''',
+               VALUES (?, ?, ?, ?, 0, ?)
+               ON CONFLICT(owner_id, word, context_id) DO UPDATE SET
+                 payload_json = excluded.payload_json
+               WHERE dictionary_word_contexts.pending = 0
+                 AND dictionary_word_contexts.payload_json != excluded.payload_json''',
             variables: [
               Variable.withString(ownerId),
               Variable.withString(change.word),
@@ -274,6 +278,33 @@ final class WordBankRepository {
         }
         return updated;
       });
+
+  /// Applies a hard remote deletion without overwriting local pending edits.
+  Future<bool> removeRemoteWord(String word) => _database.transaction(() async {
+    if (normalizeDictionaryWord(word) != word) return false;
+    final deleted = await _database.customUpdate(
+      'DELETE FROM dictionary_saved_words WHERE word = ? AND pending = 0',
+      variables: [Variable.withString(word)],
+    );
+    if (deleted == 0) return false;
+    await _database.customUpdate(
+      '''DELETE FROM dictionary_word_contexts
+         WHERE owner_id = ? AND word = ? AND pending = 0''',
+      variables: [Variable.withString(ownerId), Variable.withString(word)],
+    );
+    return true;
+  });
+
+  /// Removes a hard-deleted remote context while retaining queued local edits.
+  Future<bool> removeRemoteContext(String contextId) async {
+    if (contextId.isEmpty) return false;
+    final deleted = await _database.customUpdate(
+      '''DELETE FROM dictionary_word_contexts
+         WHERE owner_id = ? AND context_id = ? AND pending = 0''',
+      variables: [Variable.withString(ownerId), Variable.withString(contextId)],
+    );
+    return deleted > 0;
+  }
 
   /// Imports legacy single-context payloads and queues their normalized copies.
   Future<void> retainLegacyContexts(

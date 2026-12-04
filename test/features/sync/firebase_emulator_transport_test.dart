@@ -82,16 +82,19 @@ void main() {
     final b = WordBankRepository(dbB);
     FirebaseWordBankSync sync(
       WordBankRepository local,
-      FirebaseAccountSession session,
-    ) => FirebaseWordBankSync(
+      FirebaseAccountSession session, {
+      FirebaseWordBankMetricsSink? onMetrics,
+    }) => FirebaseWordBankSync(
       uid: uid,
       documents: FirebaseDocuments(endpoint, session, http),
       local: local,
       consent: FakeSyncConsentProvider(),
       readOnly: false,
+      onMetrics: onMetrics,
     );
     final syncA = sync(a, first);
-    final syncB = sync(b, second);
+    final syncMetrics = <FirebaseWordBankSyncMetrics>[];
+    final syncB = sync(b, second, onMetrics: syncMetrics.add);
     const word = Word(
       word: 'refine',
       pronunciations: WordPronunciations(),
@@ -119,6 +122,10 @@ void main() {
     expect(await b.list(), isEmpty);
     await syncA.run(refresh: false);
     expect(await a.pending(), isEmpty);
+    await syncB.syncDeltaEvent(entityScope: 'wordBank', entityId: 'refine');
+    expect((await b.list()).single.word.word, 'refine');
+    expect(syncMetrics.single.mode, 'delta_event');
+    expect(syncMetrics.single.targetedDocumentReads, 1);
     await _insertBackfillSubtitleFixture(dbB);
     expect(await syncB.run(refresh: true), isTrue);
     expect((await b.list()).single.word.word, 'refine');

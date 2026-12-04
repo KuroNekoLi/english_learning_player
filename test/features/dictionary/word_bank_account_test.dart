@@ -18,6 +18,24 @@ const _word = Word(
 
 void main() {
   test(
+    'remote word removal preserves pending edits and clears acknowledged rows',
+    () async {
+      final database = LocalDatabase(NativeDatabase.memory());
+      addTearDown(database.close);
+      final repository = WordBankRepository(database, ownerId: 'owner');
+      await repository.save(_word);
+
+      expect(await repository.removeRemoteWord('example'), isFalse);
+      expect((await repository.list()).single.word.word, 'example');
+
+      final pending = (await repository.pending()).single;
+      await repository.acknowledge(pending.change, 1);
+      expect(await repository.removeRemoteWord('example'), isTrue);
+      expect(await repository.list(), isEmpty);
+    },
+  );
+
+  test(
     'an account switch while awaiting the repository cancels the save',
     () async {
       final oldDb = LocalDatabase(NativeDatabase.memory());

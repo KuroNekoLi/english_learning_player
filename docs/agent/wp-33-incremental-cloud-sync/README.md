@@ -16,6 +16,7 @@
 - [TEST_REPORT.md](TEST_REPORT.md)：格式、分析、測試及平台狀態。
 - [PROGRESS_HANDOFF.md](PROGRESS_HANDOFF.md)：分段進度與下一步。
 - [FINAL_REVIEW.md](FINAL_REVIEW.md)：最終安全/發布審查；完成前保持草案。
+- [WP-33.10.md](WP-33.10.md)：正式監控後的 Firestore 成本最佳化範圍、修正與限制。
 
 ## 已確立範圍
 

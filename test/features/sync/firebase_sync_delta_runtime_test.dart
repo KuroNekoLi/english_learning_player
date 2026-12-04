@@ -108,6 +108,33 @@ void main() {
   tearDown(() async => database.close());
 
   test(
+    'uninitialized word bank scopes do not force a full catalog retry',
+    () async {
+      await database.customStatement(
+        "DELETE FROM sync_delta_state WHERE entity_scope IN ('wordBank', 'wordContexts')",
+      );
+      expect(await runtime.requiresWordBankFullRefresh(), isTrue);
+
+      final refreshed = await runtime.refresh();
+
+      expect(refreshed, isEmpty);
+      expect(http.requests, hasLength(6));
+      expect(
+        http.requests.every(
+          (request) =>
+              request.$1 == 'POST' &&
+              request.$2.pathSegments.last.endsWith(':runQuery'),
+        ),
+        isTrue,
+      );
+      expect(await runtime.requiresWordBankFullRefresh(), isTrue);
+
+      await runtime.markWordBankFullRefreshSuccessful();
+      expect(await runtime.requiresWordBankFullRefresh(), isFalse);
+    },
+  );
+
+  test(
     'empty delta refresh performs one query per scope and no catalog writes',
     () async {
       final publishedCatalogs = <bool>[];
