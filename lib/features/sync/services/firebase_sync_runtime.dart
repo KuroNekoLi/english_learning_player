@@ -34,6 +34,7 @@ final class FirebaseSyncRuntime {
     this.diagnostics,
     this.deltaStore,
     this.useIncrementalSync = false,
+    this.reconciliationInterval = const Duration(hours: 24),
     required this.hasDueMedia,
     required this.transport,
     this.coordinator,
@@ -56,6 +57,7 @@ final class FirebaseSyncRuntime {
   final SyncDiagnosticsStore? diagnostics;
   final SqliteSyncDeltaStore? deltaStore;
   final bool useIncrementalSync;
+  final Duration reconciliationInterval;
   final Future<bool> Function(DateTime now) hasDueMedia;
   Future<SyncRunResult>? _mediaPass;
   Future<List<CloudMaterialMetadata>>? _catalogPass;
@@ -189,21 +191,29 @@ final class FirebaseSyncRuntime {
     void Function()? onCatalog,
     void Function(int done, int total)? onHydration,
     String triggerSource = 'automatic',
+    bool allowReconciliation = true,
   }) => _catalogPass ??= _runCatalogPass(
     onCatalog: onCatalog,
     onHydration: onHydration,
     triggerSource: triggerSource,
+    allowReconciliation: allowReconciliation,
   );
 
   Future<List<CloudMaterialMetadata>> _runCatalogPass({
     required void Function()? onCatalog,
     required void Function(int done, int total)? onHydration,
     required String triggerSource,
+    required bool allowReconciliation,
   }) async {
     final metrics = _SyncRunMetrics(triggerSource);
     try {
       return useIncrementalSync && deltaStore != null
-          ? await _refreshIncremental(onCatalog, onHydration, metrics)
+          ? await _refreshIncremental(
+              onCatalog,
+              onHydration,
+              metrics,
+              allowReconciliation: allowReconciliation,
+            )
           : await _refresh(onCatalog, onHydration, metrics);
     } catch (error) {
       metrics.failureCode = error is SyncFailure
@@ -238,8 +248,9 @@ final class FirebaseSyncRuntime {
   Future<List<CloudMaterialMetadata>> _refreshIncremental(
     void Function()? onCatalog,
     void Function(int done, int total)? onHydration,
-    _SyncRunMetrics metrics,
-  ) async {
+    _SyncRunMetrics metrics, {
+    required bool allowReconciliation,
+  }) async {
     final store = deltaStore!;
     await _checkConsent();
     final scopes = _deltaScopes();
@@ -250,7 +261,7 @@ final class FirebaseSyncRuntime {
     if (uninitialized.isNotEmpty) {
       metrics.mode = 'initial_full';
       final catalog = await _refresh(onCatalog, onHydration, metrics);
-      if (!_learningUnavailable) {
+      if (!_learningUnavailable && allowReconciliation) {
         final now = DateTime.now().millisecondsSinceEpoch;
         for (final scope in scopes) {
           await store.initializeScope(
@@ -262,6 +273,24 @@ final class FirebaseSyncRuntime {
             initializedAtMs: now,
           );
         }
+      }
+      return catalog;
+    }
+
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    if (allowReconciliation &&
+        await store.reconciliationDue(
+          scopes,
+          nowMs: nowMs,
+          intervalMs: reconciliationInterval.inMilliseconds,
+        )) {
+      metrics.mode = 'reconcile';
+      final catalog = await _refresh(onCatalog, onHydration, metrics);
+      if (!_learningUnavailable) {
+        await store.markReconciled(
+          scopes,
+          reconciledAtMs: DateTime.now().millisecondsSinceEpoch,
+        );
       }
       return catalog;
     }

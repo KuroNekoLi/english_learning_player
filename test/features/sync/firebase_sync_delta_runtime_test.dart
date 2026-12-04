@@ -100,7 +100,7 @@ void main() {
           entityScope: entityScope,
         ),
         highWater: null,
-        initializedAtMs: 1,
+        initializedAtMs: DateTime.now().millisecondsSinceEpoch,
       );
     }
   });
@@ -199,6 +199,61 @@ void main() {
     expect(http.requests, hasLength(9)); // 8 feed queries + 1 source read.
   });
 
+  test('expired reconciliation runs a full catalog refresh then resumes delta', () async {
+    final lastReconciledAt = DateTime.now()
+        .subtract(const Duration(days: 2))
+        .millisecondsSinceEpoch;
+    await database.customStatement(
+      'UPDATE sync_delta_state SET last_reconciled_at_ms = ?',
+      [lastReconciledAt],
+    );
+
+    final reconciledCatalog = await runtime.refresh();
+    expect(reconciledCatalog, isEmpty);
+    expect(http.requests, hasLength(1));
+    expect(http.requests.single.$1, 'GET');
+    expect(
+      http.requests.single.$2.path,
+      endsWith('/users/cloud-owner/materials'),
+    );
+
+    final refreshedAt =
+        (await database
+                .customSelect(
+                  'SELECT last_reconciled_at_ms FROM sync_delta_state LIMIT 1',
+                )
+                .getSingle())
+            .read<int>('last_reconciled_at_ms');
+    expect(refreshedAt, greaterThan(lastReconciledAt));
+
+    http.resetCounters();
+    await runtime.refresh();
+    expect(http.requests, hasLength(8));
+    expect(http.requests.every((request) => request.$1 == 'POST'), isTrue);
+  });
+
+  test('disallowed reconciliation keeps its deadline pending', () async {
+    final lastReconciledAt = DateTime.now()
+        .subtract(const Duration(days: 2))
+        .millisecondsSinceEpoch;
+    await database.customStatement(
+      'UPDATE sync_delta_state SET last_reconciled_at_ms = ?',
+      [lastReconciledAt],
+    );
+
+    await runtime.refresh(allowReconciliation: false);
+
+    expect(http.requests, hasLength(8));
+    final persistedAt =
+        (await database
+                .customSelect(
+                  'SELECT last_reconciled_at_ms FROM sync_delta_state LIMIT 1',
+                )
+                .getSingle())
+            .read<int>('last_reconciled_at_ms');
+    expect(persistedAt, lastReconciledAt);
+  });
+
   test(
     'failed material hydration leaves the staged event and cursor replayable',
     () async {
@@ -274,6 +329,9 @@ final class _EmptyHttp extends FirebaseHttp {
         return _response(_materialEventPage());
       }
       return _response('[]');
+    }
+    if (method == 'GET' && uri.path.endsWith('/users/cloud-owner/materials')) {
+      return _response('{"documents":[]}');
     }
     if (uri.path.endsWith('/materials/material-1')) {
       return _response(_materialDocument(invalid: invalidMaterialDocument));

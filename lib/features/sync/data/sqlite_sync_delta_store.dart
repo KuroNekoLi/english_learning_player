@@ -34,6 +34,66 @@ final class SqliteSyncDeltaStore {
     return row != null;
   }
 
+  Future<bool> reconciliationDue(
+    Iterable<SyncDeltaScope> scopes, {
+    required int nowMs,
+    required int intervalMs,
+  }) async {
+    if (nowMs <= 0 || intervalMs <= 0) {
+      throw ArgumentError('Reconciliation time and interval must be positive.');
+    }
+    final batch = scopes.toList(growable: false);
+    if (batch.isEmpty) throw ArgumentError('At least one scope is required.');
+    for (final scope in batch) {
+      scope.validate();
+      final row = await _database.customSelect('''
+            SELECT last_reconciled_at_ms FROM sync_delta_state
+            WHERE project_id = ? AND local_uid = ? AND cloud_owner_uid = ?
+              AND entity_scope = ? AND protocol_version = ?
+            ''', variables: _scopeVariables(scope)).getSingleOrNull();
+      if (row == null) return true;
+      final lastReconciledAt = row.readNullable<int>('last_reconciled_at_ms');
+      if (lastReconciledAt == null ||
+          (nowMs >= lastReconciledAt &&
+              nowMs - lastReconciledAt >= intervalMs)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  Future<void> markReconciled(
+    Iterable<SyncDeltaScope> scopes, {
+    required int reconciledAtMs,
+  }) async {
+    if (reconciledAtMs <= 0) throw ArgumentError.value(reconciledAtMs);
+    final batch = scopes.toList(growable: false);
+    if (batch.isEmpty) throw ArgumentError('At least one scope is required.');
+    for (final scope in batch) {
+      scope.validate();
+    }
+    await _database.transaction(() async {
+      for (final scope in batch) {
+        final updated = await _database.customUpdate(
+          '''
+          UPDATE sync_delta_state SET last_reconciled_at_ms = ?
+          WHERE project_id = ? AND local_uid = ? AND cloud_owner_uid = ?
+            AND entity_scope = ? AND protocol_version = ?
+          ''',
+          variables: [
+            Variable.withInt(reconciledAtMs),
+            ..._scopeVariables(scope),
+          ],
+        );
+        if (updated != 1) {
+          throw StateError(
+            'Cannot mark an uninitialized delta scope reconciled.',
+          );
+        }
+      }
+    });
+  }
+
   /// Marks the scope initialized after a successful reconciliation. The
   /// supplied high-water position was read before that reconciliation.
   Future<void> initializeScope(
@@ -70,10 +130,10 @@ final class SqliteSyncDeltaStore {
         '''
         INSERT OR IGNORE INTO sync_delta_state (
           project_id, local_uid, cloud_owner_uid, entity_scope,
-          protocol_version, initialized_at_ms
-        ) VALUES (?, ?, ?, ?, ?, ?)
+          protocol_version, initialized_at_ms, last_reconciled_at_ms
+        ) VALUES (?, ?, ?, ?, ?, ?, ?)
         ''',
-        [..._scopeParams(scope), initializedAtMs],
+        [..._scopeParams(scope), initializedAtMs, initializedAtMs],
       );
     });
   }

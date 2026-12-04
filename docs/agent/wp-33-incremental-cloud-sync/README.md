@@ -21,7 +21,9 @@
 
 沿用 Local-first、Drift/SQLite、Persistent Outbox、跨平台 Firebase REST、Storage SHA-256 驗證、Owner/Reader 權限與 WP-32.3.1 mutable Learning `current` 契約。正式 Firebase Rules/Indexes/Backfill、正式資料寫入或刪除、部署及發布不在本授權內。
 
-目前觀察：`FirebaseSyncRuntime.refresh()` 每次會拉取完整 Library Changes 與教材目錄；再逐筆檢查字幕、Learning current、進度，並全量下載 standalone SRT 清單。Learning current 在初次讀取和覆寫競態驗證中可能多次讀取；同 hash 的 Storage 位元組會命中本機快取。教材目錄本機投影目前在交易中刪除再重建。
+增量模式首次同步完整建立本機基線，後續依 Firestore journal 拉取變更，並每 24 小時做一次持久化排程的完整對帳。平常 journal poll 維持既有 2–15 分鐘 catalog refresh 節奏；完整對帳時間記錄於 SQLite，App 重啟不會重置。功能旗標 `ELP_SYNC_DELTA_ENABLED` 仍預設關閉。
+
+舊完整路徑每次 catalog refresh 會拉取 Library Changes 與教材目錄，再逐筆檢查字幕、Learning current、進度，並全量下載 standalone SRT 清單；Learning current 在初次讀取和覆寫競態驗證中可能多次讀取，同 hash 的 Storage 位元組會命中本機快取。教材目錄本機投影目前在交易中刪除再重建。
 
 ## 目前限制
 

@@ -11,7 +11,7 @@ class LocalDatabase extends GeneratedDatabase {
   LocalDatabase(super.executor);
 
   @override
-  int get schemaVersion => 26;
+  int get schemaVersion => 27;
 
   @override
   Iterable<TableInfo<Table, Object?>> get allSchemaEntities => const [];
@@ -155,6 +155,7 @@ class LocalDatabase extends GeneratedDatabase {
       if (from < 24) await _createLearningCloudCurrentSchema();
       if (from < 25) await _createIncrementalSyncSchema();
       if (from < 26) await _createIncrementalSyncStateSchema();
+      if (from < 27) await _ensureSyncDeltaReconciledAtColumn();
     },
     beforeOpen: (details) async {
       await customStatement('PRAGMA foreign_keys = ON');
@@ -412,11 +413,25 @@ class LocalDatabase extends GeneratedDatabase {
       entity_scope TEXT NOT NULL,
       protocol_version INTEGER NOT NULL CHECK (protocol_version > 0),
       initialized_at_ms INTEGER NOT NULL,
+      last_reconciled_at_ms INTEGER,
       PRIMARY KEY (
         project_id, local_uid, cloud_owner_uid, entity_scope, protocol_version
       )
     )
   ''');
+
+  Future<void> _ensureSyncDeltaReconciledAtColumn() async {
+    final columns = await customSelect('PRAGMA table_info(sync_delta_state)')
+        .get();
+    if (columns.any(
+      (column) => column.read<String>('name') == 'last_reconciled_at_ms',
+    )) {
+      return;
+    }
+    await customStatement(
+      'ALTER TABLE sync_delta_state ADD COLUMN last_reconciled_at_ms INTEGER',
+    );
+  }
 
   Future<void> _upgradeMediaAssetTypes() async {
     await customStatement('PRAGMA foreign_keys = OFF');

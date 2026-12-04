@@ -6,9 +6,9 @@
 
 1. **維持 legacy client**：`ELP_SYNC_DELTA_ENABLED` 預設 `false`；既有完整目錄路徑不變。舊客戶端繼續讀現有 collections，不需知道 `syncChanges`。
 2. **部署前驗證**：先用隔離 Firebase project/Emulator 驗證 Firestore Rules、Functions v2 Node 22、Admin trigger 權限及 REST `runQuery` 所需索引。不得直接部署正式環境。
-3. **資料模型**：新 client 本機 SQLite v26 新增 scope 隔離的 cursor、inbox、bootstrap state；migration 不回寫或刪除 outbox、教材、使用者學習資料。舊 SQLite 資料已由 migration test 驗證保留。
+3. **資料模型**：新 client 本機 SQLite v27 提供 scope 隔離的 cursor、inbox、bootstrap state 與週期對帳時間；v26→v27 migration 只新增 nullable 欄位，不回寫或刪除 outbox、教材、使用者學習資料。
 4. **Journal 啟用**：所有 client/Admin/CodePilot writer 都依賴 Firestore document-write trigger；Functions at-least-once/亂序，以 deterministic event ID + transaction 去重。舊資料不會追溯產生 journal。
-5. **首次 delta session**：啟用後先執行現有完整 refresh，再把每個 scope 標記 initialized；後續讀取完整 journal，按 event 成功 hydration 後原子 ACK/cursor。保留週期性 full reconciliation 作為漏事件修復。
+5. **Delta session**：首次啟用先執行現有完整 refresh，再把每個 scope 標記 initialized；之後讀 journal，按 event 成功 hydration 後原子 ACK/cursor。每 24 小時在下一個 catalog refresh 執行完整 reconciliation，做為漏事件修復；失敗時不推進對帳時間。
 6. **逐步啟用**：需先在隔離 project/測試帳號做 shadow comparison，再由小比例帳號開啟旗標。量測 journal 延遲、event/inbox 數量、重試、catalog 差異、讀取量及播放指標後才考慮擴大。當前尚無 remote feature-flag service 或 shadow runner。
 
 ## Backfill、索引與成本

@@ -253,6 +253,7 @@ final class FirebaseSyncViewModel extends Notifier<FirebaseSyncViewState> {
         owner,
         pass,
         triggerSource: triggerSource,
+        allowReconciliation: wordBankIssue == null,
       );
       if (!await _canPresent(current) ||
           !_currentPass(owner, pass) ||
@@ -300,6 +301,7 @@ final class FirebaseSyncViewModel extends Notifier<FirebaseSyncViewState> {
     String owner,
     Object pass, {
     String triggerSource = 'manual',
+    bool allowReconciliation = true,
   }) {
     _phase(owner, pass, SyncPhase.catalog);
     return runtime.refresh(
@@ -314,6 +316,7 @@ final class FirebaseSyncViewModel extends Notifier<FirebaseSyncViewState> {
         }
       },
       triggerSource: triggerSource,
+      allowReconciliation: allowReconciliation,
     );
   }
 
@@ -391,7 +394,12 @@ final class FirebaseSyncViewModel extends Notifier<FirebaseSyncViewState> {
             return;
           }
           await _observeQueue(current, owner, pass);
-          final catalog = await _refreshCatalog(current, owner, pass);
+          final catalog = await _refreshCatalog(
+            current,
+            owner,
+            pass,
+            allowReconciliation: wordBankIssue == null,
+          );
           final conflicts = {
             for (final material in catalog)
               material.materialId: List<ProgressCandidate>.unmodifiable(

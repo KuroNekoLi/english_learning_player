@@ -12,7 +12,20 @@ test('Functions Emulator journals a direct Firestore publisher write', {
 }, async () => {
   const db = new Firestore({ projectId, host: '127.0.0.1:8080', ssl: false });
   try {
-    const uid = `wp33_${Date.now()}`;
+    const authResponse = await fetch(
+      'http://127.0.0.1:9099/identitytoolkit.googleapis.com/v1/accounts:signUp?key=fake-api-key',
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          email: `wp33_${Date.now()}@example.test`,
+          password: 'emulator-only-password',
+          returnSecureToken: true,
+        }),
+      },
+    );
+    assert.equal(authResponse.status, 200, 'Auth Emulator should create the test owner');
+    const { localId: uid, idToken } = await authResponse.json();
     const materialId = 'published-by-external-writer';
     const source = db.doc(`users/${uid}/materials/${materialId}`);
     await source.set({ title: 'emulator-only', ownerId: uid, materialId });
@@ -36,6 +49,37 @@ test('Functions Emulator journals a direct Firestore publisher write', {
     assert.ok(event.createdAt);
     assert.equal('title' in event, false, 'journal must not copy source content');
     assert.equal('payload' in event, false);
+
+    // Exercise the same scoped Firestore REST runQuery endpoint used by Flutter.
+    const queryResponse = await fetch(
+      `http://127.0.0.1:8080/v1/projects/${projectId}/databases/(default)/documents/users/${uid}/syncChanges/materials:runQuery`,
+      {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${idToken}`,
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({
+          structuredQuery: {
+            from: [{ collectionId: 'events' }],
+            orderBy: [
+              { field: { fieldPath: 'createdAt' }, direction: 'ASCENDING' },
+              { field: { fieldPath: '__name__' }, direction: 'ASCENDING' },
+            ],
+            limit: 100,
+          },
+        }),
+      },
+    );
+    assert.equal(queryResponse.status, 200, 'scoped runQuery should pass Owner rules');
+    const queryRows = await queryResponse.json();
+    assert.ok(
+      queryRows.some(
+        (row) =>
+          row.document?.fields?.eventId?.stringValue === event.eventId,
+      ),
+      'runQuery should return the journal event',
+    );
   } finally {
     await db.terminate();
   }

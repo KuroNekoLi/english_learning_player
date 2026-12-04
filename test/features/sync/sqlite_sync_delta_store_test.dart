@@ -133,6 +133,52 @@ void main() {
     },
   );
 
+  test('reconciliation is due only after its persistent interval', () async {
+    await store.initializeScope(scope, highWater: null, initializedAtMs: 100);
+
+    expect(
+      await store.reconciliationDue([scope], nowMs: 199, intervalMs: 100),
+      isFalse,
+    );
+    expect(
+      await store.reconciliationDue([scope], nowMs: 200, intervalMs: 100),
+      isTrue,
+    );
+
+    await store.markReconciled([scope], reconciledAtMs: 200);
+    expect(
+      await store.reconciliationDue([scope], nowMs: 299, intervalMs: 100),
+      isFalse,
+    );
+    expect(
+      await store.reconciliationDue([scope], nowMs: 300, intervalMs: 100),
+      isTrue,
+    );
+  });
+
+  test('marking unknown reconciliation scopes rolls back as one transaction', () async {
+    const missingScope = SyncDeltaScope(
+      projectId: 'elp-test',
+      localUid: 'reader-local',
+      cloudOwnerUid: 'google-owner',
+      entityScope: 'subtitles',
+    );
+    await store.initializeScope(scope, highWater: null, initializedAtMs: 100);
+
+    await expectLater(
+      store.markReconciled([scope, missingScope], reconciledAtMs: 200),
+      throwsStateError,
+    );
+    final time =
+        (await database
+                .customSelect(
+                  'SELECT last_reconciled_at_ms FROM sync_delta_state LIMIT 1',
+                )
+                .getSingle())
+            .read<int>('last_reconciled_at_ms');
+    expect(time, 100);
+  });
+
   test(
     'bootstrap high-water is stored without replacing a later cursor',
     () async {
@@ -281,10 +327,41 @@ void main() {
           .customSelect('PRAGMA user_version')
           .getSingle();
       expect(rows.single.read<String>('op_id'), 'op');
-      expect(version.read<int>('user_version'), 26);
+      expect(version.read<int>('user_version'), 27);
       await upgraded.customSelect('SELECT * FROM sync_delta_cursor').get();
       await upgraded.customSelect('SELECT * FROM sync_delta_inbox').get();
       await upgraded.customSelect('SELECT * FROM sync_delta_state').get();
+    },
+  );
+
+  test(
+    'v26 migration adds reconciliation time while preserving state',
+    () async {
+      final directory = await Directory.systemTemp.createTemp('elp-delta-v26-');
+      addTearDown(() => directory.delete(recursive: true));
+      final file = File('${directory.path}/sync.sqlite');
+      final old = LocalDatabase(NativeDatabase(file));
+      await old.customStatement(
+        'ALTER TABLE sync_delta_state DROP COLUMN last_reconciled_at_ms',
+      );
+      await old.customStatement('''
+      INSERT INTO sync_delta_state (
+        project_id, local_uid, cloud_owner_uid, entity_scope,
+        protocol_version, initialized_at_ms
+      ) VALUES ('elp-test', 'reader', 'owner', 'materials', 1, 123)
+    ''');
+      await old.customStatement('PRAGMA user_version = 26');
+      await old.close();
+
+      final upgraded = LocalDatabase(NativeDatabase(file));
+      addTearDown(upgraded.close);
+      final row = await upgraded
+          .customSelect(
+            'SELECT initialized_at_ms, last_reconciled_at_ms FROM sync_delta_state',
+          )
+          .getSingle();
+      expect(row.read<int>('initialized_at_ms'), 123);
+      expect(row.readNullable<int>('last_reconciled_at_ms'), isNull);
     },
   );
 }

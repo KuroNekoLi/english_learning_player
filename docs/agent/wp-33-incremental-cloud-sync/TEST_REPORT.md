@@ -62,3 +62,12 @@
 - Platform builds: `flutter build apk --debug --no-pub` **succeeded**; `flutter build macos --debug --no-pub` **succeeded**; `flutter build ios --no-codesign --no-pub` **succeeded** (release configuration, unsigned); Web succeeded as above. Existing plugin warnings: Android KGP migration (flutter_tts/shared_preferences_android); Apple builds note flutter_tts does not yet support Swift Package Manager. These are build warnings, not device acceptance.
 - `npm run test:firebase`: **25 Node Rules/Functions/Storage tests + 5 Flutter Emulator transport tests passed**. Emulator launched as `demo-english-learning-player`; no production Firebase data was used. Output includes the existing Drift multiple-database debug warning, Firebase rules-engine Java `Unsafe` deprecation warning, and ADC presence warning (non-emulated service attempts are blocked for demo project).
 - Device playback, Web browser UX, multi-entity/pagination delta behavior and cross-platform client-to-client delta E2E remain unverified; build success does not cover those behaviors.
+
+# WP-33.9 periodic reconciliation and authenticated REST query
+
+- SQLite schema upgraded from v26 to v27 with nullable `last_reconciled_at_ms`; migration preserves initialized scope data. v24→v27 and v26→v27 migration tests pass.
+- Delta Runtime stores a 24-hour reconciliation deadline per scope. An expired deadline runs a complete catalog/hydration pass; only a successful pass records the new timestamp. The next refresh resumes eight scoped journal queries. Store tests cover due/not-due boundaries and transactional timestamp updates.
+- `npm run test:firebase`: **25 Node Emulator tests + 5 Flutter Emulator tests passed**, including Auth Emulator owner creation → Functions journal trigger → authenticated scoped Firestore REST `runQuery` reading the emitted event.
+- `flutter test --no-pub --reporter expanded`: **636 passed, 5 skipped, 0 failed**. This updates prior schema-version assertions and covers periodic reconciliation, v27 migration and existing regressions.
+- `flutter analyze --no-pub`: **0 issues**. `dart format --output=none --set-exit-if-changed .`: **378 files, 0 changed** after formatting the modified sources.
+- Device/manual acceptance remains with the user. No production Firebase Rules/Functions/Indexes or feature-flag rollout was performed; `ELP_SYNC_DELTA_ENABLED` remains default-off.
