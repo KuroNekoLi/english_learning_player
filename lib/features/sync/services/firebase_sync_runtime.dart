@@ -1,3 +1,5 @@
+import 'package:flutter/foundation.dart';
+
 import '../data/sync_diagnostics.dart';
 
 import 'package:uuid/uuid.dart';
@@ -186,13 +188,33 @@ final class FirebaseSyncRuntime {
   Future<List<CloudMaterialMetadata>> refresh({
     void Function()? onCatalog,
     void Function(int done, int total)? onHydration,
-  }) => _catalogPass ??=
-      (useIncrementalSync && deltaStore != null
-              ? _refreshIncremental(onCatalog, onHydration)
-              : _refresh(onCatalog, onHydration))
-          .whenComplete(() {
-            _catalogPass = null;
-          });
+    String triggerSource = 'automatic',
+  }) => _catalogPass ??= _runCatalogPass(
+    onCatalog: onCatalog,
+    onHydration: onHydration,
+    triggerSource: triggerSource,
+  );
+
+  Future<List<CloudMaterialMetadata>> _runCatalogPass({
+    required void Function()? onCatalog,
+    required void Function(int done, int total)? onHydration,
+    required String triggerSource,
+  }) async {
+    final metrics = _SyncRunMetrics(triggerSource);
+    try {
+      return useIncrementalSync && deltaStore != null
+          ? await _refreshIncremental(onCatalog, onHydration, metrics)
+          : await _refresh(onCatalog, onHydration, metrics);
+    } catch (error) {
+      metrics.failureCode = error is SyncFailure
+          ? safeSyncCode(error.code)
+          : 'other_sync_error';
+      rethrow;
+    } finally {
+      metrics.log();
+      _catalogPass = null;
+    }
+  }
 
   List<SyncDeltaScope> _deltaScopes() => [
     for (final entityScope in const [
@@ -216,6 +238,7 @@ final class FirebaseSyncRuntime {
   Future<List<CloudMaterialMetadata>> _refreshIncremental(
     void Function()? onCatalog,
     void Function(int done, int total)? onHydration,
+    _SyncRunMetrics metrics,
   ) async {
     final store = deltaStore!;
     await _checkConsent();
@@ -225,7 +248,8 @@ final class FirebaseSyncRuntime {
       if (!await store.isInitialized(scope)) uninitialized.add(scope);
     }
     if (uninitialized.isNotEmpty) {
-      final catalog = await _refresh(onCatalog, onHydration);
+      metrics.mode = 'initial_full';
+      final catalog = await _refresh(onCatalog, onHydration, metrics);
       if (!_learningUnavailable) {
         final now = DateTime.now().millisecondsSinceEpoch;
         for (final scope in scopes) {
@@ -242,6 +266,7 @@ final class FirebaseSyncRuntime {
       return catalog;
     }
 
+    metrics.mode = 'delta';
     _learningPending = 0;
     _learningInvalid = 0;
     _learningUnavailable = false;
@@ -259,17 +284,29 @@ final class FirebaseSyncRuntime {
     for (final scope in scopes) {
       while (true) {
         final cursor = await store.readCursor(scope);
+        metrics.cursorBefore ??= cursor?.createdAt;
+        metrics.deltaQueryPages++;
         final page = await transport.listChanges(uid, scope, after: cursor);
         if (page.isEmpty) break;
+        metrics.journalEvents += page.length;
         await store.stageEvents(scope, page);
         final pending = await store.pendingEvents(scope, limit: 100);
         for (final event in pending) {
           final key = _deltaHydrationKey(event);
+          final isNewHydration = !hydrations.containsKey(key);
+          final hydrationTimer = Stopwatch()..start();
           final hydration = hydrations.putIfAbsent(
             key,
             () => _applyDeltaEvent(event),
           );
           final result = await hydration;
+          if (isNewHydration) {
+            metrics.hydrations++;
+            if (event.entityScope == 'materials') {
+              metrics.materialDocumentReads++;
+            }
+            metrics.hydrationMs += hydrationTimer.elapsedMilliseconds;
+          }
           catalogChanged = catalogChanged || result.catalogChanged;
           if (result.material case final item?
               when reportedMaterialIds.add(item.materialId)) {
@@ -281,6 +318,8 @@ final class FirebaseSyncRuntime {
             applyLocal: () async {},
             appliedAtMs: DateTime.now().millisecondsSinceEpoch,
           );
+          metrics.cursorAcknowledgements++;
+          metrics.cursorAfter = event.position.createdAt;
           onHydration?.call(++applied, page.length);
         }
         if (page.length < 100) break;
@@ -406,7 +445,9 @@ final class FirebaseSyncRuntime {
   Future<List<CloudMaterialMetadata>> _refresh(
     void Function()? onCatalog,
     void Function(int done, int total)? onHydration,
+    _SyncRunMetrics metrics,
   ) async {
+    metrics.mode = metrics.mode == 'unknown' ? 'full' : metrics.mode;
     await _checkConsent();
     _learningPending = 0;
     _learningInvalid = 0;
@@ -783,5 +824,52 @@ final class FirebaseSyncRuntime {
       }
     }
     return SyncRunResult.uploaded;
+  }
+}
+
+final class _SyncRunMetrics {
+  _SyncRunMetrics(String triggerSource)
+    : runId = const Uuid().v4().substring(0, 8),
+      triggerSource =
+          const {
+            'automatic',
+            'manual',
+            'resume',
+            'network_restored',
+            'startup',
+          }.contains(triggerSource)
+          ? triggerSource
+          : 'other';
+
+  final String runId;
+  final String triggerSource;
+  final Stopwatch _duration = Stopwatch()..start();
+  String mode = 'unknown';
+  String? cursorBefore;
+  String? cursorAfter;
+  int deltaQueryPages = 0;
+  int materialDocumentReads = 0;
+  int journalEvents = 0;
+  int hydrations = 0;
+  int hydrationMs = 0;
+  int cursorAcknowledgements = 0;
+  String? failureCode;
+
+  void log() {
+    if (!kDebugMode) return;
+    _duration.stop();
+    // Log only aggregate counts and a cursor timestamp. Never include account,
+    // material, Firestore document path, payload or signed URL values.
+    debugPrint(
+      'ELP_SYNC run=$runId trigger=$triggerSource mode=$mode '
+      'cursorBefore=${cursorBefore ?? "empty"} '
+      'cursorAfter=${cursorAfter ?? cursorBefore ?? "empty"} '
+      'deltaQueryPages=$deltaQueryPages journalEvents=$journalEvents '
+      'materialDocReads=$materialDocumentReads '
+      'hydrations=$hydrations hydrationMs=$hydrationMs '
+      'cursorAcks=$cursorAcknowledgements '
+      'durationMs=${_duration.elapsedMilliseconds} '
+      'failure=${failureCode ?? "none"}',
+    );
   }
 }

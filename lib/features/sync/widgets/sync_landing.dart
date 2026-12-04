@@ -40,6 +40,7 @@ final class _SyncLandingState extends ConsumerState<SyncLanding>
   SyncPreferenceKey? _key;
   bool _asking = false;
   bool _running = false;
+  String _triggerSource = 'startup';
 
   @override
   void initState() {
@@ -56,6 +57,7 @@ final class _SyncLandingState extends ConsumerState<SyncLanding>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
       _nextCatalog = null;
+      _triggerSource = 'resume';
       unawaited(_tick());
     }
   }
@@ -87,9 +89,14 @@ final class _SyncLandingState extends ConsumerState<SyncLanding>
     try {
       final now = DateTime.now();
       final refresh = _nextCatalog == null || !now.isBefore(_nextCatalog!);
+      final triggerSource = _triggerSource;
+      _triggerSource = 'automatic';
       await ref
           .read(firebaseSyncViewModelProvider.notifier)
-          .syncAutomatically(refreshCatalog: refresh);
+          .syncAutomatically(
+            refreshCatalog: refresh,
+            triggerSource: triggerSource,
+          );
       final state = ref.read(firebaseSyncViewModelProvider);
       final pending = state.queue?.pending ?? 0;
       _idlePolls = pending == 0 ? _idlePolls + 1 : 0;
@@ -119,6 +126,7 @@ final class _SyncLandingState extends ConsumerState<SyncLanding>
     }
     _idlePolls = 0;
     _nextCatalog = null;
+    _triggerSource = 'network_restored';
     ref.read(firebaseSyncViewModelProvider.notifier).notifyNetworkAvailable();
     unawaited(_tick());
   }
@@ -144,6 +152,7 @@ final class _SyncLandingState extends ConsumerState<SyncLanding>
       if (after.asData?.value == SyncPreference.enabled &&
           before?.asData?.value != SyncPreference.enabled) {
         _nextCatalog = null;
+        _triggerSource = 'startup';
         WidgetsBinding.instance.addPostFrameCallback((_) => unawaited(_tick()));
       } else if (after.asData?.value == SyncPreference.disabled &&
           before?.asData?.value == SyncPreference.enabled) {

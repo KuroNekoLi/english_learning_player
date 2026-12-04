@@ -171,7 +171,10 @@ final class FirebaseSyncViewModel extends Notifier<FirebaseSyncViewState> {
     );
   }
 
-  Future<void> syncAutomatically({required bool refreshCatalog}) async {
+  Future<void> syncAutomatically({
+    required bool refreshCatalog,
+    String triggerSource = 'automatic',
+  }) async {
     if (state.busy ||
         _activePass != null ||
         (_retryAfter?.isAfter(DateTime.now()) ?? false)) {
@@ -245,7 +248,12 @@ final class FirebaseSyncViewModel extends Notifier<FirebaseSyncViewState> {
       await _observeQueue(current, owner, pass);
       if (!_currentPass(owner, pass)) return;
       state = state.copyWith(syncing: true);
-      final catalog = await _refreshCatalog(current, owner, pass);
+      final catalog = await _refreshCatalog(
+        current,
+        owner,
+        pass,
+        triggerSource: triggerSource,
+      );
       if (!await _canPresent(current) ||
           !_currentPass(owner, pass) ||
           state.busy) {
@@ -290,8 +298,9 @@ final class FirebaseSyncViewModel extends Notifier<FirebaseSyncViewState> {
   Future<List<CloudMaterialMetadata>> _refreshCatalog(
     FirebaseSyncRuntime runtime,
     String owner,
-    Object pass,
-  ) {
+    Object pass, {
+    String triggerSource = 'manual',
+  }) {
     _phase(owner, pass, SyncPhase.catalog);
     return runtime.refresh(
       onCatalog: () => _presentCatalog(runtime),
@@ -304,6 +313,7 @@ final class FirebaseSyncViewModel extends Notifier<FirebaseSyncViewState> {
           );
         }
       },
+      triggerSource: triggerSource,
     );
   }
 
