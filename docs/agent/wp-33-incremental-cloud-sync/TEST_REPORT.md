@@ -30,3 +30,10 @@
 - `npm run test:firebase`: **25 Node Emulator tests + 5 Flutter Firestore Emulator tests passed**, including Admin direct Firestore write → Functions journal creation and Owner/Reader journal Rules.
 - `flutter analyze --no-pub`: **0 issues**; scoped `dart format --set-exit-if-changed`: passed.
 - A runtime-delta assertion was temporarily added to the existing long sync Emulator test; it exceeded that test's 30-second timeout while replaying multiple entity feeds. The assertion was removed from that test. Runtime delta end-to-end pagination/hydration remains unverified and is retained as a WP-33.8 gap; the default-off feature flag prevents changing current production behavior.
+
+# WP-33.4 hydration coalescing
+
+- Runtime delta event order prioritizes material metadata, paired subtitle, Learning, then progress before library/standalone and word bank feeds. Playback start retains its existing immediate subtitle/Learning/progress hydration path.
+- Repeated events with the same entity hydration key share one Future per refresh pass; repeated material results are reported once. This reduces duplicate reads when journal events fan out for one material. No P0/P1/P2 queue or active-playback scheduler was added; current event feed order is a coarse priority only.
+- `flutter test --no-pub test/features/sync/sqlite_sync_delta_store_test.dart test/features/sync/firebase_sync_delta_transport_test.dart`: **11 passed**.
+- `flutter analyze --no-pub`: **0 issues**. Targeted suite does not instantiate FirebaseSyncRuntime, so direct assertion of hydration coalescing and impact on playback remain unverified.

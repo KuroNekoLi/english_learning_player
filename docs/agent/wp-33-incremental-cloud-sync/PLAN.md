@@ -5,8 +5,8 @@
 | WP-33.0 稽核與基線 | 完成（有量測限制） | 資料流、全套/Rules Emulator 基線、100–10,000 SQLite/Fake 基準已記錄；Emulator 規模化讀取成本、首播及 peak RSS 未量測，作為明確限制帶入後續 WP。 |
 | WP-33.1 架構研究 | 完成（ADR accepted，限本機/Emulator） | A–F 比較及 Fake/SQLite 證據；選定 Firestore trigger journal + REST delta pull + reconciliation。正式 rollout 未核准/未執行。 |
 | WP-33.2 狀態與游標 | 完成（本機 SQLite） | v26 scoped cursor/inbox/state；apply + acknowledgement + cursor 原子交易；重播、回滾、逆序及舊 schema 保留遷移測試通過。全套回歸首次發現舊測試硬編碼 schema 24，更新至現版；WP-33.8 再跑全套。 |
-| WP-33.3 目錄增量 | 進行中 | 已新增 Admin trigger journal 和 REST `runQuery` transport、單筆目錄 upsert/delete、feature flag；Emulator 驗收與回歸進行中。 |
-| WP-33.4 Hydration | 待決策 | 變更辨識與內容雜湊快取；字幕全文搜尋、離線/原音定位不退化。 |
+| WP-33.3 目錄增量 | 完成（驗收有保留項） | 已新增 Admin trigger journal 和 REST `runQuery` transport、單筆目錄 upsert/delete、feature flag；Rules/Functions Emulator 通過。Runtime delta E2E、分頁失敗注入仍待 WP-33.8。 |
+| WP-33.4 Hydration | 部分完成 | 變更事件按教材/集合合併 hydration；播放啟動仍直接驗證當前字幕與進度。未實作瀏覽器可見項 P1 / 近期項 P2 排程；範圍與限制見 TEST_REPORT。 |
 | WP-33.5 排程 | 待決策 | Outbox/啟動/resume/網路恢復觸發、退避與單一 flight；低頻 reconciliation。 |
 | WP-33.6 一致性 | 待決策 | failure matrix、帳號切換和舊客戶端測試通過；進度衝突沿既有 ADR。 |
 | WP-33.7 診斷 | 待決策 | 擴充既有匿名診斷，Release 不顯示敏感 debug 訊息。 |

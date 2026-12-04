@@ -199,9 +199,9 @@ final class FirebaseSyncRuntime {
       'materials',
       'subtitles',
       'learning',
-      'standaloneSubtitles',
-      'library',
       'progress',
+      'library',
+      'standaloneSubtitles',
       'wordBank',
       'wordContexts',
     ])
@@ -249,6 +249,12 @@ final class FirebaseSyncRuntime {
     var applied = 0;
     var catalogChanged = false;
     final changedMaterials = <CloudMaterialMetadata>[];
+    final reportedMaterialIds = <String>{};
+    final hydrations =
+        <
+          String,
+          Future<({bool catalogChanged, CloudMaterialMetadata? material})>
+        >{};
     onHydration?.call(0, 0);
     for (final scope in scopes) {
       while (true) {
@@ -258,9 +264,17 @@ final class FirebaseSyncRuntime {
         await store.stageEvents(scope, page);
         final pending = await store.pendingEvents(scope, limit: 100);
         for (final event in pending) {
-          final result = await _applyDeltaEvent(event);
+          final key = _deltaHydrationKey(event);
+          final hydration = hydrations.putIfAbsent(
+            key,
+            () => _applyDeltaEvent(event),
+          );
+          final result = await hydration;
           catalogChanged = catalogChanged || result.catalogChanged;
-          if (result.material case final item?) changedMaterials.add(item);
+          if (result.material case final item?
+              when reportedMaterialIds.add(item.materialId)) {
+            changedMaterials.add(item);
+          }
           await store.applyAndAdvance(
             scope,
             event,
@@ -280,6 +294,19 @@ final class FirebaseSyncRuntime {
       );
     }
     return List.unmodifiable(changedMaterials);
+  }
+
+  String _deltaHydrationKey(SyncDeltaEvent event) {
+    final id = event.materialId ?? event.entityId.split(':').first;
+    return switch (event.entityScope) {
+      'materials' ||
+      'subtitles' ||
+      'learning' ||
+      'progress' => '${event.entityScope}:$id',
+      'standaloneSubtitles' || 'library' => event.entityScope,
+      'wordBank' || 'wordContexts' => 'wordBank',
+      _ => '${event.entityScope}:${event.entityId}',
+    };
   }
 
   Future<({bool catalogChanged, CloudMaterialMetadata? material})>
