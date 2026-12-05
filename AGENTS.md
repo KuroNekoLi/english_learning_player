@@ -47,7 +47,7 @@ ELP 尚未正式上線，目前僅一位使用者。優先實際可用、清晰�
 - 有相關變更時同步更新規格、Tokens 及測試；未完成驗收與既有缺陷記錄於 WP-22 及風險文件。
 
 ## Agent Skills
-依任務選擇性讀取 `.agents/skills/`，詳見 `docs/13-skills-and-sources.md`。本專案附有 Flutter/Dart 官方維護的 Skill 副本與專案專屬 Skill `english-learning-player-engineering`。
+依任務選擇性讀取 `.agents/skills/`，詳見 `docs/13-skills-and-sources.md`。本專案附有 Flutter/Dart 官方維護的 Skill 副本與專案專屬 Skill `english-learning-player-engineering`。 開發、重構、Debug、Code Review 或架構研究時，先讀取 [ELP Engineering Skill](.agents/skills/english-learning-player-engineering/SKILL.md)；依其風險分級執行 GitNexus、Architecture Health 前後比較及棘輪原則，簡單修改不強制全量掃描。 架構敏感修改完成前必須執行 Skill 指定的 `tool/architecture_gate.py`，處理 FAIL／BLOCKED 並審查 Warning；不得以歷史基線冒充本次修改前快照。
 
 ## 每個工作包的標準流程
 1. 閱讀需求、既有規格及相關原始碼；複雜任務才需簡短計畫。

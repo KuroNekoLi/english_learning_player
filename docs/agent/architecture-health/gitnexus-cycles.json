@@ -1,0 +1,78 @@
+{
+  "status": "cycles_found",
+  "enumeration": "complete",
+  "cycleCount": 8,
+  "componentCount": 2,
+  "cycles": [
+    {
+      "files": [
+        "lib/core/db/local_database.dart",
+        "lib/core/sync/learning_outbox_entry.dart",
+        "lib/core/db/local_database.dart"
+      ]
+    },
+    {
+      "files": [
+        "lib/features/dictionary/data/original_context_playback.dart",
+        "lib/features/player/player_view_model.dart",
+        "lib/features/player/playback_prewarm_provider.dart",
+        "lib/features/sync/firebase_sync_dependencies.dart",
+        "lib/features/dictionary/dictionary_dependencies.dart",
+        "lib/features/dictionary/data/original_context_playback.dart"
+      ]
+    },
+    {
+      "files": [
+        "lib/features/dictionary/data/original_context_playback.dart",
+        "lib/features/player/player_view_model.dart",
+        "lib/features/player/player_dependencies.dart",
+        "lib/features/sync/firebase_sync_dependencies.dart",
+        "lib/features/dictionary/dictionary_dependencies.dart",
+        "lib/features/dictionary/data/original_context_playback.dart"
+      ]
+    },
+    {
+      "files": [
+        "lib/features/dictionary/data/original_context_playback.dart",
+        "lib/features/player/player_view_model.dart",
+        "lib/features/sync/firebase_sync_dependencies.dart",
+        "lib/features/dictionary/dictionary_dependencies.dart",
+        "lib/features/dictionary/data/original_context_playback.dart"
+      ]
+    },
+    {
+      "files": [
+        "lib/features/dictionary/dictionary_dependencies.dart",
+        "lib/features/player/player_dependencies.dart",
+        "lib/features/sync/firebase_sync_dependencies.dart",
+        "lib/features/dictionary/dictionary_dependencies.dart"
+      ]
+    },
+    {
+      "files": [
+        "lib/features/dictionary/dictionary_dependencies.dart",
+        "lib/features/player/player_view_model.dart",
+        "lib/features/player/playback_prewarm_provider.dart",
+        "lib/features/sync/firebase_sync_dependencies.dart",
+        "lib/features/dictionary/dictionary_dependencies.dart"
+      ]
+    },
+    {
+      "files": [
+        "lib/features/dictionary/dictionary_dependencies.dart",
+        "lib/features/player/player_view_model.dart",
+        "lib/features/player/player_dependencies.dart",
+        "lib/features/sync/firebase_sync_dependencies.dart",
+        "lib/features/dictionary/dictionary_dependencies.dart"
+      ]
+    },
+    {
+      "files": [
+        "lib/features/dictionary/dictionary_dependencies.dart",
+        "lib/features/player/player_view_model.dart",
+        "lib/features/sync/firebase_sync_dependencies.dart",
+        "lib/features/dictionary/dictionary_dependencies.dart"
+      ]
+    }
+  ]
+}
