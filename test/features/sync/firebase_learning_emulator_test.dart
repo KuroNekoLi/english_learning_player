@@ -313,10 +313,16 @@ void main() {
       addTearDown(http.close);
       final session = FirebaseAccountSession(endpoint, http);
       final uid = await session.signIn(
-        'bbc-acceptance@example.test',
+        Platform.environment['BBC_EMULATOR_EMAIL'] ??
+            'bbc-acceptance@example.test',
         Platform.environment['ELP_BBC_EMULATOR_PASSWORD']!,
       );
-      expect(uid, 'test-bbc-owner');
+      final expectedOwner = Platform.environment['BBC_EMULATOR_OWNER_UID'];
+      if (expectedOwner != null) {
+        expect(uid, expectedOwner);
+      } else {
+        expect(uid, 'test-bbc-owner');
+      }
       final owner = AccountScope(uid);
       final db = LocalDatabase(NativeDatabase.memory());
       addTearDown(db.close);
