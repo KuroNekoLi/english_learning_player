@@ -11,7 +11,7 @@
 
 ## 2. 原始碼研究
 
-優先使用 CodePilot 現有索引、Symbol Search、Call Chain、Project Knowledge 及必要的直接讀取。重要結論核對當前工作目錄、索引 freshness 及實際 Runtime 入口。區分已規劃、已實作、已整合、已部署、已驗證；分別標示原始碼、Log、工程推論與未確認事項。必要時參考官方文件及開源實作，不把第三方未公開的行為視為事實。研究深度依需求，不追查無關程式。 架構敏感任務先讀取 [ELP Engineering Skill V2](../../.agents/skills/english-learning-player-engineering/SKILL.md) 的 Architecture-aware iteration；產生 Prompt 時納入必要的既有實作重用、GitNexus 影響分析（含 freshness 與來源補查）、Architecture Health 前後快照及棘輪驗收，依風險精簡，不將候選數視為已確認違規。 架構敏感實作 Prompt 要求執行 `tool/architecture_gate.py`（本次 before、當前 after）、處理 exit 1/2 及審查 Warning，不以 Gate PASS 取代針對性測試。
+優先使用 CodePilot 現有索引、Symbol Search、Call Chain、Project Knowledge 及必要的直接讀取。重要結論核對當前工作目錄、索引 freshness 及實際 Runtime 入口。區分已規劃、已實作、已整合、已部署、已驗證；分別標示原始碼、Log、工程推論與未確認事項。必要時參考官方文件及開源實作，不把第三方未公開的行為視為事實。研究深度依需求，不追查無關程式。 架構敏感任務先讀取 [ELP Engineering Skill V2](../../.agents/skills/english-learning-player-engineering/SKILL.md) 的 Architecture-aware iteration；產生 Prompt 時納入必要的既有實作重用、GitNexus 影響分析（含 freshness 與來源補查）、Architecture Health 前後快照及棘輪驗收，依風險精簡，不將候選數視為已確認違規。 架構敏感實作 Prompt 要求執行 `tool/architecture_gate.py`（本次 before、當前 after）、處理 exit 1/2 及審查 Warning，不以 Gate PASS 取代針對性測試。 Phase 7 提交檢查獨立使用父版本與 staged tree，非工作目錄；圖譜 canary 不通過時必須回原始碼補查，不把索引新鮮度當成關係正確證明。
 
 ## 3. 架構建議
 
