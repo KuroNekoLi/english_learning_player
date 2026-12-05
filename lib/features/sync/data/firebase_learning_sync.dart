@@ -8,7 +8,7 @@ import '../../learning_content/domain/learning_document.dart';
 import 'firebase_documents.dart';
 import 'firebase_storage_objects.dart';
 
-/// Replicate one mutable cloud selection; retain local validated history.
+/// Replicate one cloud selection backed by immutable content; retain local validated history.
 final class FirebaseLearningSync {
   FirebaseLearningSync({
     required this.uid,
@@ -50,7 +50,8 @@ final class FirebaseLearningSync {
     materialId,
     'learningDocuments',
   ];
-  String _path(String materialId) => 'users/$uid/learning/$materialId/current';
+  String _path(String materialId, String objectId) =>
+      'users/$uid/learning/$materialId/$objectId';
   List<String> _current(String materialId) => [
     ..._collection(materialId),
     'current',
@@ -116,7 +117,7 @@ final class FirebaseLearningSync {
       _invalid();
     }
     final digest = sha256.convert(bytes).toString();
-    final path = _path(materialId);
+    final path = _path(materialId, digest);
     final manifest = <String, Object>{
       'schemaVersion': 1,
       'ownerId': uid,
@@ -161,7 +162,8 @@ final class FirebaseLearningSync {
     'learning_current_changed',
   );
 
-  /// Explicit owner-only deletion. The manifest is removed before the object.
+  /// Explicit owner-only deletion of the authoritative selection. Immutable
+  /// bytes remain available to concurrent readers; cleanup is a separate task.
   /// A missing manifest never falls back to historical cloud revisions.
   Future<void> deleteCurrent(String materialId) =>
       _serial(materialId, () => _deleteCurrent(materialId));
@@ -184,7 +186,6 @@ final class FirebaseLearningSync {
     }
     await _check();
     if (await documents.readDocument(uid, path) != null) _conflict();
-    await objects.deleteCurrentLearningObject(uid, materialId);
     await repository.observeCloudCurrentMissing(
       materialId,
       authorized: _authorized,
@@ -192,7 +193,7 @@ final class FirebaseLearningSync {
     );
   }
 
-  /// Only current is authoritative; previously stored hash-path manifests are
+  /// Only the current manifest is authoritative; old version manifests are
   /// retained remotely but cannot resurrect deleted or superseded content.
   Future<({int cached, int pending, int invalid})> download(
     String materialId,
@@ -225,7 +226,8 @@ final class FirebaseLearningSync {
         size is! int ||
         size <= 0 ||
         size > maxLearningBytes ||
-        manifest['storagePath'] != _path(materialId)) {
+        (manifest['storagePath'] != _path(materialId, 'current') &&
+            manifest['storagePath'] != _path(materialId, digest))) {
       return (cached: 0, pending: 0, invalid: 1);
     }
     List<int>? verified;
@@ -241,7 +243,11 @@ final class FirebaseLearningSync {
           ? local!
           : matches(saved)
           ? saved!
-          : await _verifiedRead(_path(materialId), digest, size);
+          : await _verifiedRead(
+              manifest['storagePath']! as String,
+              digest,
+              size,
+            );
       await _check();
       final latest = await documents.readDocument(uid, _current(materialId));
       if (latest == null || !_same(latest, manifest)) _conflict();

@@ -196,11 +196,16 @@ final class FirebaseStorageObjects {
     required List<int> bytes,
     required String digest,
   }) async {
-    if (!path.startsWith('users/$uid/learning/') ||
+    final parts = path.split('/');
+    if (parts.length != 5 ||
+        parts[0] != 'users' ||
+        parts[1] != uid ||
+        parts[2] != 'learning' ||
+        !RegExp(r'^[A-Za-z0-9_-]{1,128}$').hasMatch(parts[3]) ||
+        parts[4] != digest ||
         bytes.isEmpty ||
         bytes.length > 2097152 ||
         crypto.sha256.convert(bytes).toString() != digest ||
-        !path.endsWith('/current') ||
         session.uid != uid) {
       _invalidAsset();
     }
@@ -210,7 +215,6 @@ final class FirebaseStorageObjects {
       bytes: bytes,
       digest: digest,
       type: 'application/json',
-      mutable: true,
     );
   }
 
@@ -220,14 +224,9 @@ final class FirebaseStorageObjects {
     required List<int> bytes,
     required String digest,
     required String type,
-    bool mutable = false,
   }) async {
     var existing = await _objectMetadata(uid, path);
-    if (existing == null ||
-        (mutable &&
-            (existing['metadata'] is! Map ||
-                existing['metadata']['sha256'] != digest ||
-                int.tryParse('${existing['size']}') != bytes.length))) {
+    if (existing == null) {
       final boundary = const Uuid().v4();
       final metadata = {
         'name': path,
@@ -249,8 +248,9 @@ final class FirebaseStorageObjects {
           ...utf8.encode('\r\n--$boundary--'),
         ],
       );
-      if (!mutable &&
-          (response.statusCode == 403 || response.statusCode == 409)) {
+      if (response.statusCode == 403 ||
+          response.statusCode == 409 ||
+          response.statusCode == 412) {
         await http.read(response).drain<void>();
         existing = await _objectMetadata(uid, path);
         if (existing == null) {
@@ -276,23 +276,6 @@ final class FirebaseStorageObjects {
         int.tryParse('${existing['size']}') != bytes.length) {
       _invalidAsset();
     }
-  }
-
-  Future<void> deleteCurrentLearningObject(
-    String uid,
-    String materialId,
-  ) async {
-    if (session.uid != uid ||
-        !RegExp(r'^[A-Za-z0-9_-]{1,128}$').hasMatch(materialId)) {
-      _invalidAsset();
-    }
-    final response = await http.send(
-      'DELETE',
-      endpoint.storage(object: 'users/$uid/learning/$materialId/current'),
-      authorization: () async => 'Firebase ${await _authToken()}',
-    );
-    if (response.statusCode != 404) await http.requireSuccess(response);
-    await http.read(response).drain<void>();
   }
 
   Future<Map<String, dynamic>?> _objectMetadata(String uid, String path) async {

@@ -116,13 +116,16 @@ service cloud.firestore {
           && (documentId == 'current' || d.documentId == documentId)
           && d.sha256 is string && d.sha256.matches('^[a-f0-9]{64}$')
           && d.byteLength is int && d.byteLength > 0 && d.byteLength <= 2097152
-          && d.storagePath == 'users/' + uid + '/learning/' + materialId + '/'
-            + (documentId == 'current' ? 'current' : d.sha256)
+          && (d.storagePath == 'users/' + uid + '/learning/' + materialId + '/' + d.sha256
+            || (documentId == 'current' && d.storagePath == 'users/' + uid + '/learning/' + materialId + '/current'))
           && exists(/databases/$(database)/documents/users/$(uid)/materials/$(materialId));
       }
       allow read: if canReadOwner(uid);
       allow create: if canWriteOwner(uid) && validLearning();
-      allow update: if canWriteOwner(uid) && validLearning();
+      allow update: if canWriteOwner(uid) && validLearning()
+        && (documentId != 'current'
+          || resource.data.storagePath == 'users/' + uid + '/learning/' + materialId + '/current'
+          || request.resource.data.storagePath == 'users/' + uid + '/learning/' + materialId + '/' + request.resource.data.sha256);
       allow delete: if canWriteOwner(uid);
     }
 

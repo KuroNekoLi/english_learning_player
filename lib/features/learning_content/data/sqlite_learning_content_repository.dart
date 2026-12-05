@@ -193,7 +193,7 @@ final class SqliteLearningContentRepository
       }
       final document = _validator.validate(input, binding.source);
       final id = _documentId(document.json);
-      if (remote) _verifyRemoteIdentity(input, remoteId, document.json);
+      if (remote) _verifyRemoteIdentity(remoteId, document.json);
       final existing = await _row(materialId, documentId: id);
       // Re-importing a historical version must not silently roll back current.
       if (existing != null) {
@@ -218,12 +218,25 @@ final class SqliteLearningContentRepository
           }
         }
         if (remote) {
+          // Preserve the verified remote representation for subsequent hash
+          // cache hits, without changing the canonical document identity or
+          // the derived indexes. Never change an unsent local selection.
+          final representation = utf8.decode(input);
+          if (existing.read<String>('payload_json') != representation &&
+              !await _hasSelectedLocalEdit(materialId)) {
+            await _db.customStatement(
+              'UPDATE learning_documents SET payload_json=? WHERE owner_id=? AND material_id=? AND document_id=?',
+              [representation, ownerId, materialId, id],
+            );
+          }
           await _clearPending(materialId, id);
           await _requireRemoteConsent(authorized);
         }
         return _revision((await _row(materialId, documentId: id))!);
       }
-      final payload = jsonEncode(_canonical(document.json));
+      final payload = remote
+          ? utf8.decode(input)
+          : jsonEncode(_canonical(document.json));
       await _db.customStatement(
         '''
         INSERT INTO learning_documents (
@@ -319,13 +332,10 @@ final class SqliteLearningContentRepository
     }
   }
 
-  void _verifyRemoteIdentity(
-    List<int> bytes,
-    String documentId,
-    LearningJson payload,
-  ) {
-    if (_documentId(payload) != documentId ||
-        utf8.decode(bytes) != jsonEncode(_canonical(payload))) {
+  void _verifyRemoteIdentity(String documentId, LearningJson payload) {
+    // Transport verifies the original byte SHA-256; semantic identity is
+    // computed independently from canonical, schema-validated JSON.
+    if (_documentId(payload) != documentId) {
       throw const LearningValidationException('documentIdMismatch', 'document');
     }
   }
@@ -358,7 +368,7 @@ final class SqliteLearningContentRepository
   }) async {
     final input = List<int>.of(bytes);
     final payload = _validator.decode(input);
-    _verifyRemoteIdentity(input, documentId, payload);
+    _verifyRemoteIdentity(documentId, payload);
     if (!const {
       'missingSubtitle',
       'realign',
@@ -521,7 +531,8 @@ final class SqliteLearningContentRepository
     await _requireRemoteConsent(authorized);
   });
 
-  /// Immutable exported bytes, even if the current subtitle changed.
+  /// Validated stored bytes, even if the current subtitle changed.
+  /// Document identity is canonical; equivalent remote encodings may differ.
   Future<List<int>?> exportRevision(String materialId, String documentId) =>
       _transaction(() async {
         final row = await _row(materialId, documentId: documentId);

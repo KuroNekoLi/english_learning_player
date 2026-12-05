@@ -71,12 +71,12 @@ test.before(async () => {
     projectId,
     firestore: {
       host: '127.0.0.1',
-      port: 8080,
+      port: Number((process.env.FIRESTORE_EMULATOR_HOST || "127.0.0.1:8080").split(":").at(-1)),
       rules: fs.readFileSync(path.join(__dirname, '../../firestore.rules'), 'utf8'),
     },
     storage: {
       host: '127.0.0.1',
-      port: 9199,
+      port: Number((process.env.FIREBASE_STORAGE_EMULATOR_HOST || "127.0.0.1:9199").split(":").at(-1)),
       rules: fs.readFileSync(path.join(__dirname, '../../storage.rules'), 'utf8'),
     },
   });
@@ -647,7 +647,7 @@ test('snapshot and Sync V2 state are readable by Owner/assigned Reader and serve
   await assertFails(getDoc(doc(owner, receiptPath)));
 });
 
-test('learning manifests allow owner overwrite/delete and retain parent scope', async () => {
+test('learning manifests allow immutable pointer migration and retain parent scope', async () => {
   const owner = 'learning-rules-owner';
   const material = 'lesson';
   const id = 'd'.repeat(64);
@@ -683,6 +683,14 @@ test('learning manifests allow owner overwrite/delete and retain parent scope', 
   await assertSucceeds(setDoc(doc(db, current), currentManifest));
   await assertSucceeds(setDoc(doc(db, current), replacement));
   assert.equal((await getDoc(doc(reader, current))).data().sha256, replacement.sha256);
+  const immutable = {...replacement, storagePath: 'users/' + owner + '/learning/' + material + '/' + replacement.sha256};
+  await assertSucceeds(setDoc(doc(db, current), immutable));
+  await assertSucceeds(getDoc(doc(reader, current)));
+  await assertFails(setDoc(doc(db,current),replacement));
+  await assertFails(setDoc(doc(db,current),{...immutable,storagePath:manifest.storagePath}));
+  const next = {...immutable, documentId: 'b'.repeat(64),sha256:'c'.repeat(64),storagePath:'users/'+owner+'/learning/'+material+'/'+'c'.repeat(64)};
+  await assertSucceeds(setDoc(doc(db,current),next));
+
   for (const actor of [reader, other, anonymous]) {
     await assertFails(setDoc(doc(actor, current), replacement));
     await assertFails(deleteDoc(doc(actor, current)));
@@ -692,7 +700,7 @@ test('learning manifests allow owner overwrite/delete and retain parent scope', 
   await assertSucceeds(deleteDoc(doc(db, path)));
 });
 
-test('learning objects enforce size, MIME, UID and owner overwrite/delete', async () => {
+test('learning objects enforce immutable hash paths and legacy current compatibility', async () => {
   const owner = 'learning-storage-owner';
   const bytes = Buffer.from('{"test":1}');
   const digest = createHash('sha256').update(bytes).digest('hex');
@@ -723,5 +731,7 @@ test('learning objects enforce size, MIME, UID and owner overwrite/delete', asyn
   }
   await assertFails(uploadBytes(ref(storage,current),replacement,{...newMetadata,contentType:'text/plain'}));
   await assertSucceeds(deleteObject(ref(storage,current)));
-  await assertSucceeds(deleteObject(ref(storage,path)));
+  await assertFails(uploadBytes(ref(storage,path),replacement,metadata));
+  await assertFails(deleteObject(ref(storage,path)));
+  assert.deepEqual(Buffer.from(await getBytes(ref(storage,path))),bytes);
 });

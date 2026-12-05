@@ -113,8 +113,11 @@ service firebase.storage {
           && (objectId == 'current' || request.resource.metadata.sha256 == objectId);
       }
       allow read: if canReadLearning();
-      allow create, update: if canWriteLearning() && validLearning();
-      allow delete: if canWriteLearning();
+      allow create: if canWriteLearning() && (objectId == 'current' || resource == null) && validLearning();
+      // Legacy current remains writable until all deployed readers are upgraded.
+      // Content-addressed revisions are create-only; client cleanup cannot race a publish.
+      allow update: if canWriteLearning() && validLearning() && objectId == 'current';
+      allow delete: if canWriteLearning() && objectId == 'current';
     }
 
     match /{allPaths=**} {

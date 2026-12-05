@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:drift/drift.dart' show driftRuntimeOptions;
@@ -226,6 +227,63 @@ void main() {
     },
   );
 
+  test(
+    'remote JSON formatting preserves identity and verified bytes',
+    () async {
+      final first = await repo.publish('m', original());
+      final canonical = (await repo.exportRevision('m', first.documentId))!;
+      final formatted = utf8.encode(
+        const JsonEncoder.withIndent('  ')
+            .convert(jsonDecode(utf8.decode(canonical))),
+      );
+      expect(formatted, isNot(canonical));
+      final receiver = AccountScope(
+        'formatted-receiver',
+        cloudUid: scope.ownerId,
+      );
+      await seed(db, receiver, 'm');
+      final local = SqliteLearningContentRepository(
+        scope: receiver,
+        database: db,
+      );
+      await local.cacheRemote(
+        'm',
+        canonical,
+        expectedDocumentId: first.documentId,
+        selectIfEmpty: true,
+        authorized: () async => true,
+      );
+      await local.cacheRemote(
+        'm',
+        formatted,
+        expectedDocumentId: first.documentId,
+        selectIfEmpty: true,
+        authorized: () async => true,
+      );
+      expect(await local.exportRevision('m', first.documentId), formatted);
+      expect((await local.history('m')).length, 1);
+      expect((await local.current('m'))!.revision.documentId, first.documentId);
+      await expectLater(
+        local.cacheRemote(
+          'm',
+          formatted,
+          expectedDocumentId: 'f' * 64,
+          selectIfEmpty: true,
+          authorized: () async => true,
+        ),
+        throwsA(
+          isA<LearningValidationException>().having(
+            (e) => e.code,
+            'code',
+            'documentIdMismatch',
+          ),
+        ),
+      );
+      expect(await local.exportRevision('m', first.documentId), formatted);
+      expect(await repo.exportRevision('m', first.documentId), canonical);
+    },
+  );
+
   test('T-LC-04 cache does not override selected revision; revoked consent rolls back', () async {
     final first = await repo.publish('m', original());
     final second = await repo.publish('m', revised());
@@ -355,7 +413,7 @@ void main() {
         (await disk.customSelect('PRAGMA user_version').getSingle()).read<int>(
           'user_version',
         ),
-        29,
+        30,
       );
       final upgraded = SqliteLearningContentRepository(
         scope: scope,
