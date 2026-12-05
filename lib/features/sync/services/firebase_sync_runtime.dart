@@ -1159,16 +1159,18 @@ final class FirebaseSyncRuntime {
     if (!await consent.isCloudSyncEnabled(uid)) {
       return SyncRunResult.waitingForConsent;
     }
-    // Check the catalog before uploading any audio to Storage. A project
+    if (retryPermissionDeniedStandaloneSubtitles) {
+      await coordinator.retryPermissionDeniedStandaloneSubtitles();
+    }
+    // Avoid a Firestore collection read on an idle media pass. When work is
+    // due, verify access before uploading any audio to Storage; a project
     // configured for sign-in and Storage may still lack the Firestore database.
+    if (!await hasDueMedia(_clock())) return SyncRunResult.idle;
     await transport.documents.checkCollectionAccess(uid, [
       'users',
       uid,
       'materials',
     ]);
-    if (retryPermissionDeniedStandaloneSubtitles) {
-      await coordinator.retryPermissionDeniedStandaloneSubtitles();
-    }
     SyncRunResult mediaResult = SyncRunResult.uploaded;
     for (var i = 0; i < 20; i++) {
       var claimedPhase = SyncPhase.media;

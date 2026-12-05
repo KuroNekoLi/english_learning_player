@@ -8,6 +8,7 @@ import 'package:english_learning_player/core/files/media_store.dart';
 import 'package:english_learning_player/core/firebase/firebase_endpoint.dart';
 import 'package:english_learning_player/core/sync/sync_contracts.dart';
 import 'package:english_learning_player/core/sync/sync_delta_event.dart';
+import 'package:english_learning_player/core/sync/sqlite_sync_outbox.dart';
 import 'package:english_learning_player/core/sync/progress_policy.dart';
 import 'package:english_learning_player/features/auth/data/firebase_identity_session.dart';
 import 'package:english_learning_player/features/library/data/sqlite_material_repository.dart';
@@ -116,6 +117,51 @@ void main() {
   });
 
   tearDown(() async => database.close());
+
+  test(
+    'idle manual media pass skips the Firestore collection access query',
+    () async {
+      final account = AccountScope(localUid, cloudUid: ownerUid);
+      final outbox = SqliteSyncOutbox(scope: account, db: database);
+      final coordinator = CloudSyncCoordinator(
+        scope: account,
+        identityProvider: _Session(),
+        consentProvider: runtime.consent,
+        outbox: outbox,
+        materials: runtime.repository,
+        mediaStore: _UnusedMediaStore(),
+        transport: runtime.transport,
+      );
+      var due = false;
+      final writableRuntime = FirebaseSyncRuntime(
+        uid: ownerUid,
+        scopeId: localUid,
+        isReadOnly: false,
+        hasDueMedia: (_) async => due,
+        transport: runtime.transport,
+        coordinator: coordinator,
+        downloader: runtime.downloader,
+        consent: runtime.consent,
+        repository: runtime.repository,
+        subtitles: runtime.subtitles,
+        progress: runtime.progress,
+        progressTransport: null,
+        progressCoordinator: null,
+      );
+
+      expect(await writableRuntime.sync(mediaOnly: true), SyncRunResult.idle);
+      expect(http.requests, isEmpty);
+
+      due = true;
+      expect(await writableRuntime.sync(mediaOnly: true), SyncRunResult.idle);
+      expect(http.requests, hasLength(1));
+      expect(
+        http.requests.single.$2.path,
+        endsWith('/users/cloud-owner/materials'),
+      );
+      expect(http.requests.single.$2.queryParameters['pageSize'], '1');
+    },
+  );
 
   test('snapshot bootstrap avoids legacy reads and ten idle polls each issue one Sync State GET', () async {
     final account = AccountScope(localUid, cloudUid: ownerUid);

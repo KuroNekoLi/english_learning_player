@@ -199,7 +199,9 @@ final class AccountSnapshot {
             trackRevision is! int ||
             trackRevision < 0 ||
             (offset != null && offset is! int) ||
-            (projection != null && projection != 'original')) {
+            (projection != null &&
+                projection != 'original' &&
+                projection != 'bilingual')) {
           _invalid();
         }
       }

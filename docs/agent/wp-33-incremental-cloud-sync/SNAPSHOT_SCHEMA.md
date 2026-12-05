@@ -1,6 +1,6 @@
 # Account Catalog Snapshot Schema v1
 
-狀態：契約草案與容量 fixture 已建立；尚未有 production writer 或 client reader。
+狀態：Schema v1 已由 production Backfill 寫入並由 Flutter client reader 驗證；Catalog／Progress projector 尚未啟用。
 
 Firestore path: `users/{uid}/snapshots/catalog`
 
@@ -70,6 +70,8 @@ Firestore path: `users/{uid}/snapshots/catalog`
   ]
 }
 ```
+
+`cueProjection` 可為 `original` 或 `bilingual`；省略時沿用既有字幕 manifest 相容規則。
 
 ## Field rules
 

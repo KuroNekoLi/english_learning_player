@@ -2,6 +2,22 @@
 
 日期：2026-12-04（Asia/Taipei）
 
+## Production recovery update — 2026-12-05
+
+- Firestore Rules were deployed to `english-learning-player-auth`; Owner/assigned Reader boundaries and server-write-only snapshot/journal fields were retained. The earlier iPhone Snapshot GET 403 is addressed by this Rules release; post-release device confirmation is still pending.
+- Backfill required single-field `ownerId` Collection Group indexes for `subtitleTracks` and `learningDocuments`. They were deployed through `fieldOverrides`; both reached `READY` before the Backfill was retried.
+- Production Backfill completed after the user confirmed all account writers were paused. Read-back confirmed `catalogReady=true`, `progressReady=true`, epoch `1`, Catalog/Progress revision and high-water `0`, with matching Sync State epoch/revisions.
+- Backfill result: 402 materials, 77 folders, 797 subtitle manifests, 378 Learning manifests, 317 standalone subtitle manifests, 27 sparse progress entries. Estimated Catalog document size 536,102 bytes; Progress 9,152 bytes. Read-back found no duplicate material IDs or missing folder references. No audio or content bodies were downloaded; source collections were not modified.
+- The production indexes and Backfill were successful, but Catalog and Progress Snapshot projector Functions are still not deployed/enabled. Catalog event ordering has not passed the required source-order acceptance, so projectors were deliberately left off. iPhone Snapshot GET success and ongoing production delta behavior remain unverified.
+- New iPhone run `e2066d33`: Account Snapshot GET returned HTTP 200 and one Firestore document (2,437,477 response bytes); the client then failed with `other_sync_error` before cursor advance or Progress Snapshot fetch. A local probe against the actual Backfilled Snapshot reproduced `invalid_account_snapshot`: Flutter rejected `cueProjection: bilingual`, although subtitle sync already accepts both `original` and `bilingual`.
+- Fixed the Snapshot validator to accept both manifest projection values and updated the schema contract. The actual production Snapshot then decoded and applied successfully in a disposable in-memory SQLite database. `flutter test --no-pub test/features/sync/account_snapshot_bootstrap_test.dart`: **5 passed**; `flutter analyze --no-pub`: **0 issues**; formatter and `git diff --check`: passed. The test fixture now includes `bilingual` to prevent regression.
+- A rebuilt iPhone run is still required to verify the fix on device; the 2.44 MB figure is the REST JSON response body for one Firestore document, not an audio/SRT/Learning body download and not a billable-read count.
+- `flutter build ios --no-codesign --no-pub`: **PASS**, produced `build/ios/iphoneos/Runner.app` (42.0 MB). Unsigned; it was not installed on the iPhone.
+- Latest user-provided successful iPhone runs: manual `6c51b5e7` completed `sync_state_idle`, cursor `1:0 → 1:0`, one Sync State GET (one document), no Snapshot/Journal/Material hydration/Progress Snapshot; network-restored `a0cf2747` also completed idle with one Sync State GET and no content requests. The manual run additionally made one `firestore_materials` list preflight GET (responseBytes 1,861, document count unknown in that client log).
+- Traced the extra manual GET to `_syncMedia()` doing `checkCollectionAccess(pageSize=1)` before checking local Outbox due work. The access check is now gated on due upload work (after manual permission-retry requeue); no-due media passes skip it, while due uploads still check Firestore before Storage. The access check now parses the list envelope so the diagnostic can report returned-document count.
+- `test/features/sync/firebase_sync_delta_runtime_test.dart`: **11 passed**, including no-due skip and due-work preflight cases. These test results are local fake transport evidence; a new iPhone run is still needed to verify the query reduction.
+- After the idle media preflight change, `flutter build ios --no-codesign --no-pub` was rerun successfully; the generated iOS app remains unsigned and was not installed.
+
 ## WP-33.17 — Playback Progress Optimization
 
 - Focused `progress_sync_test.dart`, `firebase_sync_delta_runtime_test.dart`, and `player_progress_scheduler_test.dart`: **37 passed**.

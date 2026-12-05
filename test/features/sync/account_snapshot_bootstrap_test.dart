@@ -69,7 +69,7 @@ void main() {
             'byteLength': 220,
             'revision': 2,
             'offsetMs': 0,
-            'cueProjection': 'original',
+            'cueProjection': 'bilingual',
           },
         ],
         'learningManifest': {

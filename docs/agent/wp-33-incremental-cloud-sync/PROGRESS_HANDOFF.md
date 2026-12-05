@@ -2,6 +2,18 @@
 
 WP-33 incremental sync is implemented; Firestore Rules and eight journal Functions are deployed to `english-learning-player-auth`. The source feature flag defaults on. App release, manual device acceptance and several delta behavior cases remain open.
 
+## Current production recovery status — 2026-12-05
+
+- After iPhone Account Snapshot GET returned 403, the authorized Firestore Rules deployment restored the existing Owner/assigned Reader rules and server-write-only snapshot/journal access. The subsequent GET returned 404 because the account Snapshot did not yet exist.
+- Deployed the two required `ownerId` single-field Collection Group index overrides for `subtitleTracks` and `learningDocuments`; waited for both to reach `READY` before retrying Backfill.
+- With all account writers/imports paused by user confirmation, the existing Backfill tool completed. Firestore read-back verified Catalog Snapshot, Sparse Progress Snapshot, and Sync State all exist and are Ready; epoch `1`, Catalog/Progress revisions and high-waters are consistent at `0`.
+- Actual Backfill counts: 402 materials, 77 folders, 797 subtitle manifests, 378 Learning manifests, 317 standalone subtitle manifests, and 27 sparse progress entries. Estimated document sizes: Catalog 536,102 bytes; Progress 9,152 bytes. Folder references and material IDs verified; no content bodies/audio were downloaded and source documents were not modified.
+- Latest iPhone run `e2066d33` returned one Account Snapshot document (HTTP 200, responseBytes=2,437,477), then failed with `other_sync_error` before cursor advance. A local probe of the production document identified `cueProjection: bilingual` as the rejected field. The client validator now accepts both `original` and `bilingual`; applying this exact production Snapshot to disposable in-memory SQLite passed. A rebuilt iPhone retry is still pending.
+- `flutter test --no-pub test/features/sync/account_snapshot_bootstrap_test.dart`: 5 passed; `flutter analyze --no-pub`: 0 issues; `flutter build ios --no-codesign --no-pub`: succeeded (42.0 MB Runner.app). Device install/signing is not verified.
+- Latest user iPhone logs confirm the Snapshot bootstrap succeeded earlier: manual run `6c51b5e7` and network-restored run `a0cf2747` both ended `sync_state_idle` at cursor `1:0`, with one Sync State GET and no Snapshot/Journal/Progress Snapshot fetches. Manual also had one extra `firestore_materials` GET. It came from unconditional media upload access preflight; runtime now skips this query when local media Outbox has no due work and parses the query envelope for accurate document-count diagnostics when it does run. Runtime test: 11 passed. Rebuild/retry is pending.
+- Projector Functions remain absent from production and both projector flags remain default-off. Catalog source-event ordering safety is unresolved, so ongoing production Snapshot/Delta propagation is not yet restored or claimed.
+- Local uncommitted change: `firestore.indexes.json` now describes the deployed field overrides. No commit or push was made. The previous unrelated untracked architecture-health files remain untouched.
+
 ## Completed implementation
 
 - WP-33.0 audit/baseline completed before sync code changes; full catalog Fake REST and SQLite benchmarks at 100/500/1,000/5,000/10,000 recorded.

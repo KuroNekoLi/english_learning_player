@@ -32,7 +32,10 @@ final class FirebaseDocuments {
       authorization: () async => 'Bearer ${await _authToken()}',
     );
     await http.requireSuccess(response);
-    await http.read(response).drain<void>();
+    // Decode the list envelope so diagnostics can report how many documents
+    // this access preflight actually returned (the response body is counted
+    // by FirebaseHttp.json as well).
+    await http.json(response);
   }
 
   Future<List<Map<String, Object>>> listDocuments(
