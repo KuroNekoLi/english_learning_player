@@ -1,3 +1,5 @@
+import 'dart:math';
+
 import 'package:crypto/crypto.dart';
 import 'package:drift/drift.dart';
 import 'package:uuid/uuid.dart';
@@ -46,6 +48,53 @@ final class SqliteStandaloneSubtitleFileStore
   }
 
   @override
+  Future<StandaloneSubtitleFile?> promoteLocalSourceVersion(
+    String id, {
+    required int minimumRevision,
+    required int updatedAtMs,
+  }) => _database.transaction(() async {
+    final row = await _database
+        .customSelect(
+          '''SELECT * FROM standalone_subtitle_files
+         WHERE owner_id = ? AND id = ? AND is_source = 1''',
+          variables: [
+            Variable.withString(_scope.ownerId),
+            Variable.withString(id),
+          ],
+        )
+        .getSingleOrNull();
+    if (row == null) return null;
+    final revision = max(row.read<int>('revision') + 1, minimumRevision);
+    final timestamp = max(row.read<int>('updated_at_ms') + 1, updatedAtMs);
+    await _database.customStatement(
+      '''UPDATE standalone_subtitle_files SET revision = ?, updated_at_ms = ?
+         WHERE owner_id = ? AND id = ?''',
+      [revision, timestamp, _scope.ownerId, id],
+    );
+    await _database.customStatement(
+      '''DELETE FROM sync_outbox WHERE owner_id = ?
+         AND entity_type = 'standaloneSubtitle' AND entity_id = ?
+         AND state IN ('queued', 'waitingForAuth', 'needsAttention')
+         AND attempts = 0''',
+      [_scope.ownerId, id],
+    );
+    final promoted = StandaloneSubtitleFile(
+      ownerId: _scope.ownerId,
+      id: id,
+      bindingId: row.read<String>('binding_id'),
+      relativePath: row.read<String>('relative_path'),
+      sha256: row.read<String>('sha256'),
+      revision: revision,
+      createdAtMs: row.read<int>('created_at_ms'),
+      updatedAtMs: timestamp,
+      originalBytes: row.read<List<int>>('original_srt'),
+      isSource: true,
+    );
+    await _enqueue(promoted);
+    return promoted;
+  });
+
+  @override
   Future<StandaloneSubtitleFile> importFolderSubtitle({
     required String bindingId,
     required String relativePath,
@@ -81,7 +130,7 @@ final class SqliteStandaloneSubtitleFileStore
     await _database.transaction(() async {
       final current = await _database
           .customSelect(
-            '''SELECT id, revision, sha256, updated_at_ms FROM standalone_subtitle_files
+            '''SELECT id, revision, sha256, updated_at_ms, is_source FROM standalone_subtitle_files
                WHERE owner_id = ? AND binding_id = ? AND relative_path = ?''',
             variables: [
               Variable.withString(_scope.ownerId),
@@ -91,6 +140,7 @@ final class SqliteStandaloneSubtitleFileStore
           )
           .getSingleOrNull();
       if (current != null) {
+        if (current.read<int>('is_source') == 1) return;
         final revision = current.read<int>('revision');
         final hash = current.read<String>('sha256');
         final updatedAt = current.read<int>('updated_at_ms');
@@ -107,7 +157,7 @@ final class SqliteStandaloneSubtitleFileStore
         }
         await _database.customStatement(
           '''UPDATE standalone_subtitle_files SET sha256 = ?, byte_length = ?,
-             original_srt = ?, revision = ?, created_at_ms = ?, updated_at_ms = ?
+            original_srt = ?, revision = ?, created_at_ms = ?, updated_at_ms = ?, is_source = 0
              WHERE owner_id = ? AND id = ?''',
           [
             file.sha256,
@@ -131,8 +181,8 @@ final class SqliteStandaloneSubtitleFileStore
       await _database.customStatement(
         '''INSERT INTO standalone_subtitle_files
            (owner_id, id, binding_id, relative_path, sha256, byte_length,
-            original_srt, revision, created_at_ms, updated_at_ms)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)''',
+            original_srt, revision, created_at_ms, updated_at_ms, is_source)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)''',
         [
           _scope.ownerId,
           file.id,
@@ -171,7 +221,25 @@ final class SqliteStandaloneSubtitleFileStore
           )
           .getSingleOrNull();
       if (current != null && current.read<String>('sha256') == sha256) {
-        return _fromRow(current);
+        if (enqueue && current.read<int>('is_source') != 1) {
+          await _database.customStatement(
+            '''UPDATE standalone_subtitle_files SET is_source = 1
+               WHERE owner_id = ? AND id = ?''',
+            [_scope.ownerId, current.read<String>('id')],
+          );
+        }
+        return StandaloneSubtitleFile(
+          ownerId: _scope.ownerId,
+          id: current.read<String>('id'),
+          bindingId: bindingId,
+          relativePath: relativePath,
+          sha256: sha256,
+          revision: current.read<int>('revision'),
+          createdAtMs: current.read<int>('created_at_ms'),
+          updatedAtMs: current.read<int>('updated_at_ms'),
+          originalBytes: bytes,
+          isSource: enqueue || current.read<int>('is_source') == 1,
+        );
       }
       final id =
           current?.read<String>('id') ??
@@ -192,11 +260,12 @@ final class SqliteStandaloneSubtitleFileStore
       await _database.customStatement(
         '''INSERT INTO standalone_subtitle_files
            (owner_id, id, binding_id, relative_path, sha256, byte_length,
-            original_srt, revision, created_at_ms, updated_at_ms)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            original_srt, revision, created_at_ms, updated_at_ms, is_source)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
            ON CONFLICT(owner_id, id) DO UPDATE SET sha256 = excluded.sha256,
              byte_length = excluded.byte_length, original_srt = excluded.original_srt,
-             revision = excluded.revision, updated_at_ms = excluded.updated_at_ms''',
+             revision = excluded.revision, updated_at_ms = excluded.updated_at_ms,
+             is_source = MAX(standalone_subtitle_files.is_source, excluded.is_source)''',
         [
           _scope.ownerId,
           id,
@@ -208,20 +277,23 @@ final class SqliteStandaloneSubtitleFileStore
           revision,
           createdAtMs,
           nowMs,
+          enqueue ? 1 : 0,
         ],
       );
       if (enqueue) {
-        await SqliteSyncOutbox.enqueueStandaloneSubtitleInTransaction(
-          db: _database,
-          ownerId: _scope.ownerId,
-          fileId: id,
-          bindingId: bindingId,
-          relativePath: relativePath,
-          sha256: sha256,
-          byteLength: bytes.length,
-          revision: revision,
-          updatedAtMs: nowMs,
-          nowMs: nowMs,
+        await _enqueue(
+          StandaloneSubtitleFile(
+            ownerId: _scope.ownerId,
+            id: id,
+            bindingId: bindingId,
+            relativePath: relativePath,
+            sha256: sha256,
+            revision: revision,
+            createdAtMs: createdAtMs,
+            updatedAtMs: nowMs,
+            originalBytes: bytes,
+            isSource: true,
+          ),
         );
       }
       return StandaloneSubtitleFile(
@@ -234,6 +306,7 @@ final class SqliteStandaloneSubtitleFileStore
         createdAtMs: createdAtMs,
         updatedAtMs: nowMs,
         originalBytes: bytes,
+        isSource: enqueue,
       );
     });
   }
@@ -248,7 +321,22 @@ final class SqliteStandaloneSubtitleFileStore
     createdAtMs: row.read<int>('created_at_ms'),
     updatedAtMs: row.read<int>('updated_at_ms'),
     originalBytes: row.read<List<int>>('original_srt'),
+    isSource: row.read<int>('is_source') == 1,
   );
+
+  Future<void> _enqueue(StandaloneSubtitleFile file) =>
+      SqliteSyncOutbox.enqueueStandaloneSubtitleInTransaction(
+        db: _database,
+        ownerId: _scope.ownerId,
+        fileId: file.id,
+        bindingId: file.bindingId,
+        relativePath: file.relativePath,
+        sha256: file.sha256,
+        byteLength: file.byteLength,
+        revision: file.revision,
+        updatedAtMs: file.updatedAtMs,
+        nowMs: file.updatedAtMs,
+      );
 
   void _validate(
     String bindingId,

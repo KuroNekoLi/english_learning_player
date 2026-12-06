@@ -17,6 +17,8 @@ const {
 } = require('../../firebase-functions/access.cjs');
 
 const projectId = 'demo-english-learning-player';
+const firestorePort = Number(process.env.ELP_FIREBASE_FIRESTORE_EMULATOR_PORT || 8080);
+const storagePort = Number(process.env.ELP_FIREBASE_STORAGE_EMULATOR_PORT || 9199);
 let environment;
 
 const sha = 'a'.repeat(64);
@@ -71,12 +73,12 @@ test.before(async () => {
     projectId,
     firestore: {
       host: '127.0.0.1',
-      port: 8080,
+      port: firestorePort,
       rules: fs.readFileSync(path.join(__dirname, '../../firestore.rules'), 'utf8'),
     },
     storage: {
       host: '127.0.0.1',
-      port: 9199,
+      port: storagePort,
       rules: fs.readFileSync(path.join(__dirname, '../../storage.rules'), 'utf8'),
     },
   });

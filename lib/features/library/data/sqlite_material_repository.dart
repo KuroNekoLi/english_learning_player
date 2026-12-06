@@ -21,6 +21,7 @@ import '../../subtitles/standalone_subtitle_file_repository.dart';
 final class SqliteMaterialRepository
     implements
         MaterialRepository,
+        SourceMaterialReplacementRepository,
         FolderReconciliationRepository,
         CloudMaterialCacheRepository,
         CloudSubtitleCacheRepository,
@@ -50,6 +51,17 @@ final class SqliteMaterialRepository
   @override
   Future<List<StandaloneSubtitleFile>> listStandaloneSubtitleFiles() =>
       _standaloneSubtitles.listStandaloneSubtitleFiles();
+
+  @override
+  Future<StandaloneSubtitleFile?> promoteLocalSourceVersion(
+    String id, {
+    required int minimumRevision,
+    required int updatedAtMs,
+  }) => _standaloneSubtitles.promoteLocalSourceVersion(
+    id,
+    minimumRevision: minimumRevision,
+    updatedAtMs: updatedAtMs,
+  );
 
   @override
   Future<StandaloneSubtitleFile> importFolderSubtitle({
@@ -1080,6 +1092,79 @@ final class SqliteMaterialRepository
         downloadedAt: storedCreatedAt,
       ),
       wasDuplicate: false,
+    );
+  });
+
+  @override
+  Future<LearningMaterial> replaceAudioFromSource({
+    required StoredAudioAsset asset,
+    required String sourceKey,
+    required String materialId,
+    required String sourceFileName,
+    required DateTime updatedAt,
+  }) async => _database.transaction(() async {
+    final existing = await _database
+        .customSelect(
+          '''SELECT m.title, m.created_at_ms FROM materials m
+         WHERE m.owner_id = ? AND m.id = ?''',
+          variables: [
+            Variable.withString(_scope.ownerId),
+            Variable.withString(materialId),
+          ],
+        )
+        .getSingleOrNull();
+    if (existing == null) throw StateError('Source material is missing.');
+    final at = DateTime.fromMillisecondsSinceEpoch(
+      updatedAt.millisecondsSinceEpoch,
+      isUtc: true,
+    );
+    final assetId = await _ensureAsset(asset, at);
+    await _database.customStatement(
+      '''UPDATE materials SET audio_asset_id = ?, source_file_name = ?,
+         duration_ms = NULL, status = 'localReady'
+         WHERE owner_id = ? AND id = ?''',
+      [assetId, sourceFileName, _scope.ownerId, materialId],
+    );
+    await _database.customStatement(
+      '''INSERT OR IGNORE INTO material_sources
+         (owner_id, source_key, asset_id, material_id) VALUES (?, ?, ?, ?)''',
+      [_scope.ownerId, sourceKey, assetId, materialId],
+    );
+    final payload = SqliteSyncOutbox.canonicalMaterialPayload(
+      materialId: materialId,
+      title: existing.read<String>('title'),
+      sourceFileName: sourceFileName,
+      assetId: assetId,
+      sha256: asset.sha256,
+      byteLength: asset.byteLength,
+      mediaType: asset.mediaType,
+    );
+    await _database.customStatement(
+      '''DELETE FROM sync_outbox WHERE owner_id = ? AND entity_type = 'material'
+         AND entity_id = ? AND state IN ('queued', 'waitingForAuth', 'needsAttention')
+         AND attempts = 0''',
+      [_scope.ownerId, materialId],
+    );
+    await SqliteSyncOutbox.enqueueMaterialInTransaction(
+      db: _database,
+      ownerId: _scope.ownerId,
+      materialId: materialId,
+      payloadJson: payload,
+      nowMs: at.millisecondsSinceEpoch,
+    );
+    return LearningMaterial(
+      id: materialId,
+      ownerId: _scope.ownerId,
+      title: existing.read<String>('title'),
+      sourceFileName: sourceFileName,
+      audioAssetId: assetId,
+      audioSha256: asset.sha256,
+      byteLength: asset.byteLength,
+      status: MaterialStatus.localReady,
+      createdAt: DateTime.fromMillisecondsSinceEpoch(
+        existing.read<int>('created_at_ms'),
+        isUtc: true,
+      ),
     );
   });
 

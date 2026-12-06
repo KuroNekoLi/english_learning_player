@@ -249,6 +249,44 @@ void main() {
   });
 
   test(
+    'changed iCloud audio replaces the existing material in place',
+    () async {
+      gateway.put('Talks/Lesson.mp3', [1, 2, 3]);
+      expect((await scan()).importedAudio, 1);
+      final original = (await materials.listMaterials()).single;
+      final originalAsset = (await materials.audioAssetForMaterial(
+        original.id,
+      ))!;
+      expect(original.audioSha256, originalAsset.sha256);
+
+      gateway.put('Talks/Lesson.mp3', [4, 5, 6, 7]);
+      final changed = await scan();
+      final updated = (await materials.listMaterials()).single;
+      final updatedAsset = (await materials.audioAssetForMaterial(updated.id))!;
+
+      expect(changed.updatedAudio, 1);
+      expect(changed.importedAudio, 0);
+      expect(updated.id, original.id);
+      expect(updated.title, original.title);
+      expect(updatedAsset.sha256, isNot(originalAsset.sha256));
+      expect(updatedAsset.byteLength, 4);
+      expect(
+        await database
+            .customSelect(
+              "SELECT state, payload_json FROM sync_outbox WHERE owner_id = ? AND entity_type = 'material' AND entity_id = ? AND state != 'completed'",
+              variables: [
+                Variable.withString(scope.ownerId),
+                Variable.withString(original.id),
+              ],
+            )
+            .get(),
+        hasLength(1),
+      );
+      expect((await scan()).updatedAudio, 0);
+    },
+  );
+
+  test(
     'a fresh source nests its first-level folders under the selected root',
     () async {
       gateway.put('娛樂與媒體/A.mp3', [1, 2, 3]);

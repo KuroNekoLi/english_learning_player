@@ -6,6 +6,9 @@ const test = require('node:test');
 const { Firestore } = require('../../firebase-functions/node_modules/@google-cloud/firestore');
 
 const projectId = 'demo-english-learning-player';
+const firestorePort = Number(process.env.ELP_FIREBASE_FIRESTORE_EMULATOR_PORT || 8080);
+const authPort = Number(process.env.ELP_FIREBASE_AUTH_EMULATOR_PORT || 9099);
+const functionsPort = Number(process.env.ELP_FIREBASE_FUNCTIONS_EMULATOR_PORT || 5001);
 
 function payloadHash(payload) {
   return createHash('sha256').update(JSON.stringify(payload)).digest('hex');
@@ -14,7 +17,7 @@ function payloadHash(payload) {
 async function callSyncProgress(idToken, payload, opId) {
   const hash = payloadHash(payload);
   const response = await fetch(
-    `http://127.0.0.1:5001/${projectId}/us-central1/syncProgress`,
+    `http://127.0.0.1:${functionsPort}/${projectId}/us-central1/syncProgress`,
     {
       method: 'POST',
       headers: {
@@ -39,10 +42,10 @@ test('syncProgress accepts unpublished-material progress without rewriting uncha
   timeout: 30000,
   skip: process.env.ELP_RUN_FIREBASE_TEST !== '1',
 }, async () => {
-  const db = new Firestore({ projectId, host: '127.0.0.1:8080', ssl: false });
+  const db = new Firestore({ projectId, host: `127.0.0.1:${firestorePort}`, ssl: false });
   try {
     const authResponse = await fetch(
-      'http://127.0.0.1:9099/identitytoolkit.googleapis.com/v1/accounts:signUp?key=fake-api-key',
+      `http://127.0.0.1:${authPort}/identitytoolkit.googleapis.com/v1/accounts:signUp?key=fake-api-key`,
       {
         method: 'POST',
         headers: { 'content-type': 'application/json' },

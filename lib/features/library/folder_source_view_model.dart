@@ -377,6 +377,7 @@ final class FolderSourceViewModel extends Notifier<FolderSourceState> {
         conflicts: result.conflicts,
         reconciliationSummary:
             result.importedAudio +
+                    result.updatedAudio +
                     result.importedSubtitles +
                     result.renamedAudio +
                     result.failures +
@@ -385,7 +386,7 @@ final class FolderSourceViewModel extends Notifier<FolderSourceState> {
                     result.unmatchedLearning +
                     result.learningFailures >
                 0
-            ? '新增媒體 ${result.importedAudio}、字幕 ${result.importedSubtitles}、'
+            ? '新增媒體 ${result.importedAudio}、更新媒體 ${result.updatedAudio}、字幕 ${result.importedSubtitles}、'
                   '學習教材 ${result.importedLearning}、未配對 ${result.unmatchedLearning}、失敗 ${result.learningFailures}；'
                   '改名沿用 ${result.renamedAudio}、歧義 ${result.ambiguousSubtitles}、'
                   '失敗 ${result.failures}'

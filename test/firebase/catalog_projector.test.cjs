@@ -120,6 +120,25 @@ test('transaction projector updates snapshot, state and direct-payload journal a
   assert.equal([...documents.keys()].filter((path) => path.includes('/catalogEvents/items/')).length, 1);
 });
 
+test('delayed source trigger projects the current Firestore document image', async () => {
+  const { db, documents } = harness();
+  documents.set('users/owner/materials/lesson-1', material('lesson-1', {
+    title: 'Latest source title',
+    assetSha256: 'd'.repeat(64),
+  }));
+  const project = createCatalogProjector({ db, FieldValue });
+  await project(
+    { id: 'delayed-trigger', params: { uid: 'owner' } },
+    { scope: 'materials', id: 'lesson-1', operation: 'delete', entity: material('lesson-1') },
+    db.doc('users/owner/materials/lesson-1'),
+  );
+  const snapshot = documents.get('users/owner/snapshots/catalog');
+  const journal = [...documents.entries()].find(([path]) => path.includes('/catalogEvents/items/'))[1];
+  assert.equal(snapshot.materials[0].displayName, 'Latest source title');
+  assert.equal(snapshot.materials[0].sha256, 'd'.repeat(64));
+  assert.equal(journal.operation, 'upsert');
+});
+
 test('projector waits for a ready backfill and rejects catalog hard-limit overflow', async () => {
   const notReady = harness();
   notReady.documents.set('users/owner/syncV2/state', { epoch: 2, catalogRevision: 0, catalogReady: false });

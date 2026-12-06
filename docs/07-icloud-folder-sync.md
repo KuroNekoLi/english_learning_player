@@ -45,7 +45,7 @@ WP-11 實作由 `MethodChannelFolderAccessGateway` 對應 Swift `FolderAccessPlu
 - 清單 sourceMissing 是非破壞性狀態。只有明確「從 App 雲端移除」才提交刪除操作。
 - 大量檔案分批，提供掃描進度，尊重 Mac 電量、網路及儲存空間限制。
 
-WP-12 本機 reconciliation：完整 inventory 成功返回後才將舊來源目錄標為缺席；available M4A/MP3/WebM 複製到帳號私有媒體並經 WP-02 importer 建立 material/outbox；本機 playlist entry 與來源目錄在 account DB 保存。WebM 可匯入、同步及下載；目前 just_audio 播放器不提供影片畫面播放。`匯入資料夾` 同時將所選資料夾建立為教材庫分類資料夾，並依來源相對路徑建立子資料夾、把教材放入對應分類。分類 ID 由帳號資料夾 binding 與相對目錄穩定計算，重掃會重用既有分類；根資料夾標題沿用選取資料夾名稱。新增媒體複製時沿用單檔匯入的進度卡，掃描/匯入完成後清除暫存進度。空資料夾不會出現在 inventory，因此不建立空的巢狀分類。pendingDownload 視為仍存在，不推導刪除。rename 只在同 binding 下找到唯一「本次未見的舊來源 + 相同 SHA-256」時沿用 material；多個候選保留為獨立教材，避免違反 ADR-020。字幕候選由 WP-03 matcher 精確 stem 比對；含語言標記者按標記配對，單一同 stem 未標記 SRT 由內容自動偵測單語/雙語，歧義不自動選；手動選取優先，字幕晚到的下一次 reconcile 會匯入，重複 bytes 不重複建立 track。除此之外，每份可讀 SRT 都以獨立來源檔保存原始 bytes 與完整相對路徑，即使沒有同名影音、格式異常或無法辨識語言也不丟棄；接收端透過獨立 manifest 下載至目前帳號的本機資料庫。來源 SRT 2 MiB 以下可同步；較大的 SRT 不會自動上傳並顯示同步錯誤。來源缺席只標記 source catalog，不刪教材、playlist entry、bookmark、progress 或雲端 SRT。
+WP-12 本機 reconciliation：完整 inventory 成功返回後才將舊來源目錄標為缺席；available M4A/MP3/WebM 複製到帳號私有媒體並經 WP-02 importer 建立 material/outbox；本機 playlist entry 與來源目錄在 account DB 保存。WebM 可匯入、同步及下載；目前 just_audio 播放器不提供影片畫面播放。`匯入資料夾` 同時將所選資料夾建立為教材庫分類資料夾，並依來源相對路徑建立子資料夾、把教材放入對應分類。分類 ID 由帳號資料夾 binding 與相對目錄穩定計算，重掃會重用既有分類；根資料夾標題沿用選取資料夾名稱。新增媒體複製時沿用單檔匯入的進度卡，掃描/匯入完成後清除暫存進度。空資料夾不會出現在 inventory，因此不建立空的巢狀分類。pendingDownload 視為仍存在，不推導刪除。rename 只在同 binding 下找到唯一「本次未見的舊來源 + 相同 SHA-256」時沿用 material；多個候選保留為獨立教材，避免違反 ADR-020。**同一路徑的音訊 SHA-256 改變時，以唯讀 iCloud 來源為準，在本機以已驗證新 bytes 原地替換同一 material 的音訊引用，並排入更新後的 material outbox；教材 ID、資料夾、進度、收藏及學習記錄保留。**字幕候選由 WP-03 matcher 精確 stem 比對；含語言標記者按標記配對，單一同 stem 未標記 SRT 由內容自動偵測單語/雙語，歧義不自動選；手動選取優先，字幕晚到的下一次 reconcile 會匯入，重複 bytes 不重複建立 track。除此之外，每份可讀 SRT 都以獨立來源檔保存原始 bytes 與完整相對路徑，即使沒有同名影音、格式異常或無法辨識語言也不丟棄；接收端透過獨立 manifest 下載至目前帳號的本機資料庫。**相同 binding + 相對路徑的 SRT 以本機來源版本為準；若雲端 revision 較高，來源端提升 revision 後重送，接收端不會覆蓋本機來源副本。**來源 SRT 2 MiB 以下可同步；較大的 SRT 不會自動上傳並顯示同步錯誤。來源缺席只標記 source catalog，不刪教材、playlist entry、bookmark、progress 或雲端 SRT。雲端獨有項目保留，不因本機目錄沒有該路徑而刪除。
 
 雲端資產目前統一限制為 200 MiB，接受 `audio/mp4`、`audio/mpeg`、`video/webm`。瀏覽器 multipart 路徑會在記憶體組合最多一個 200 MiB 資產；大檔上傳的記憶體與網路中斷風險仍需納入後續效能驗收。
 
@@ -56,6 +56,10 @@ WP-12 本機 reconciliation：完整 inventory 成功返回後才將舊來源目
 使用者也可在任一教材分類（包含巢狀子資料夾）直接執行「匯入媒體至此資料夾」；選取後匯入的音訊會加入目前分類，並沿用單檔匯入進度及結果提示。這是手動選檔匯入，不會建立或更改 iCloud 來源授權。教材庫頂端的「匯入資料夾」只在 macOS 啟用；每次成功授權/掃描後都顯示來源名稱與 inventory 數量，拒權或掃描失敗時顯示可辨識錯誤。Android、iOS、Web 明確標示此功能僅 macOS，點擊會說明平台限制與「匯入媒體」替代方式；Web 仍使用手動多檔選取。
 
 遠端清單與分類欄位經 `libraryChanges` 同步，包括 folder name、parent、material-folder assignment 與刪除標記；使用者明確選取的來源 binding、security-scoped bookmark 及來源相對路徑仍只保存在該 Mac。每次同步最多送出一批 20 筆 library changes，若尚有待送資料須再執行/等待下一輪同步。跨裝置實際顯示仍須確認正式 Rules 已部署且目標裝置更新到支援版本。
+
+### 帳號目錄快照更新
+
+教材、字幕 manifest、獨立 SRT 或 `libraryChanges` 寫入 Firebase 後，帳號目錄快照由 `projectCatalog*` Cloud Functions 交易更新，並同步推進 `syncV2/state` 與 journal；客戶端不直接寫快照。Functions 會在投影交易重新讀取當前來源文件，讓重試／延遲事件投影最新資料。**2026-12-06 已在 `english-learning-player-auth` 部署五個 Catalog Projector Functions，均為 ACTIVE，`ELP_ACCOUNT_SNAPSHOT_ENABLED=true`；教材等來源文件成功寫入後會自動更新快照，無須手動重刷。**
 
 ## 6. macOS 常駐 Agent
 可獨立規劃 `SMAppService` Login Item/Background Agent，但不納入最先端到端驗收。沒有 Login Item 時只有 App 程序正在運作才可能持續監控。Mac 必須開機、有網路、授權仍有效，才可能同步新檔。

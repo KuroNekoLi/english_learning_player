@@ -5,6 +5,12 @@ abstract interface class StandaloneSubtitleFileRepository {
 
   Future<List<StandaloneSubtitleFile>> listStandaloneSubtitleFiles();
 
+  Future<StandaloneSubtitleFile?> promoteLocalSourceVersion(
+    String id, {
+    required int minimumRevision,
+    required int updatedAtMs,
+  });
+
   Future<StandaloneSubtitleFile> importFolderSubtitle({
     required String bindingId,
     required String relativePath,

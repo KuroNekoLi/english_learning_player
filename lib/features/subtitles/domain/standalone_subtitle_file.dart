@@ -11,6 +11,7 @@ final class StandaloneSubtitleFile {
     required this.createdAtMs,
     required this.updatedAtMs,
     required List<int> originalBytes,
+    this.isSource = false,
   }) : originalBytes = Uint8List.fromList(originalBytes);
 
   final String ownerId;
@@ -22,6 +23,7 @@ final class StandaloneSubtitleFile {
   final int createdAtMs;
   final int updatedAtMs;
   final Uint8List originalBytes;
+  final bool isSource;
 
   int get byteLength => originalBytes.length;
 }

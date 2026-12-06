@@ -21,20 +21,7 @@ final class AudioImportService {
     void Function(int bytesCopied, int? totalBytes)? onProgress,
   }) async {
     AudioFileType.fromName(source.name);
-    var bytesCopied = 0;
-    final trackedSource = AudioImportSource(
-      sourceKey: source.sourceKey,
-      name: source.name,
-      byteLength: source.byteLength,
-      openRead: () async* {
-        await for (final chunk in source.openRead()) {
-          bytesCopied += chunk.length;
-          onProgress?.call(bytesCopied, source.byteLength);
-          yield chunk;
-        }
-      },
-    );
-    final stored = await _mediaStore.copyAndHash(trackedSource);
+    final stored = await _copyAndHash(source, onProgress);
     final now = DateTime.now().toUtc();
     final result = await _repository.insertAudio(
       asset: StoredAudioAsset(
@@ -53,6 +40,58 @@ final class AudioImportService {
     return ImportResult(
       material: result.material,
       wasDuplicate: result.wasDuplicate,
+    );
+  }
+
+  Future<LearningMaterial> replaceAudioFromSource(
+    AudioImportSource source, {
+    required String materialId,
+    required String expectedSha256,
+    void Function(int bytesCopied, int? totalBytes)? onProgress,
+  }) async {
+    AudioFileType.fromName(source.name);
+    final repository = _repository;
+    if (repository is! SourceMaterialReplacementRepository) {
+      throw StateError('Source audio replacement is not supported.');
+    }
+    final stored = await _copyAndHash(source, onProgress);
+    if (stored.sha256 != expectedSha256) {
+      throw const AudioImportException('source_changed_during_import');
+    }
+    return (repository as SourceMaterialReplacementRepository)
+        .replaceAudioFromSource(
+          asset: StoredAudioAsset(
+            id: _uuid.v4(),
+            sha256: stored.sha256,
+            byteLength: stored.byteLength,
+            mediaType: stored.mediaType,
+            relativePath: stored.relativePath,
+          ),
+          sourceKey: source.sourceKey,
+          materialId: materialId,
+          sourceFileName: source.name,
+          updatedAt: DateTime.now().toUtc(),
+        );
+  }
+
+  Future<ImportedAudio> _copyAndHash(
+    AudioImportSource source,
+    void Function(int bytesCopied, int? totalBytes)? onProgress,
+  ) async {
+    var bytesCopied = 0;
+    return _mediaStore.copyAndHash(
+      AudioImportSource(
+        sourceKey: source.sourceKey,
+        name: source.name,
+        byteLength: source.byteLength,
+        openRead: () async* {
+          await for (final chunk in source.openRead()) {
+            bytesCopied += chunk.length;
+            onProgress?.call(bytesCopied, source.byteLength);
+            yield chunk;
+          }
+        },
+      ),
     );
   }
 

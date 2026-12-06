@@ -265,9 +265,9 @@
 - 選擇：每份可讀來源 SRT 都保存為獨立 `StandaloneSubtitleFile`，不以字幕 parser 是否成功或 `SubtitleFilenameMatcher` 是否找到教材作為同步門檻。教材字幕軌仍按既有 WP-03/WP-16 契約管理；獨立檔案用來完整保留來源 SRT 和相對路徑，避免 68 份未配對字幕遺漏。
 - 本機資料契約：schema v16 新增 owner-scoped `standalone_subtitle_files`，stable ID 由 account scope、binding ID 和相對路徑導出；每份記錄保存原始 bytes、SHA-256、revision、建立/更新時間。相同 path+bytes 重掃冪等；內容變更遞增 revision 並在同一交易排入 outbox。v15→v16 只新增表和索引，不改動舊教材/字幕/媒體。
 - 遠端契約：Firestore 文件 `users/{uid}/standaloneSubtitleFiles/{fileId}` 保存 binding、原始相對路徑、revision/時間、SHA-256 與 Storage path；二進位放 `users/{uid}/subtitles/standalone-{fileId}/{sha256}`。客戶端讀回驗 hash，Rules 限定 owner 寫入及 owner/授權 reader 讀取，禁止刪除；Storage object 內容定址及不可刪除。無同步同意時不讀寫雲端。
-- 來源同路徑不同 bytes 的版本比較順序為 `revision`、`updatedAtMs`，平手用 SHA-256 字典序較大者；Firebase document 以 `updateTime` 前置條件避免競爭靜默覆寫，輸掉的裝置在下次 refresh 取得勝出副本。本機同步拉取不排出站工作。來源資料夾刪檔不刪除遠端 SRT，避免未有刪除墓碑契約時破壞其他裝置資料。
+- （2026-12-06 使用者明確改定）同一 binding + 相對路徑的本機 iCloud SRT 是權威版本；來源端即使發現遠端 revision 較高，也保留本機 bytes 並以高於遠端的 revision 重送。Firebase document 仍以 `updateTime` 前置條件避免競爭靜默覆寫；競爭後依本機內容重試。非來源接收端以遠端版本更新。來源資料夾刪檔不刪除遠端 SRT，避免未有刪除墓碑契約時破壞其他裝置資料。
 - 上限：單一 SRT 2 MiB；超過上限保留來源檔與本機錯誤，不自動送 Storage。這與既有教材字幕 track 限制一致；大檔支援需另行設計分段傳輸及費用/資源限制。
-- 驗收證據：`folder_import_reconciler_test.dart` 覆蓋巢狀未配對/格式異常 SRT 保留及重掃冪等；standalone repository 測試覆蓋 path、revision、owner scope；schema v15→v16 測試保留舊教材；Firebase Rules Emulator 驗證巢狀路徑、owner/read-only 權限、非法路徑、刪除拒絕；Firebase Emulator transport 測試驗證 Storage 上傳、Firestore 發佈及另一端原始 bytes/path 恢復。正式 Rules 是否已部署與正式帳號上傳完成另列實測證據，不由 Emulator 測試推定。
+- 驗收證據：`folder_import_reconciler_test.dart` 覆蓋巢狀未配對/格式異常 SRT 保留及重掃冪等；standalone repository 測試覆蓋 path、revision、owner scope；schema v15→v16 測試保留舊教材；Firebase Rules Emulator 驗證巢狀路徑、owner/read-only 權限、非法路徑、刪除拒絕；Firebase Emulator transport 驗證 Storage 上傳、Firestore 發佈及另一端原始 bytes/path 恢復。2026-12-06 已部署並啟用五個 Catalog Projector Functions；正式帳號來源文件上傳的實際 end-to-end 仍待 owner 裝置操作確認，不以 Emulator 測試推定。
 - 決策者：使用者；日期：2026-11-28。
 
 ### ADR-043 — 手動同步返回與 OS 背景下載

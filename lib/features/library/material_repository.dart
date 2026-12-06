@@ -87,6 +87,16 @@ abstract interface class MaterialRepository {
   Future<List<SubtitleTrack>> listSubtitleTracks(String materialId);
 }
 
+abstract interface class SourceMaterialReplacementRepository {
+  Future<LearningMaterial> replaceAudioFromSource({
+    required StoredAudioAsset asset,
+    required String sourceKey,
+    required String materialId,
+    required String sourceFileName,
+    required DateTime updatedAt,
+  });
+}
+
 abstract interface class CloudSubtitleCacheRepository {
   Future<List<SubtitleTrack>> listSubtitleTracks(String materialId);
   Future<SubtitleTrack> saveDownloadedSubtitleTrack(SubtitleTrack track);

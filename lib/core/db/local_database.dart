@@ -11,7 +11,7 @@ class LocalDatabase extends GeneratedDatabase {
   LocalDatabase(super.executor);
 
   @override
-  int get schemaVersion => 30;
+  int get schemaVersion => 31;
 
   @override
   Iterable<TableInfo<Table, Object?>> get allSchemaEntities => const [];
@@ -161,6 +161,9 @@ class LocalDatabase extends GeneratedDatabase {
       if (from < 28) await _ensureMaterialSourceFileNameColumn();
       if (from < 29) await _createSyncV2Schema();
       if (from < 30) await transaction(_addProgressDispatchFence);
+      if (from < 31) {
+        await _ensureStandaloneSubtitleSourceColumn();
+      }
     },
     beforeOpen: (details) async {
       await customStatement('PRAGMA foreign_keys = ON');
@@ -631,6 +634,7 @@ class LocalDatabase extends GeneratedDatabase {
         revision INTEGER NOT NULL CHECK (revision > 0),
         created_at_ms INTEGER NOT NULL,
         updated_at_ms INTEGER NOT NULL,
+        is_source INTEGER NOT NULL DEFAULT 0 CHECK (is_source IN (0, 1)),
         PRIMARY KEY (owner_id, id),
         UNIQUE (owner_id, binding_id, relative_path)
       )
@@ -638,6 +642,24 @@ class LocalDatabase extends GeneratedDatabase {
     await customStatement('''
       CREATE INDEX IF NOT EXISTS standalone_subtitle_binding_path
       ON standalone_subtitle_files (owner_id, binding_id, relative_path)
+    ''');
+  }
+
+  Future<void> _ensureStandaloneSubtitleSourceColumn() async {
+    final columns = await customSelect(
+      'PRAGMA table_info(standalone_subtitle_files)',
+    ).get();
+    if (columns.any((row) => row.read<String>('name') == 'is_source')) return;
+    await customStatement(
+      'ALTER TABLE standalone_subtitle_files ADD COLUMN is_source INTEGER NOT NULL DEFAULT 0 CHECK (is_source IN (0, 1))',
+    );
+    await customStatement('''
+      UPDATE standalone_subtitle_files SET is_source = 1
+      WHERE EXISTS (
+        SELECT 1 FROM playlists
+        WHERE playlists.owner_id = standalone_subtitle_files.owner_id
+          AND playlists.source_binding_id = standalone_subtitle_files.binding_id
+      )
     ''');
   }
 

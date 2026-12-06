@@ -58,6 +58,12 @@ final class FirebaseStandaloneSubtitleSync {
     if (current != null) {
       final remote = _decode(current.fields);
       if (_compare(remote, file) > 0) {
+        final promoted = await repository.promoteLocalSourceVersion(
+          file.id,
+          minimumRevision: remote.revision + 1,
+          updatedAtMs: DateTime.now().millisecondsSinceEpoch,
+        );
+        if (promoted != null) return;
         final bytes = await _verifiedRead(
           remote.storagePath,
           remote.sha256,
@@ -114,6 +120,7 @@ final class FirebaseStandaloneSubtitleSync {
     for (final fields in manifests) {
       final remote = _decode(fields);
       final local = await repository.getStandaloneSubtitleFile(remote.id);
+      if (local?.isSource == true) continue;
       if (local != null && _compare(remote, local) <= 0) continue;
       final bytes = await _verifiedRead(
         remote.storagePath,

@@ -50,6 +50,8 @@ final class SqliteSyncOutbox implements SyncOutbox {
       INSERT INTO material_sync_state
         (owner_id, material_id, state, last_error, last_synced_at_ms)
       VALUES (?, ?, 'localReady', NULL, NULL)
+      ON CONFLICT(owner_id, material_id) DO UPDATE SET
+        state = 'localReady', last_error = NULL, last_synced_at_ms = NULL
       ''',
       [ownerId, materialId],
     );

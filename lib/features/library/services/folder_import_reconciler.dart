@@ -121,6 +121,7 @@ final class FolderImportReconciler {
         if (currentAudioPaths.contains(record.relativePath)) record.materialId,
     };
     var imported = 0;
+    var updated = 0;
     var renamed = 0;
     var duplicates = 0;
     var pending = 0;
@@ -161,6 +162,46 @@ final class FolderImportReconciler {
           // Existing source rows reference a material in this account. A
           // hidden material must not be recreated by a rescan of the same bytes.
           if (material == null) continue;
+        }
+        if (oldAtPath != null && oldAtPath.contentSha256 != contentHash) {
+          final existingMaterial = knownMaterials[oldAtPath.materialId];
+          if (existingMaterial == null) continue;
+          final progressIndex = importProgress.length;
+          importProgress.add(
+            MediaFileImportProgress(
+              sourceName: entry.relativePath,
+              status: MediaFileImportStatus.importing,
+            ),
+          );
+          publishProgress();
+          material = await _audioImporter.replaceAudioFromSource(
+            AudioImportSource(
+              sourceKey: sha256
+                  .convert(
+                    utf8.encode('$catalogBinding\u0000${entry.relativePath}'),
+                  )
+                  .toString(),
+              name: p.basename(entry.relativePath),
+              byteLength: entry.byteLength,
+              openRead: file.openRead,
+            ),
+            materialId: existingMaterial.id,
+            expectedSha256: contentHash,
+            onProgress: (bytesCopied, totalBytes) {
+              importProgress[progressIndex] = importProgress[progressIndex]
+                  .copyWith(
+                    bytesCopied: bytesCopied,
+                    totalBytes: totalBytes,
+                    status: MediaFileImportStatus.importing,
+                  );
+              publishProgress();
+            },
+          );
+          knownMaterials[material.id] = material;
+          importProgress[progressIndex] = importProgress[progressIndex]
+              .copyWith(status: MediaFileImportStatus.completed);
+          publishProgress();
+          updated++;
         }
         if (material == null && oldAtPath == null) {
           final renameCandidates = missingPrevious
@@ -533,6 +574,7 @@ final class FolderImportReconciler {
 
     return FolderReconciliationResult(
       importedAudio: imported,
+      updatedAudio: updated,
       renamedAudio: renamed,
       duplicateAudio: duplicates,
       importedSubtitles: subtitlesImported,
@@ -587,6 +629,7 @@ final class FolderImportReconciler {
 final class FolderReconciliationResult {
   const FolderReconciliationResult({
     required this.importedAudio,
+    this.updatedAudio = 0,
     required this.renamedAudio,
     required this.duplicateAudio,
     required this.importedSubtitles,
@@ -601,6 +644,7 @@ final class FolderReconciliationResult {
   });
 
   final int importedAudio;
+  final int updatedAudio;
   final int renamedAudio;
   final int duplicateAudio;
   final int importedSubtitles;

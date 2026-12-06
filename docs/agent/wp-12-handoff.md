@@ -7,10 +7,13 @@
 - Library 的 Mac folder panel 新增「匯入並更新清單」操作與結果摘要。
 - 從 Library 使用「匯入資料夾」時，選取的來源資料夾會成為教材庫分類根資料夾，inventory 中的相對目錄會建立為巢狀分類，音訊教材加入對應分類。使用 binding + 相對目錄計算穩定分類 ID，重掃重用分類；單檔複製進度顯示在 Library 既有匯入卡片中。空的巢狀來源目錄不會建立，因原生 inventory 僅回傳檔案。
 - 本機來源相對路徑留在 account DB，不進 material outbox 或 remote payload。來源唯讀；掃描缺席不刪 material、playlist entry、bookmark 或 progress。
+- 同一路徑音訊的 SHA-256 改變時，現在沿用原 material ID 原地替換已驗證的本機 asset，保留標題、資料夾、播放進度、收藏與學習記錄；transaction 更新音訊引用並排入最新版 material outbox。來源缺席但雲端仍有的教材不做刪除。
+- 所有可讀來源 SRT 均依 binding + 相對路徑增量更新。SQLite 記錄 `is_source`；雲端 pull 不覆蓋來源檔。若遠端 revision 較高，來源端以 `remote revision + 1` 排新版送出；非來源裝置仍下載遠端版本。
+- 2026-12-06 驗證新增：同路徑音訊內容變更保留 material ID 並只留下最新版待送操作；本機來源 SRT 抵抗較新遠端副本，並可提升 revision。
 
 ## 對外介面
 
-- `FolderImportReconciler.reconcile()` → `FolderReconciliationResult`，回報音訊新增／rename 沿用／重複、字幕新增、待下載、歧義、失敗與來源缺席數。
+- `FolderImportReconciler.reconcile()` → `FolderReconciliationResult`，回報音訊新增／更新／rename 沿用／重複、字幕新增、待下載、歧義、失敗與來源缺席數。
 - `FolderReconciliationRepository.listFolderSources(bindingId)` → 本機來源記錄。
 - `FolderReconciliationRepository.saveFolderSource(...)` → 寫入/更新 account-scoped source mapping。
 - `FolderReconciliationRepository.finishFolderScan(bindingId, inventoryPaths)` → 完整掃描完成後，只將本次 inventory 不含的舊來源標記缺席。
@@ -69,5 +72,15 @@
 - 啟動還原授權、重新掃描、FSEvents 防抖通知及 App 執行期間每五分鐘的補掃，均以完整 inventory 執行本機 reconcile。同一畫面的請求依序執行，解除授權會取消排隊的掃描並等待當輪結束。非預設帳號使用各自的授權鍵。
 - 字幕限定與音訊位於同一子目錄。暫存副本用畢會回收。相同教材在同一輪最多被一個新路徑當作改名來源。
 - 正常 Riverpod 入口的測試使用 SQLite、帳號私有媒體與 fake folder gateway。已驗證還原授權後自動匯入、監看後補字幕、同名子目錄隔離、兩筆教材各有一筆 outbox、暫存回收。
-- BLOCKED：現有 app 未接 Firebase transport，遠端 playlist／folder metadata 仍待 ADR-028 的資料契約及發佈路徑。缺少下載完成的合成 iCloud 教材供原生掃描到實際播放的驗收。
-- 重驗 PASS：Dart 格式、Flutter Analyze、Flutter Test 全量 115 項，其中 Library 專項 20 項均通過。
+- 前次交接的 BLOCKED 項：iCloud 教材經原生掃描到實際播放仍缺端到端合成教材驗收；遠端 playlist／folder metadata 現由 `libraryChanges` 管理。
+
+## 2026-12-06 本機來源增量更新
+
+- 同路徑媒體內容變更沿用原 material ID，以 account transaction 替換 asset 引用並排入最新版 outbox；不新增教材，也不改播放進度、收藏、資料夾或學習紀錄。來源不再列出時仍不刪遠端項目。
+- SRT 加入本機 `is_source` 標記與 v30→v31 migration；已存在的來源 playlist 會回填其 SRT source marker。來源端不接受 Firebase pull 覆蓋；遇到遠端較高 revision 時本機 bytes 保留、revision 遞增到高於遠端並再排上傳。非來源裝置仍依遠端更新。
+- 驗證：`flutter analyze --no-pub` 無問題；`folder_import_reconciler_test.dart` 18 passed；`standalone_subtitle_file_repository_test.dart` 3 passed（包含 v30→v31 資料保留）；Cloud Sync Coordinator 17 passed；Catalog Projector Node 5 passed；格式與 `git diff --check` 通過。
+- Architecture Gate：PASS_WITH_WARNINGS、0 blockers、13 warnings。警告是相關 repository/reconciler/schema 方法增長；未確認新增依賴方向違規或 import cycle。已審查，保留在各自負責的 SQLite transaction / folder reconcile 中。
+- 已修通 Emulator 連接埠：採用 firebase-tools 15.38.1 與獨立 demo ports（Auth 9098、Firestore 8081、Storage 9198、Functions 5002）。`npm run test:firebase`：40 Node tests passed、1 個 projector test 在 default-off 常規階段略過；Flutter Emulator transport 5 passed；獨立啟用快照的 material create/update trigger 1 passed。
+- 2026-12-06 正式部署後查核：五個 `projectCatalog*` Functions 均為 ACTIVE，`ELP_ACCOUNT_SNAPSHOT_ENABLED=true`。快照會在後續來源文件上傳時自動更新；本次沒有對正式教材或帳號快照寫入測試資料。
+- 檢查：`flutter analyze --no-pub` 無問題；Architecture Gate PASS_WITH_WARNINGS、0 blockers、13 warnings；`git diff --check` 通過。
+- 前次 WP-12 驗證紀錄：Dart 格式、Flutter Analyze、Flutter Test 全量 115 項，其中 Library 專項 20 項均通過；這不代表本次新增的 Firebase Emulator projector Ready 路徑已通過（見下方 2026-12-06 驗證結果）。

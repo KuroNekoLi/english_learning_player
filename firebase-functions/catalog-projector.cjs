@@ -195,7 +195,7 @@ function removeTombstone(snapshot, scope, id) {
 }
 
 function createCatalogProjector({ db, FieldValue }) {
-  return async function project(event, mutation) {
+  return async function project(event, mutation, sourceRef) {
     const uid = event.params?.uid;
     if (typeof uid !== 'string' || !OWNER_ID.test(uid) || !event.id) {
       throw new TypeError('Invalid catalog projector event.');
@@ -203,10 +203,11 @@ function createCatalogProjector({ db, FieldValue }) {
     const receiptId = createHash('sha256').update(event.id).digest('hex');
     const snapshotRef = db.doc(`users/${uid}/snapshots/catalog`);
     const stateRef = db.doc(`users/${uid}/syncV2/state`);
-    const receiptRef = db.doc(`users/${uid}/syncV2/catalogReceipts/${receiptId}`);
+    const receiptRef = db.doc(`users/${uid}/syncV2/catalogReceipts/items/${receiptId}`);
     return db.runTransaction(async (tx) => {
-      const [receipt, snapshotDoc, stateDoc] = await Promise.all([
+      const [receipt, snapshotDoc, stateDoc, sourceDoc] = await Promise.all([
         tx.get(receiptRef), tx.get(snapshotRef), tx.get(stateRef),
+        ...(sourceRef ? [tx.get(sourceRef)] : []),
       ]);
       if (receipt.exists) return receipt.data().sequence;
       if (!snapshotDoc.exists || !stateDoc.exists || stateDoc.data().catalogReady !== true) {
@@ -219,8 +220,15 @@ function createCatalogProjector({ db, FieldValue }) {
       if (current.epoch !== state.epoch || current.highWater !== state.catalogRevision) {
         throw new Error('Catalog snapshot and Sync State are inconsistent.');
       }
+      const effectiveMutation = sourceRef
+        ? {
+          ...mutation,
+          operation: sourceDoc.exists ? 'upsert' : 'delete',
+          entity: sourceDoc.exists ? sourceDoc.data() : mutation.entity,
+        }
+        : mutation;
       const sequence = state.catalogRevision + 1;
-      const next = applyCatalogMutation(current, mutation, sequence);
+      const next = applyCatalogMutation(current, effectiveMutation, sequence);
       const path = ['users', uid, 'snapshots', 'catalog'];
       assertSnapshotFitsFirestore(path, next);
       const eventId = `e${String(sequence).padStart(16, '0')}`;
@@ -231,10 +239,10 @@ function createCatalogProjector({ db, FieldValue }) {
         protocolVersion: 2,
         epoch: current.epoch,
         sequence,
-        entityScope: mutation.scope,
-        entityId: mutation.id,
-        operation: mutation.operation,
-        payload: mutation,
+        entityScope: effectiveMutation.scope,
+        entityId: effectiveMutation.id,
+        operation: effectiveMutation.operation,
+        payload: effectiveMutation,
         createdAt: FieldValue.serverTimestamp(),
       });
       tx.create(receiptRef, { sequence, eventId: event.id });

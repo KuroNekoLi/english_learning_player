@@ -1,6 +1,23 @@
 export 'firebase_http.dart';
 
 final class FirebaseEndpoint {
+  static const _authEmulatorPort = int.fromEnvironment(
+    'ELP_FIREBASE_AUTH_EMULATOR_PORT',
+    defaultValue: 9099,
+  );
+  static const _firestoreEmulatorPort = int.fromEnvironment(
+    'ELP_FIREBASE_FIRESTORE_EMULATOR_PORT',
+    defaultValue: 8080,
+  );
+  static const _functionsEmulatorPort = int.fromEnvironment(
+    'ELP_FIREBASE_FUNCTIONS_EMULATOR_PORT',
+    defaultValue: 5001,
+  );
+  static const _storageEmulatorPort = int.fromEnvironment(
+    'ELP_FIREBASE_STORAGE_EMULATOR_PORT',
+    defaultValue: 9199,
+  );
+
   FirebaseEndpoint({
     required this.project,
     required this.apiKey,
@@ -52,7 +69,7 @@ final class FirebaseEndpoint {
 
   Uri auth(String method) => _uri(
     'identitytoolkit.googleapis.com',
-    9099,
+    _authEmulatorPort,
     [
       if (isEmulator) 'identitytoolkit.googleapis.com',
       'v1',
@@ -63,7 +80,7 @@ final class FirebaseEndpoint {
 
   Uri get refresh => _uri(
     'securetoken.googleapis.com',
-    9099,
+    _authEmulatorPort,
     [if (isEmulator) 'securetoken.googleapis.com', 'v1', 'token'],
     {'key': apiKey},
   );
@@ -73,7 +90,7 @@ final class FirebaseEndpoint {
     if (region == null) {
       throw StateError('The progress region is not configured.');
     }
-    return _uri('$region-$project.cloudfunctions.net', 5001, [
+    return _uri('$region-$project.cloudfunctions.net', _functionsEmulatorPort, [
       if (isEmulator) ...[project, region],
       'syncProgress',
     ], null);
@@ -82,7 +99,7 @@ final class FirebaseEndpoint {
   Uri get readOnlyProvisionFunction {
     const function = 'provisionReadOnlyLogin';
     final region = progressRegion ?? 'us-central1';
-    return _uri('$region-$project.cloudfunctions.net', 5001, [
+    return _uri('$region-$project.cloudfunctions.net', _functionsEmulatorPort, [
       if (isEmulator) ...[project, region],
       function,
     ], null);
@@ -90,7 +107,7 @@ final class FirebaseEndpoint {
 
   Uri get mediaPlaybackFunction {
     final region = progressRegion ?? 'us-central1';
-    return _uri('$region-$project.cloudfunctions.net', 5001, [
+    return _uri('$region-$project.cloudfunctions.net', _functionsEmulatorPort, [
       if (isEmulator) ...[project, region],
       'openMaterialPlayback',
     ], null);
@@ -98,7 +115,7 @@ final class FirebaseEndpoint {
 
   Uri firestore(List<String> path, [Map<String, String>? query]) => _uri(
     'firestore.googleapis.com',
-    8080,
+    _firestoreEmulatorPort,
     ['v1', 'projects', project, 'databases', '(default)', 'documents', ...path],
     query,
   );
@@ -108,7 +125,7 @@ final class FirebaseEndpoint {
     if (storageBucket == null) {
       throw StateError('Firebase Storage is not configured.');
     }
-    return _uri('firebasestorage.googleapis.com', 9199, [
+    return _uri('firebasestorage.googleapis.com', _storageEmulatorPort, [
       'v0',
       'b',
       storageBucket,

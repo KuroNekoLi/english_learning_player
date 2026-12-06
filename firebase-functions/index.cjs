@@ -35,8 +35,28 @@ function catalogMutation(event, scope, id) {
 }
 
 async function projectCatalogWhenEnabled(event, scope, id) {
-  if (!accountSnapshotEnabled.value()) return null;
-  return catalogProjector(event, catalogMutation(event, scope, id));
+  try {
+    const enabled = accountSnapshotEnabled.value();
+    if (!enabled) return null;
+    const { uid, materialId, language, documentId } = event.params;
+    const paths = {
+      materials: `users/${uid}/materials/${id}`,
+      subtitles: `users/${uid}/materials/${materialId}/subtitleTracks/${language}`,
+      learning: `users/${uid}/materials/${materialId}/learningDocuments/${documentId}`,
+      standaloneSubtitles: `users/${uid}/standaloneSubtitleFiles/${id}`,
+      library: `users/${uid}/libraryChanges/${id}`,
+    };
+    const sourcePath = paths[scope];
+    if (!sourcePath) throw new TypeError('Unsupported catalog source scope.');
+    return await catalogProjector(
+      event,
+      catalogMutation(event, scope, id),
+      getFirestore().doc(sourcePath),
+    );
+  } catch (error) {
+    console.error('Catalog snapshot projection failed.', { scope, id, error });
+    throw error;
+  }
 }
 
 exports.journalMaterialChange = onDocumentWritten({
