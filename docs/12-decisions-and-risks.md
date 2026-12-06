@@ -267,7 +267,7 @@
 - 遠端契約：Firestore 文件 `users/{uid}/standaloneSubtitleFiles/{fileId}` 保存 binding、原始相對路徑、revision/時間、SHA-256 與 Storage path；二進位放 `users/{uid}/subtitles/standalone-{fileId}/{sha256}`。客戶端讀回驗 hash，Rules 限定 owner 寫入及 owner/授權 reader 讀取，禁止刪除；Storage object 內容定址及不可刪除。無同步同意時不讀寫雲端。
 - （2026-12-06 使用者明確改定）同一 binding + 相對路徑的本機 iCloud SRT 是權威版本；來源端即使發現遠端 revision 較高，也保留本機 bytes 並以高於遠端的 revision 重送。Firebase document 仍以 `updateTime` 前置條件避免競爭靜默覆寫；競爭後依本機內容重試。非來源接收端以遠端版本更新。來源資料夾刪檔不刪除遠端 SRT，避免未有刪除墓碑契約時破壞其他裝置資料。
 - 上限：單一 SRT 2 MiB；超過上限保留來源檔與本機錯誤，不自動送 Storage。這與既有教材字幕 track 限制一致；大檔支援需另行設計分段傳輸及費用/資源限制。
-- 驗收證據：`folder_import_reconciler_test.dart` 覆蓋巢狀未配對/格式異常 SRT 保留及重掃冪等；standalone repository 測試覆蓋 path、revision、owner scope；schema v15→v16 測試保留舊教材；Firebase Rules Emulator 驗證巢狀路徑、owner/read-only 權限、非法路徑、刪除拒絕；Firebase Emulator transport 驗證 Storage 上傳、Firestore 發佈及另一端原始 bytes/path 恢復。2026-12-06 已部署並啟用五個 Catalog Projector Functions；正式帳號來源文件上傳的實際 end-to-end 仍待 owner 裝置操作確認，不以 Emulator 測試推定。
+- 驗收證據：`folder_import_reconciler_test.dart` 覆蓋巢狀未配對/格式異常 SRT 保留及重掃冪等；standalone repository 測試覆蓋 path、revision、owner scope；schema v15→v16 測試保留舊教材；Firebase Rules Emulator 驗證巢狀路徑、owner/read-only 權限、非法路徑、刪除拒絕；Firebase Emulator transport 驗證 Storage 上傳、Firestore 發佈及另一端原始 bytes/path 恢復。2026-12-06 已獨立於 App 直接鏡像 Mac iCloud 來源，並確認五個 Catalog Projector 自動投影來源文件，帳號快照與 Sync State revision/high-water 一致；實際數量、雜湊與檔案範圍見 [WP-33.13](agent/wp-33-incremental-cloud-sync/WP-33.13.md)。不同裝置 App 端實際登入拉取仍待使用者操作確認，不以 Mac/Firebase read-back 推定。
 - 決策者：使用者；日期：2026-11-28。
 
 ### ADR-043 — 手動同步返回與 OS 背景下載

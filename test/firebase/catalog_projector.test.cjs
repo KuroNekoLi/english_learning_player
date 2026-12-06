@@ -35,13 +35,15 @@ function material(id, extra = {}) {
 }
 
 function harness(snapshot = baseSnapshot()) {
+  let transactionOptions;
   const documents = new Map([
     ['users/owner/snapshots/catalog', snapshot],
     ['users/owner/syncV2/state', { epoch: snapshot.epoch, catalogRevision: snapshot.highWater, catalogReady: true }],
   ]);
   const db = {
     doc: (path) => ({ path }),
-    async runTransaction(callback) {
+    async runTransaction(callback, options) {
+      transactionOptions = options;
       const pending = [];
       const tx = {
         async get(ref) {
@@ -59,8 +61,18 @@ function harness(snapshot = baseSnapshot()) {
       return value;
     },
   };
-  return { db, documents };
+  return { db, documents, getTransactionOptions: () => transactionOptions };
 }
+
+test('catalog projector allows additional retries for hot account snapshots', async () => {
+  const { db, getTransactionOptions } = harness();
+  const project = createCatalogProjector({ db, FieldValue });
+  await project(
+    { id: 'catalog-contention-event', params: { uid: 'owner' } },
+    { scope: 'materials', id: 'lesson-1', operation: 'upsert', entity: material('lesson-1') },
+  );
+  assert.equal(getTransactionOptions().maxAttempts, 20);
+});
 
 test('material and LibraryChange projections preserve field-level versions and tombstones', () => {
   let snapshot = applyCatalogMutation(baseSnapshot(), {

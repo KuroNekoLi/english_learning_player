@@ -59,7 +59,7 @@ WP-12 本機 reconciliation：完整 inventory 成功返回後才將舊來源目
 
 ### 帳號目錄快照更新
 
-教材、字幕 manifest、獨立 SRT 或 `libraryChanges` 寫入 Firebase 後，帳號目錄快照由 `projectCatalog*` Cloud Functions 交易更新，並同步推進 `syncV2/state` 與 journal；客戶端不直接寫快照。Functions 會在投影交易重新讀取當前來源文件，讓重試／延遲事件投影最新資料。**2026-12-06 已在 `english-learning-player-auth` 部署五個 Catalog Projector Functions，均為 ACTIVE，`ELP_ACCOUNT_SNAPSHOT_ENABLED=true`；教材等來源文件成功寫入後會自動更新快照，無須手動重刷。**
+Mac iCloud 來源掃描／上傳與 App 拉取是兩個獨立步驟：來源鏡像可直接把新增或變更的音訊/SRT 與分類 metadata 寫入同一 Firebase 契約，不需要 App 執行；App 再從 Firebase 讀取帳號快照及教材。教材、字幕 manifest、獨立 SRT 或 `libraryChanges` 寫入 Firebase 後，帳號目錄快照由 `projectCatalog*` Cloud Functions 交易更新，並同步推進 `syncV2/state` 與 journal；客戶端不直接寫快照。Functions 會在投影交易重新讀取當前來源文件，讓重試／延遲事件投影最新資料。**2026-12-06 已在 `english-learning-player-auth` 部署五個 Catalog Projector Functions，均為 ACTIVE，`ELP_ACCOUNT_SNAPSHOT_ENABLED=true`；實際 Mac 來源鏡像與快照 read-back 證據見 [WP-33.13](agent/wp-33-incremental-cloud-sync/WP-33.13.md)。**
 
 ## 6. macOS 常駐 Agent
 可獨立規劃 `SMAppService` Login Item/Background Agent，但不納入最先端到端驗收。沒有 Login Item 時只有 App 程序正在運作才可能持續監控。Mac 必須開機、有網路、授權仍有效，才可能同步新檔。

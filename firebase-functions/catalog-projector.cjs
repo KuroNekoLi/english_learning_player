@@ -247,7 +247,7 @@ function createCatalogProjector({ db, FieldValue }) {
       });
       tx.create(receiptRef, { sequence, eventId: event.id });
       return sequence;
-    });
+    }, { maxAttempts: 20 });
   };
 }
 
