@@ -97,10 +97,45 @@ service cloud.firestore {
       allow delete: if false;
     }
 
+    // Immutable account-scoped audio identity. Deploy enforcement only after
+    // backfill and upgraded writers; an existing identity is always authoritative.
+    function materialIdentityRequired(uid, sha) {
+      return exists(/databases/$(database)/documents/users/$(uid)/materialIdentities/$(sha))
+        || exists(/databases/$(database)/documents/users/$(uid)/syncV2/materialIdentityPolicy);
+    }
+    function identityMatchesAfter(uid, materialId, sha) {
+      return getAfter(/databases/$(database)/documents/users/$(uid)/materialIdentities/$(sha)).data.materialId == materialId;
+    }
+    match /users/{uid}/materialIdentities/{sha} {
+      allow get: if canReadOwner(uid);
+      allow list: if false;
+      allow create: if canWriteOwner(uid)
+        && sha.matches('^[a-f0-9]{64}$')
+        && request.resource.data.keys().hasOnly(['schemaVersion','ownerId','sha256','materialId'])
+        && request.resource.data.keys().hasAll(['schemaVersion','ownerId','sha256','materialId'])
+        && request.resource.data.schemaVersion == 1
+        && request.resource.data.ownerId == uid
+        && request.resource.data.sha256 == sha
+        && request.resource.data.materialId is string
+        && request.resource.data.materialId.matches('^[A-Za-z0-9_-]{1,128}$')
+        && getAfter(/databases/$(database)/documents/users/$(uid)/materials/$(request.resource.data.materialId)).data.assetSha256 == sha
+        && getAfter(/databases/$(database)/documents/users/$(uid)/materials/$(request.resource.data.materialId)).data.ownerId == uid
+        && !exists(/databases/$(database)/documents/users/$(uid)/libraryChanges/$('materialDeleted_' + request.resource.data.materialId));
+      allow update, delete: if false;
+    }
+    match /users/{uid}/syncV2/materialIdentityPolicy {
+      allow get: if canReadOwner(uid);
+      allow list, write: if false;
+    }
+
     match /users/{uid}/materials/{materialId} {
       allow read: if canReadOwner(uid);
       allow create: if canWriteOwner(uid) && validMaterial(uid, materialId)
-        && exists(/databases/$(database)/documents/users/$(uid)/mediaAssets/$(request.resource.data.audioAssetId));
+        && exists(/databases/$(database)/documents/users/$(uid)/mediaAssets/$(request.resource.data.audioAssetId))
+        && (!materialIdentityRequired(uid, request.resource.data.assetSha256)
+          || identityMatchesAfter(uid, materialId, request.resource.data.assetSha256))
+        && (!existsAfter(/databases/$(database)/documents/users/$(uid)/materialIdentities/$(request.resource.data.assetSha256))
+          || identityMatchesAfter(uid, materialId, request.resource.data.assetSha256));
       allow update: if canWriteOwner(uid) && validMaterial(uid, materialId)
         && request.resource.data == resource.data;
       allow delete: if false;
