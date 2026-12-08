@@ -4,7 +4,7 @@ import argparse, collections, hashlib, itertools, json, pathlib, posixpath, re, 
 from difflib import SequenceMatcher
 
 def git(*args):
-    return subprocess.check_output(['git',*args],text=True).rstrip("\n")
+    return subprocess.check_output(['git',*args],text=True,encoding='utf-8').rstrip("\n")
 def module(f):
     p=f.split('/')
     return '/'.join(p[1:3]) if len(p)>3 and p[1] in ('core','features') else '/'.join(p[1:2])
@@ -48,7 +48,7 @@ def source_digest():
     h=hashlib.sha256()
     for f in sorted(pathlib.Path('lib').rglob('*.dart')):
         if f.name.endswith(('.g.dart','.freezed.dart')): continue
-        h.update(str(f).encode()+b'\0'+f.read_bytes()+b'\0')
+        h.update(f.as_posix().encode()+b'\0'+f.read_bytes()+b'\0')
     return h.hexdigest()
 def main():
     ap=argparse.ArgumentParser()
@@ -56,7 +56,7 @@ def main():
     args=ap.parse_args()
     before=source_digest()
     head_before=git('rev-parse','HEAD')
-    ast=json.loads(subprocess.check_output(['dart','--packages=.dart_tool/package_config.json','tool/architecture_health_ast.dart'],text=True))
+    ast=json.loads(subprocess.check_output(['dart','--packages=.dart_tool/package_config.json','tool/architecture_health_ast.dart'],text=True,encoding='utf-8'))
     files={a['file']:a for a in ast}
     view_files={f for f,a in files.items() if any(re.search(r'\b(?:ConsumerState|State|ConsumerWidget|ConsumerStatefulWidget|StatelessWidget|StatefulWidget|HookConsumerWidget|HookWidget)\b', c.get('extends') or '') for c in a['classes'])}
     def role(f):
@@ -150,5 +150,5 @@ def main():
     result=dict(schema=1,head=git('rev-parse','HEAD'),branch=git('branch','--show-current'),source_sha256=after,working_tree_source_changes=git('status','--porcelain','--','lib').splitlines(),scope='lib/**/*.dart excluding *.g.dart and *.freezed.dart; syntax-only; all conditional alternatives',thresholds=dict(class_span=300,class_methods=25,method_span=80,decision_score=15,exact_clone_tokens=60,shape_clone_tokens=80,normalized_fragment_tokens=100,normalized_fragment_min_coverage=0.5,normalized_fragment_stride=4),counts=dict(files=len(files),lines=sum(a['lines'] for a in ast),classes=len(classes),methods=len(methods),internal_directives=len(edges),unique_edges=sum(map(len,graph.values())),scc=len(groups),clone_pairs=len(clones),shape_groups=len(shape),normalized_fragment_pairs=len(fragments),layer_candidates=len(issues)),parse_errors=errors,unresolved_local_imports=unresolved,modules=mods,module_edges=[dict(source=a,target=b,count=n) for (a,b),n in sorted(cross.items())],cycles=components,internal_edges=edges,layer_candidates=issues,classes=sorted(classes,key=lambda x:(-x['span'],x['file'])),methods=sorted(methods,key=lambda x:(-x['complexity'],x['file'],x['line'])),exact_clones=sorted(clones,key=lambda x:(-x['exact_shared_tokens'],x['a']['file'],x['b']['file'])),structural_clone_groups=shape,normalized_fragments=sorted(fragments,key=lambda x:(-x['normalized_shared_tokens'],x['a']['file'],x['b']['file'])),normalized_windows_skipped=ubiquitous)
     output=json.dumps(result,ensure_ascii=False,indent=2)+'\n'
     if args.output=='-': print(output,end='')
-    else: pathlib.Path(args.output).write_text(output)
+    else: pathlib.Path(args.output).write_text(output, encoding='utf-8')
 if __name__=='__main__': main()

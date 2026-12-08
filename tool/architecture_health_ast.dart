@@ -124,7 +124,7 @@ void main() {
       });
     }
     result.add({
-      'file': file.path,
+      'file': file.path.replaceAll(Platform.pathSeparator, '/'),
       'lines': const LineSplitter().convert(content).length,
       'errors': parsed.errors.map((e) => e.toString()).toList(),
       'deps': deps,
