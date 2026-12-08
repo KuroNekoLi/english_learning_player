@@ -8,6 +8,11 @@ import 'material_repository.dart';
 import 'services/audio_file_picker.dart';
 import 'services/audio_file_picker_factory.dart';
 import 'services/audio_import_service.dart';
+import 'services/material_import_gate.dart';
+
+final materialImportGateProvider = Provider<MaterialImportGate>(
+  (ref) => MaterialImportGate(),
+);
 
 final sqliteMaterialRepositoryProvider =
     FutureProvider<SqliteMaterialRepository>((ref) async {

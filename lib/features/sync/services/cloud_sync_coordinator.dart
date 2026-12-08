@@ -34,6 +34,7 @@ final class CloudSyncCoordinator {
     this._publishSubtitles,
     this._publishStandaloneSubtitle,
     this._publishLearning,
+    this._reconcileMaterial,
     SyncClock? clock,
     SyncRandom? random,
   }) : _clock = clock ?? DateTime.now,
@@ -57,6 +58,11 @@ final class CloudSyncCoordinator {
   _publishStandaloneSubtitle;
   final Future<void> Function(String materialId, String documentId)?
   _publishLearning;
+  final Future<bool> Function(
+    SyncOperation operation,
+    CloudMaterialMetadata canonical,
+  )?
+  _reconcileMaterial;
   final SyncClock _clock;
   final SyncRandom _random;
 
@@ -68,7 +74,11 @@ final class CloudSyncCoordinator {
     if (!await _consentProvider.isCloudSyncEnabled(identity.uid)) return 0;
     final outbox = _outbox;
     final learning = outbox is SqliteSyncOutbox
-        ? await outbox.retryLearningNeedsAttention(identity.uid, _clock())
+        ? await outbox.retryLearningNeedsAttention(identity.uid, _clock()) +
+              await outbox.retryMaterialIdentityConflicts(
+                identity.uid,
+                _clock(),
+              )
         : 0;
     return learning +
         await _outbox.retryPermissionDeniedStandaloneSubtitles(
@@ -185,6 +195,44 @@ final class CloudSyncCoordinator {
       }
 
       await _requireConsent(identity.uid);
+      final transport = _transport;
+      if (transport is CloudMaterialIdentityReader) {
+        final canonical = await (transport as CloudMaterialIdentityReader)
+            .lookupMaterialIdentity(
+              uid: identity.uid,
+              sha256: asset.sha256,
+              localMaterialId: operation.entityId,
+            );
+        if (canonical != null) {
+          await _requireConsent(identity.uid);
+          if (!await _stillSameIdentity(identity.uid)) {
+            throw const SyncFailure(
+              SyncFailureKind.unauthenticated,
+              'account_changed',
+            );
+          }
+          if (canonical.sha256 != asset.sha256 ||
+              canonical.byteLength != asset.byteLength ||
+              canonical.mediaType != asset.mediaType) {
+            throw const SyncFailure(
+              SyncFailureKind.invalidData,
+              'material_identity_conflict',
+            );
+          }
+          if (canonical.materialId == operation.entityId) {
+            await _outbox.complete(identity.uid, operation.opId, _clock());
+            return SyncRunResult.uploaded;
+          }
+          if (await _reconcileMaterial?.call(operation, canonical) ?? false) {
+            // Reconciliation owns the same SQLite transaction as completion.
+            return SyncRunResult.uploaded;
+          }
+          throw const SyncFailure(
+            SyncFailureKind.invalidData,
+            'material_identity_conflict',
+          );
+        }
+      }
       final receipt = await _transport.uploadAsset(
         uid: identity.uid,
         asset: CloudMediaAsset(
@@ -264,6 +312,10 @@ final class CloudSyncCoordinator {
           _clock(),
         );
         return SyncRunResult.waitingForAuthentication;
+      }
+      if (failure.code == 'material_import_in_progress') {
+        await _outbox.release(identity.uid, operation.opId, _clock());
+        return SyncRunResult.retryScheduled;
       }
       final retryable = failure.kind == SyncFailureKind.transient;
       final retryAt = retryable

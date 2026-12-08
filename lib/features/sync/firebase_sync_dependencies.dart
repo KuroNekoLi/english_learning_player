@@ -13,6 +13,7 @@ import 'data/firebase_sync_session_native.dart'
 import '../../core/sync/sqlite_sync_outbox.dart';
 import '../../core/sync/sync_contracts.dart';
 import '../library/data/sqlite_library_changes.dart';
+import '../library/data/sqlite_audio_identity_reconciler.dart';
 import 'data/firebase_library_sync.dart';
 import '../progress/progress_dependencies.dart';
 import '../progress/services/progress_sync_coordinator.dart';
@@ -89,6 +90,7 @@ final firebaseSyncRuntimeProvider = FutureProvider<FirebaseSyncRuntime?>((
           transport.documents,
         );
   final outbox = SqliteSyncOutbox(scope: account, db: db);
+  final importGate = ref.read(materialImportGateProvider);
   final useSnapshotSync = const bool.fromEnvironment(
     'ELP_ACCOUNT_SNAPSHOT_SYNC_ENABLED',
     defaultValue: true,
@@ -199,6 +201,27 @@ final firebaseSyncRuntimeProvider = FutureProvider<FirebaseSyncRuntime?>((
             materials: repository,
             mediaStore: files,
             transport: transport,
+            reconcileMaterial: (operation, canonical) async {
+              final result = await importGate.reconcileIfIdle(() async {
+                if (!await consent.isCloudSyncEnabled(account.cloudUid)) {
+                  throw const SyncFailure(
+                    SyncFailureKind.permissionDenied,
+                    'consent_required',
+                  );
+                }
+                return SqliteAudioIdentityReconciler(
+                  account,
+                  db,
+                ).reconcile(operation, canonical);
+              });
+              if (result == null) {
+                throw const SyncFailure(
+                  SyncFailureKind.transient,
+                  'material_import_in_progress',
+                );
+              }
+              return result;
+            },
             publishSubtitles: subtitles.publish,
             publishLearning: learning.publish,
             publishStandaloneSubtitle: standaloneSubtitles.publish,

@@ -43,53 +43,64 @@ final reconcileFolderInventoryProvider =
         if (bindingId != folderBindingForAccount(scope)) {
           throw StateError('Folder inventory belongs to another account.');
         }
-        final materials = ref.read(materialRepositoryProvider.future);
-        final importer = ref.read(audioImportServiceProvider.future);
-        final libraryFolders = ref.read(libraryFolderRepositoryProvider.future);
-        final choices = ref.read(folderImportChoiceRepositoryProvider.future);
-        final source = ref.read(folderSourceViewModelProvider);
-        final repository = await materials;
-        final learning =
-            entries.any((entry) => isLearningSidecar(entry.relativePath))
-            ? LearningSidecarImporter(
-                SqliteLearningContentRepository(
-                  scope: scope,
-                  database: await ref.read(localDatabaseProvider.future),
-                  isCurrent: () =>
-                      ref.mounted &&
-                      ref.read(accountScopeProvider).ownerId == scope.ownerId &&
-                      ref.read(accountScopeProvider).cloudUid == scope.cloudUid,
-                ),
-              )
-            : null;
-        return FolderImportReconciler(
-          gateway: gateway,
-          repository: repository as FolderReconciliationRepository,
-          materials: repository,
-          audioImporter: await importer,
-          subtitleImporter: SubtitleImportService(repository: repository),
-          standaloneSubtitles: repository as StandaloneSubtitleFileRepository,
-          learningImporter: learning,
-          ownerId: scope.ownerId,
-          bindingId: bindingId,
-          libraryFolders: await libraryFolders,
-          choiceRepository: await choices,
-        ).reconcileInventory(
-          entries,
-          sourceFolderName: source.displayLabel == '已授權資料夾'
-              ? null
-              : source.displayLabel,
-          sourceIdentity: source.sourceIdentity,
-          onProgress: (progress) {
-            if (ref.mounted &&
-                bindingId ==
-                    folderBindingForAccount(ref.read(accountScopeProvider))) {
-              ref
-                  .read(folderSourceViewModelProvider.notifier)
-                  .updateImportProgress(progress);
-            }
-          },
-        );
+        return ref.read(materialImportGateProvider).importing(() async {
+          if (!ref.mounted ||
+              ref.read(accountScopeProvider).ownerId != scope.ownerId ||
+              ref.read(accountScopeProvider).cloudUid != scope.cloudUid) {
+            throw StateError('Folder inventory belongs to another account.');
+          }
+          final materials = ref.read(materialRepositoryProvider.future);
+          final importer = ref.read(audioImportServiceProvider.future);
+          final libraryFolders = ref.read(
+            libraryFolderRepositoryProvider.future,
+          );
+          final choices = ref.read(folderImportChoiceRepositoryProvider.future);
+          final source = ref.read(folderSourceViewModelProvider);
+          final repository = await materials;
+          final learning =
+              entries.any((entry) => isLearningSidecar(entry.relativePath))
+              ? LearningSidecarImporter(
+                  SqliteLearningContentRepository(
+                    scope: scope,
+                    database: await ref.read(localDatabaseProvider.future),
+                    isCurrent: () =>
+                        ref.mounted &&
+                        ref.read(accountScopeProvider).ownerId ==
+                            scope.ownerId &&
+                        ref.read(accountScopeProvider).cloudUid ==
+                            scope.cloudUid,
+                  ),
+                )
+              : null;
+          return FolderImportReconciler(
+            gateway: gateway,
+            repository: repository as FolderReconciliationRepository,
+            materials: repository,
+            audioImporter: await importer,
+            subtitleImporter: SubtitleImportService(repository: repository),
+            standaloneSubtitles: repository as StandaloneSubtitleFileRepository,
+            learningImporter: learning,
+            ownerId: scope.ownerId,
+            bindingId: bindingId,
+            libraryFolders: await libraryFolders,
+            choiceRepository: await choices,
+          ).reconcileInventory(
+            entries,
+            sourceFolderName: source.displayLabel == '已授權資料夾'
+                ? null
+                : source.displayLabel,
+            sourceIdentity: source.sourceIdentity,
+            onProgress: (progress) {
+              if (ref.mounted &&
+                  bindingId ==
+                      folderBindingForAccount(ref.read(accountScopeProvider))) {
+                ref
+                    .read(folderSourceViewModelProvider.notifier)
+                    .updateImportProgress(progress);
+              }
+            },
+          );
+        });
       },
     );
 

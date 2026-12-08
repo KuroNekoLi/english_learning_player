@@ -427,6 +427,27 @@ final class SqliteSyncOutbox implements SyncOutbox {
     return result.read<int>('affected');
   }
 
+  /// An explicit manual sync retries historical identity conflicts once.
+  /// The preflight still rejects unresolved conflicts before Storage upload.
+  Future<int> retryMaterialIdentityConflicts(
+    String ownerId,
+    DateTime now,
+  ) async {
+    _checkOwner(ownerId);
+    final nowMs = now.millisecondsSinceEpoch;
+    return _db.customUpdate(
+      """UPDATE sync_outbox SET state='queued', attempts=0,
+          next_retry_at_ms=?, lease_until_ms=NULL,last_error=NULL,updated_at_ms=?
+        WHERE owner_id=? AND entity_type='material' AND state='needsAttention'
+          AND last_error='material_identity_conflict'""",
+      variables: [
+        Variable.withInt(nowMs),
+        Variable.withInt(nowMs),
+        Variable.withString(ownerId),
+      ],
+    );
+  }
+
   Future<int> retryLearningNeedsAttention(String ownerId, DateTime now) async {
     _checkOwner(ownerId);
     final nowMs = now.millisecondsSinceEpoch;

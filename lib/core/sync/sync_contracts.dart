@@ -226,6 +226,16 @@ abstract interface class CloudSyncTransport {
   });
 }
 
+/// Optional authoritative lookup for upload preflight. A missing index is
+/// distinct from a dangling/deleted canonical material (which is an error).
+abstract interface class CloudMaterialIdentityReader {
+  Future<CloudMaterialMetadata?> lookupMaterialIdentity({
+    required String uid,
+    required String sha256,
+    required String localMaterialId,
+  });
+}
+
 enum SyncFailureKind {
   transient,
   unauthenticated,

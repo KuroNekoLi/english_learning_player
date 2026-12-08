@@ -23,19 +23,22 @@ final librarySubtitleImportProvider =
             ref.mounted &&
             ref.read(accountScopeProvider).ownerId == material.ownerId;
         if (!isCurrent()) return null;
-        final source = await ref
-            .read(subtitleFilePickerProvider)
-            .pickSubtitle();
-        if (source == null || !isCurrent()) return null;
-        final repository = await ref.read(materialRepositoryProvider.future);
-        if (!isCurrent()) return null;
-        final tracks = await SubtitleImportService(repository: repository)
-            .importManualSource(
-              material: material,
-              source: source,
-              isCurrent: isCurrent,
-            );
-        return isCurrent() ? tracks.length : null;
+        return ref.read(materialImportGateProvider).importing(() async {
+          if (!isCurrent()) return null;
+          final source = await ref
+              .read(subtitleFilePickerProvider)
+              .pickSubtitle();
+          if (source == null || !isCurrent()) return null;
+          final repository = await ref.read(materialRepositoryProvider.future);
+          if (!isCurrent()) return null;
+          final tracks = await SubtitleImportService(repository: repository)
+              .importManualSource(
+                material: material,
+                source: source,
+                isCurrent: isCurrent,
+              );
+          return isCurrent() ? tracks.length : null;
+        });
       };
     });
 
@@ -55,35 +58,38 @@ final libraryImportProvider =
             ref.read(accountScopeProvider).cloudUid == scope.cloudUid;
         final files = await ref.read(audioFilePickerProvider).pickMediaFiles();
         if (files.isEmpty || !isCurrent()) return null;
-        final audioImporter = ref.read(audioImportServiceProvider.future);
-        final repository = await ref.read(materialRepositoryProvider.future);
-        final importer = await audioImporter;
-        if (!isCurrent()) return null;
-        final learning = files.any((file) => isLearningSidecar(file.name))
-            ? LearningSidecarImporter(
-                SqliteLearningContentRepository(
-                  scope: scope,
-                  database: await ref.read(localDatabaseProvider.future),
-                  isCurrent: isCurrent,
-                ),
-              )
-            : null;
-        if (!isCurrent()) return null;
-        final result =
-            await MediaSelectionImportService(
-              ownerId: owner,
-              repository: repository,
-              audioImporter: importer,
-              learningImporter: learning,
-              subtitleImporter: SubtitleImportService(repository: repository),
-            ).importFiles(
-              files,
-              onProgress: (progress) {
-                if (isCurrent()) onProgress?.call(progress);
-              },
-            );
-        if (!isCurrent()) return null;
-        ref.invalidate(libraryViewModelProvider);
-        return result;
+        return ref.read(materialImportGateProvider).importing(() async {
+          if (!isCurrent()) return null;
+          final audioImporter = ref.read(audioImportServiceProvider.future);
+          final repository = await ref.read(materialRepositoryProvider.future);
+          final importer = await audioImporter;
+          if (!isCurrent()) return null;
+          final learning = files.any((file) => isLearningSidecar(file.name))
+              ? LearningSidecarImporter(
+                  SqliteLearningContentRepository(
+                    scope: scope,
+                    database: await ref.read(localDatabaseProvider.future),
+                    isCurrent: isCurrent,
+                  ),
+                )
+              : null;
+          if (!isCurrent()) return null;
+          final result =
+              await MediaSelectionImportService(
+                ownerId: owner,
+                repository: repository,
+                audioImporter: importer,
+                learningImporter: learning,
+                subtitleImporter: SubtitleImportService(repository: repository),
+              ).importFiles(
+                files,
+                onProgress: (progress) {
+                  if (isCurrent()) onProgress?.call(progress);
+                },
+              );
+          if (!isCurrent()) return null;
+          ref.invalidate(libraryViewModelProvider);
+          return result;
+        });
       };
     });

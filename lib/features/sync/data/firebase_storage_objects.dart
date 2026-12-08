@@ -125,6 +125,25 @@ final class FirebaseStorageObjects {
     );
   }
 
+  /// Verify the canonical immutable object's metadata without downloading bytes.
+  Future<void> verifyCanonicalAsset(
+    String uid,
+    CloudMaterialMetadata material,
+  ) async {
+    final metadata = await _objectMetadata(uid, material.storagePath);
+    final custom = metadata?['metadata'];
+    if (metadata == null ||
+        metadata['name'] != material.storagePath ||
+        metadata['contentType'] != material.mediaType ||
+        int.tryParse('${metadata['size']}') != material.byteLength ||
+        custom is! Map ||
+        custom['ownerId'] != uid ||
+        custom['assetId'] != material.assetId ||
+        custom['sha256'] != material.sha256) {
+      _invalidAsset();
+    }
+  }
+
   Stream<List<int>> readObject(String uid, String path) async* {
     if (!path.startsWith('users/$uid/')) {
       throw const SyncFailure(

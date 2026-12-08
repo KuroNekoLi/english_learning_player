@@ -11,6 +11,7 @@ import 'firebase_sync_delta_transport.dart';
 final class FirebaseMaterialTransport
     implements
         CloudSyncTransport,
+        CloudMaterialIdentityReader,
         CloudMaterialDownloadTransport,
         CloudMaterialVersionReader,
         BackgroundCloudMaterialDownloadTransport {
@@ -42,6 +43,75 @@ final class FirebaseMaterialTransport
     opId: opId,
     payloadHash: payloadHash,
   );
+
+  @override
+  Future<CloudMaterialMetadata?> lookupMaterialIdentity({
+    required String uid,
+    required String sha256,
+    required String localMaterialId,
+  }) async {
+    final identity = await documents.readDocument(uid, [
+      'users',
+      uid,
+      'materialIdentities',
+      sha256,
+    ]);
+    if (identity == null) return null;
+    final id = identity['materialId'];
+    if (identity['schemaVersion'] != 1 ||
+        identity['ownerId'] != uid ||
+        identity['sha256'] != sha256 ||
+        id is! String ||
+        !RegExp(r'^[A-Za-z0-9_-]{1,128}$').hasMatch(id)) {
+      throw const SyncFailure(
+        SyncFailureKind.invalidData,
+        'material_identity_conflict',
+      );
+    }
+    final deleted = await documents.readDocument(uid, [
+      'users',
+      uid,
+      'libraryChanges',
+      'materialDeleted_$id',
+    ]);
+    final material = await readMaterial(uid, id);
+    if (deleted != null ||
+        material == null ||
+        material.materialId != id ||
+        material.sha256 != sha256) {
+      throw const SyncFailure(
+        SyncFailureKind.invalidData,
+        'material_identity_dangling',
+      );
+    }
+    final asset = await documents.readDocument(uid, [
+      'users',
+      uid,
+      'mediaAssets',
+      material.assetId,
+    ]);
+    if (asset == null ||
+        asset['ownerId'] != uid ||
+        asset['assetId'] != material.assetId ||
+        asset['sha256'] != sha256 ||
+        asset['byteLength'] != material.byteLength ||
+        asset['mediaType'] != material.mediaType ||
+        asset['storagePath'] != material.storagePath) {
+      throw const SyncFailure(
+        SyncFailureKind.invalidData,
+        'material_identity_dangling',
+      );
+    }
+    if (id != localMaterialId &&
+        await readMaterial(uid, localMaterialId) != null) {
+      throw const SyncFailure(
+        SyncFailureKind.invalidData,
+        'material_identity_conflict',
+      );
+    }
+    await objects.verifyCanonicalAsset(uid, material);
+    return material;
+  }
 
   @override
   Future<void> publishAsset({

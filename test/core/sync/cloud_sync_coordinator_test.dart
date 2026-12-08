@@ -9,6 +9,7 @@ import 'package:english_learning_player/core/sync/sqlite_sync_outbox.dart';
 import 'package:english_learning_player/core/sync/sync_contracts.dart';
 import 'package:english_learning_player/core/files/app_media_store.dart';
 import 'package:english_learning_player/features/library/data/sqlite_material_repository.dart';
+import 'package:english_learning_player/features/library/data/sqlite_audio_identity_reconciler.dart';
 import 'package:english_learning_player/features/library/domain/audio_import_source.dart';
 import 'package:english_learning_player/features/library/material_repository.dart';
 import 'package:english_learning_player/features/library/services/audio_import_service.dart';
@@ -44,6 +45,7 @@ void main() {
     mediaStore: AppMediaStore(storage: files, scope: scope),
     transport: transport,
     publishSubtitles: publishSubtitles,
+    reconcileMaterial: SqliteAudioIdentityReconciler(scope, database).reconcile,
     clock: () => now,
     random: () => 0.5,
   );
@@ -68,6 +70,95 @@ void main() {
     await materials.close();
     await root.delete(recursive: true);
   });
+
+  Future<CloudMaterialMetadata> canonical(String id) async {
+    final local = (await materials.listMaterials()).single;
+    final asset = (await materials.audioAssetForMaterial(local.id))!;
+    return CloudMaterialMetadata(
+      materialId: id,
+      title: 'Canonical',
+      assetId: 'remote-asset',
+      sha256: asset.sha256,
+      byteLength: asset.byteLength,
+      mediaType: asset.mediaType,
+      storagePath: 'users/alice/assets/remote-asset/${asset.sha256}',
+      opId: 'remote-op',
+      payloadHash: 'a' * 64,
+    );
+  }
+
+  test(
+    'existing same canonical ID completes without uploading again',
+    () async {
+      final local = (await materials.listMaterials()).single;
+      transport.canonicalMaterial = await canonical(local.id);
+      expect(await coordinator.runOne(), SyncRunResult.uploaded);
+      expect(transport.uploadCount, 0);
+      expect(transport.assetMetadataCount, 0);
+      expect(transport.materialMetadataCount, 0);
+      expect(
+        (await _onlyOutboxRow(database)).read<String>('state'),
+        'completed',
+      );
+    },
+  );
+
+  test('identity failure is blocked before any upload', () async {
+    transport.identityFailure = const SyncFailure(
+      SyncFailureKind.invalidData,
+      'material_identity_dangling',
+    );
+    expect(await coordinator.runOne(), SyncRunResult.needsAttention);
+    expect(transport.uploadCount, 0);
+    expect(
+      (await _onlyOutboxRow(database)).read<String>('last_error'),
+      'material_identity_dangling',
+    );
+  });
+
+  test('audio-only alias adopts projected canonical and preserves source and bytes', () async {
+    final remote = await canonical('canonical-id');
+    transport.canonicalMaterial = remote;
+    await materials.upsertCloudMaterialDelta(remote);
+    expect((await materials.listMaterials()), hasLength(2));
+    expect(await coordinator.runOne(), SyncRunResult.uploaded);
+    expect(transport.uploadCount, 0);
+    final list = await materials.listMaterials();
+    expect(list.single.id, remote.materialId);
+    expect(list.single.hasOfflineAudio, isTrue);
+    final sources = await database
+        .customSelect('SELECT material_id FROM material_sources')
+        .get();
+    expect(sources.single.read<String>('material_id'), remote.materialId);
+    expect((await _onlyOutboxRow(database)).read<String>('state'), 'completed');
+  });
+
+  test(
+    'authored subtitle blocks alias adoption without losing original',
+    () async {
+      final local = (await materials.listMaterials()).single;
+      await _importSubtitle(local, materials, 'Keep this');
+      final remote = await canonical('canonical-id');
+      transport.canonicalMaterial = remote;
+      await materials.upsertCloudMaterialDelta(remote);
+      expect(await coordinator.runOne(), SyncRunResult.needsAttention);
+      expect(transport.uploadCount, 0);
+      expect((await materials.listMaterials()), hasLength(2));
+      expect(await materials.listSubtitleTracks(local.id), hasLength(1));
+      final jobs = await database
+          .customSelect(
+            "SELECT state,last_error FROM sync_outbox WHERE entity_type='material'",
+          )
+          .get();
+      expect(
+        jobs.single.read<String>('last_error'),
+        'material_identity_conflict',
+      );
+      expect(await coordinator.retryPermissionDeniedStandaloneSubtitles(), 1);
+      expect(await coordinator.runOne(), SyncRunResult.needsAttention);
+      expect(transport.uploadCount, 0);
+    },
+  );
 
   test(
     'uploads verified local bytes then publishes metadata and CloudReady',

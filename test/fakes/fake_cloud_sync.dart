@@ -27,7 +27,23 @@ final class FakeSyncConsentProvider implements SyncConsentProvider {
   }
 }
 
-final class FakeCloudSyncTransport implements CloudSyncTransport {
+final class FakeCloudSyncTransport
+    implements CloudSyncTransport, CloudMaterialIdentityReader {
+  CloudMaterialMetadata? canonicalMaterial;
+  SyncFailure? identityFailure;
+  int identityLookups = 0;
+
+  @override
+  Future<CloudMaterialMetadata?> lookupMaterialIdentity({
+    required String uid,
+    required String sha256,
+    required String localMaterialId,
+  }) async {
+    identityLookups++;
+    if (identityFailure case final failure?) throw failure;
+    return canonicalMaterial;
+  }
+
   int uploadCount = 0;
   int assetMetadataCount = 0;
   int materialMetadataCount = 0;

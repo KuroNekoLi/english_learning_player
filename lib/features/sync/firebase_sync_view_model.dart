@@ -435,6 +435,36 @@ final class FirebaseSyncViewModel extends Notifier<FirebaseSyncViewState> {
               highWater: wordBankHighWater!,
             );
           }
+          // Pull the current catalog before processing due local publications.
+          // Idle manual sync keeps the existing single refresh path.
+          if (await current.hasDueMedia(DateTime.now()) ||
+              (state.queue?.groups.any(
+                    (g) =>
+                        g.kind == 'material' &&
+                        g.errorCode == 'material_identity_conflict',
+                  ) ??
+                  false)) {
+            try {
+              await _refreshCatalog(
+                current,
+                owner,
+                pass,
+                allowReconciliation: true,
+              );
+            } on SyncFailure catch (error) {
+              // A newly initialized account may not have a projector snapshot
+              // until its first publish. Direct identity lookup still guards it.
+              if (!const {
+                'account_snapshot_not_ready',
+                'sync_state_not_ready',
+              }.contains(error.code)) {
+                rethrow;
+              }
+            }
+            if (!await _canPresent(current) || !_currentPass(owner, pass)) {
+              return;
+            }
+          }
           _phase(owner, pass, SyncPhase.media);
           var result = await current.sync(
             mediaOnly: true,
