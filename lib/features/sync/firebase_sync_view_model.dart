@@ -108,6 +108,12 @@ final class FirebaseSyncViewModel extends Notifier<FirebaseSyncViewState> {
   Object? _activePass;
   final Set<String> _activeDownloads = {};
 
+  bool get canResetLocalData =>
+      !state.busy &&
+      !state.isDownloading &&
+      _activePass == null &&
+      _activeDownloads.isEmpty;
+
   void notifyNetworkAvailable() {
     _retryAfter = null;
     _automaticRetryCount = 0;
@@ -188,7 +194,8 @@ final class FirebaseSyncViewModel extends Notifier<FirebaseSyncViewState> {
     required bool refreshCatalog,
     required String triggerSource,
   }) async {
-    if (state.busy ||
+    if (ref.read(localResetGateProvider) ||
+        state.busy ||
         _activePass != null ||
         (_retryAfter?.isAfter(DateTime.now()) ?? false)) {
       return;
@@ -380,7 +387,9 @@ final class FirebaseSyncViewModel extends Notifier<FirebaseSyncViewState> {
   Future<void> sync() => FirebaseSyncLog.run('manual', _sync);
 
   Future<void> _sync() async {
-    if (state.busy || _activePass != null) return;
+    if (ref.read(localResetGateProvider) || state.busy || _activePass != null) {
+      return;
+    }
     final owner = ref.read(accountScopeProvider).ownerId;
     final pass = _activePass = Object();
     FirebaseSyncRuntime? runtime;
@@ -532,6 +541,7 @@ final class FirebaseSyncViewModel extends Notifier<FirebaseSyncViewState> {
   };
 
   Future<void> downloadOffline(String materialId) async {
+    if (ref.read(localResetGateProvider)) return;
     final keepAlive = ref.keepAlive();
     try {
       final runtime = await _runtime();

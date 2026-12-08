@@ -39,3 +39,15 @@ final localDatabaseProvider = FutureProvider((ref) async {
   }
   return database;
 }, retry: (_, _) => null);
+
+/// Local reset is independent of account identity so it survives sign-out.
+final localResetGateProvider = NotifierProvider<LocalResetGate, bool>(
+  LocalResetGate.new,
+);
+
+final class LocalResetGate extends Notifier<bool> {
+  @override
+  bool build() => false;
+
+  void setBusy(bool busy) => state = busy;
+}

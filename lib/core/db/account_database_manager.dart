@@ -18,6 +18,7 @@ final class AccountDatabaseManager {
   int _generation = 0;
   bool _disposed = false;
   bool _closeFailed = false;
+  final _resettingKeys = <String>{};
 
   Future<T> _serialize<T>(Future<T> Function() action) {
     final result = _tail.then((_) => action());
@@ -28,6 +29,9 @@ final class AccountDatabaseManager {
   Future<LocalDatabase> select(AccountScope scope) {
     if (_disposed) return Future.error(StateError('Database manager closed.'));
     final key = scope.storageKey;
+    if (_resettingKeys.contains(key)) {
+      return Future.error(StateError('Local data reset in progress.'));
+    }
     if (_requestedKey == key && _pending != null) return _pending!;
     _requestedKey = key;
     final generation = ++_generation;
@@ -60,6 +64,27 @@ final class AccountDatabaseManager {
     _database = null;
     _activeKey = null;
     _closeFailed = false;
+  }
+
+  /// Serializes profile deletion with all database selections. The caller
+  /// must stop account work and leave the profile before requesting deletion.
+  Future<void> purge(
+    AccountScope scope,
+    Future<void> Function(AccountScope) delete,
+  ) {
+    final key = scope.storageKey;
+    if (_disposed || !_resettingKeys.add(key)) {
+      return Future.error(StateError('Local data reset unavailable.'));
+    }
+    if (_requestedKey == key) {
+      ++_generation;
+      _requestedKey = null;
+      _pending = null;
+    }
+    return _serialize(() async {
+      if (_activeKey == key) await _closeActive();
+      await delete(scope);
+    }).whenComplete(() => _resettingKeys.remove(key));
   }
 
   Future<void> dispose() {

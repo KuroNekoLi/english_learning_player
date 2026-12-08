@@ -16,3 +16,6 @@ Future<void> cancelBackgroundDownloads(String ownerUid) =>
 
 String backgroundDownloadOwnerGroup(String ownerUid) =>
     platform.backgroundDownloadOwnerGroup(ownerUid);
+
+Future<void> resetBackgroundDownloads(String ownerUid) =>
+    platform.resetBackgroundDownloads(ownerUid);

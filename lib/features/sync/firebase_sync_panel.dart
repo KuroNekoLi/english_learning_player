@@ -13,6 +13,7 @@ import '../progress/domain/progress_models.dart';
 import 'firebase_sync_view_model.dart';
 import 'sync_preference.dart';
 import 'widgets/sync_consent_controls.dart';
+import 'widgets/local_data_reset_tile.dart';
 import 'widgets/sync_diagnostics_panel.dart';
 import 'widgets/cloud_material_entry.dart';
 import 'widgets/progress_conflict_dialog.dart';
@@ -163,6 +164,12 @@ final class _FirebaseSyncPanelState extends ConsumerState<FirebaseSyncPanel> {
                   conflicts: sync.conflicts[material.materialId] ?? const [],
                   onResolve: sync.busy || state.readOnly ? null : _resolve,
                 ),
+            if (uid != null)
+              LocalDataResetTile(
+                enabled: !syncBusy,
+                signOut: () =>
+                    ref.read(firebaseSessionProvider.notifier).signOut(),
+              ),
           ],
         ),
       ),

@@ -5,3 +5,8 @@ import 'local_database.dart';
 abstract interface class AccountDatabaseOpener {
   Future<LocalDatabase> openDatabase(AccountScope scope);
 }
+
+/// Clears only this application's private data for the specified local profile.
+abstract interface class AccountLocalDataResetter {
+  Future<void> resetLocalData(AccountScope scope);
+}

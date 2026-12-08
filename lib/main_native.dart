@@ -27,6 +27,7 @@ import 'features/player/player_view_model.dart';
 import 'features/sync/firebase_sync_panel.dart';
 import 'features/sync/data/background_download_port.dart';
 import 'features/sync/widgets/sync_landing.dart';
+import 'features/sync/widgets/local_data_reset_tile.dart';
 
 const audioServiceConfig = service.AudioServiceConfig(
   androidNotificationChannelId: 'com.linli.englishlearningplayer.audio',
@@ -163,6 +164,7 @@ class EnglishLearningPlayer extends ConsumerWidget {
     return MaterialApp(
       key: ValueKey(uid),
       title: 'English Learning Player',
+      builder: (context, child) => LocalDataResetOverlay(child: child!),
       theme: EditorialTheme.light,
       darkTheme: EditorialTheme.dark,
       themeMode:

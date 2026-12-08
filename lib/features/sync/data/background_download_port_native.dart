@@ -131,3 +131,15 @@ final class _NativeDownloadedFile implements BackgroundDownloadedFile {
     await downloader.database.deleteRecordWithId(taskId);
   }
 }
+
+Future<void> resetBackgroundDownloads(String ownerUid) async {
+  if (!Platform.isAndroid && !Platform.isIOS) return;
+  final group = backgroundDownloadOwnerGroup(ownerUid);
+  await cancelBackgroundDownloads(ownerUid);
+  final downloader = FileDownloader();
+  final remaining = await downloader.allTasks(group: group);
+  if (remaining.isNotEmpty) {
+    throw StateError('Background downloads are still active.');
+  }
+  await downloader.database.deleteAllRecords(group: group);
+}

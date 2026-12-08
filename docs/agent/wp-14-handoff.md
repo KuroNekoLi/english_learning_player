@@ -37,3 +37,8 @@
 4. 斷網後在兩裝置各更新進度，再交錯復線。確認較舊 baseRevision 保留候選、重送不重複，登出換 UID 後不顯示原帳號資料。記錄裝置 OS、App commit 及每項 PASS／FAIL／BLOCKED。
 
 執行本機規則及 transaction 測試可使用 `npm ci` 後以 Java 21 執行 `npm run test:rules`。這個命令指定 demo project 及本機 Auth、Firestore、Storage Emulator。
+
+
+## 本機資料重置
+
+帳號與同步設定頁底部提供「重置本機資料」。確認後先暫停同步與背景下載、登出目前帳號，再關閉並清除該帳號的本地資料庫與 App 私有媒體；不建立雲端刪除事件，不移除原始 iCloud／匯入檔案。未同步的本機資料會被捨棄，重新登入並啟用同步後由 Firebase 重建。Web 重置前需關閉其他 ELP 分頁；重置僅影響目前裝置與帳號。

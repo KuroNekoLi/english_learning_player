@@ -13,6 +13,7 @@ import '../../sync/firebase_sync_dependencies.dart';
 import '../../sync/firebase_sync_view_model.dart';
 import '../../sync/sync_preference.dart';
 import '../../sync/widgets/sync_consent_controls.dart';
+import '../../sync/widgets/local_data_reset_tile.dart';
 import '../../sync/widgets/sync_diagnostics_panel.dart';
 import '../../sync/widgets/cloud_material_entry.dart';
 import '../../sync/widgets/progress_conflict_dialog.dart';
@@ -216,6 +217,12 @@ final class WebAccountPage extends ConsumerWidget {
                     style: Theme.of(context).textTheme.bodySmall,
                   ),
                 ],
+                if (uid != null)
+                  LocalDataResetTile(
+                    enabled: !syncBusy,
+                    signOut: () =>
+                        ref.read(webFirebaseSessionProvider.notifier).signOut(),
+                  ),
               ],
             ),
           ),

@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:crypto/crypto.dart';
 import 'package:drift/native.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
@@ -8,7 +9,8 @@ import 'account_scope.dart';
 import 'account_database_opener.dart';
 import 'local_database.dart';
 
-final class AccountDatabaseService implements AccountDatabaseOpener {
+final class AccountDatabaseService
+    implements AccountDatabaseOpener, AccountLocalDataResetter {
   const AccountDatabaseService({required this._supportDirectory});
 
   final Directory _supportDirectory;
@@ -32,6 +34,33 @@ final class AccountDatabaseService implements AccountDatabaseOpener {
 
   @override
   Future<LocalDatabase> openDatabase(AccountScope scope) => open(scope);
+
+  @override
+  Future<void> resetLocalData(AccountScope scope) async {
+    // Only app-owned paths; never delete the original imported/iCloud files.
+    final directories = [
+      Directory(p.join(_supportDirectory.path, 'profiles', scope.storageKey)),
+      mediaDirectory(scope),
+      Directory(
+        p.join(
+          _supportDirectory.path,
+          'elp-cloud-downloads',
+          sha256.convert(scope.cloudUid.codeUnits).toString(),
+        ),
+      ),
+    ];
+    for (final directory in directories) {
+      final type = await FileSystemEntity.type(
+        directory.path,
+        followLinks: false,
+      );
+      if (type == FileSystemEntityType.notFound) continue;
+      if (type != FileSystemEntityType.directory) {
+        throw StateError('Unexpected local storage entry.');
+      }
+      await directory.delete(recursive: true);
+    }
+  }
 
   Directory mediaDirectory(AccountScope scope) =>
       Directory(p.join(_supportDirectory.path, 'media', scope.storageKey));

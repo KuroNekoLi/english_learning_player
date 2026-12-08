@@ -17,6 +17,7 @@ import 'features/auth/web/web_firebase_session_controller.dart';
 import 'features/player/player_view_model.dart';
 import 'features/auth/web/web_account_page.dart';
 import 'features/sync/widgets/sync_landing.dart';
+import 'features/sync/widgets/local_data_reset_tile.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -60,6 +61,7 @@ final class EnglishLearningWebApp extends ConsumerWidget {
     return MaterialApp(
       key: ValueKey(uid),
       title: 'English Learning Player',
+      builder: (context, child) => LocalDataResetOverlay(child: child!),
       theme: EditorialTheme.light,
       darkTheme: EditorialTheme.dark,
       themeMode:

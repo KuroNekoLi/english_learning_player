@@ -56,6 +56,7 @@ final firebaseSyncRuntimeProvider = FutureProvider<FirebaseSyncRuntime?>((
   final preferenceStore = ref.watch(syncPreferenceStoreProvider.future);
   bool optedInHere(String cloudUid) =>
       ref.mounted &&
+      !ref.read(localResetGateProvider) &&
       cloudUid == account.cloudUid &&
       platform.isCurrentSyncAccount(ref, account.ownerId) &&
       ref.read(syncPreferenceProvider(key)).asData?.value ==

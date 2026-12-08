@@ -152,6 +152,94 @@ void main() {
     },
   );
 
+  test(
+    'purge closes the selected database and blocks reopening until done',
+    () async {
+      final opener = _Opener();
+      final manager = AccountDatabaseManager(opener.openDatabase);
+      addTearDown(manager.dispose);
+      await manager.select(a);
+      final entered = Completer<void>();
+      final proceed = Completer<void>();
+      final reset = manager.purge(a, (scope) async {
+        expect(scope.storageKey, a.storageKey);
+        expect(opener.events, ['open:a', 'close:a', 'closed:a']);
+        entered.complete();
+        await proceed.future;
+      });
+      await entered.future;
+      await expectLater(manager.select(a), throwsStateError);
+      final other = manager.select(b);
+      proceed.complete();
+      await reset;
+      await other;
+      expect(opener.events, ['open:a', 'close:a', 'closed:a', 'open:b']);
+      await manager.select(a);
+      expect(opener.opened, hasLength(3));
+    },
+  );
+
+  test(
+    'reset removes only the selected private profile and media files',
+    () async {
+      final root = await Directory.systemTemp.createTemp('elp-local-reset-');
+      addTearDown(() => root.delete(recursive: true));
+      final opener = AccountDatabaseService(supportDirectory: root);
+      final manager = AccountDatabaseManager(opener.openDatabase);
+      addTearDown(manager.dispose);
+      final old = await manager.select(a);
+      await old.customStatement('CREATE TABLE fixture_marker (value TEXT)');
+      await old.customStatement("INSERT INTO fixture_marker VALUES ('old')");
+      final media = opener.mediaDirectory(a);
+      await media.create(recursive: true);
+      await File('${media.path}/old.m4a').writeAsBytes([1, 2, 3]);
+      final otherMedia = opener.mediaDirectory(b);
+      await otherMedia.create(recursive: true);
+      final otherFile = await File('${otherMedia.path}/keep.m4a')
+          .writeAsBytes([4]);
+      final external = await File('${root.path}/original.m4a')
+          .writeAsBytes([5]);
+      final other = await manager.select(b);
+      await other.customStatement('CREATE TABLE fixture_marker (value TEXT)');
+      await other.customStatement("INSERT INTO fixture_marker VALUES ('keep')");
+      await manager.purge(a, opener.resetLocalData);
+      await manager.purge(a, opener.resetLocalData); // Idempotent.
+      expect(await media.exists(), false);
+      expect(await otherFile.exists(), true);
+      expect(await external.exists(), true);
+      expect(
+        (await other
+                .customSelect('SELECT value FROM fixture_marker')
+                .getSingle())
+            .read<String>('value'),
+        'keep',
+      );
+      final fresh = await manager.select(a);
+      expect(
+        await fresh
+            .customSelect(
+              "SELECT name FROM sqlite_master WHERE name = 'fixture_marker'",
+            )
+            .get(),
+        isEmpty,
+      );
+      expect(
+        (await fresh
+                .customSelect('SELECT count(*) AS n FROM sync_outbox')
+                .getSingle())
+            .read<int>('n'),
+        0,
+      );
+      expect(
+        (await fresh
+                .customSelect('SELECT count(*) AS n FROM materials')
+                .getSingle())
+            .read<int>('n'),
+        0,
+      );
+    },
+  );
+
   test('provider invalidation does not close and reopen account DB', () async {
     final opener = _Opener();
     final container = ProviderContainer(
