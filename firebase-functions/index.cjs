@@ -10,9 +10,13 @@ const { runRetentionPreview } = require('./sync-retention-schedule.cjs');
 const { defineBoolean, defineString } = require('firebase-functions/params');
 const { isReadOnlyLogin, isGoogleOwner, readerEmail } = require('./access.cjs');
 const { createMediaPlaybackHandler, verifiedMediaPath } = require('./media-playback.cjs');
+const { createMaterialTextReader, createCloudStorageBrowser, createCloudStorageUrlReader, createCloudStorageTextReader } = require('./material-text-reader.cjs');
 const { createJournalWriter } = require('./sync-delta.cjs');
 const { createCatalogProjector } = require('./catalog-projector.cjs');
 const { createProgressSnapshotProjector } = require('./progress-snapshot.cjs');
+const { createExplorerLibraryAdmin } = require('./explorer-library-admin.cjs');
+const { createExplorerFileAdmin } = require('./explorer-file-admin.cjs');
+const { createExplorerStorageAdmin } = require('./explorer-storage-admin.cjs');
 
 initializeApp();
 
@@ -62,6 +66,14 @@ async function projectCatalogWhenEnabled(event, scope, id) {
     const enabled = accountSnapshotEnabled.value();
     if (!enabled) return null;
     const { uid, materialId, language, documentId } = event.params;
+    if (scope === 'library') {
+      const source = event.data?.after;
+      const opId = source?.exists ? source.data()?.opId : null;
+      if (opId) {
+        const operationReceipt = await getFirestore().doc(`users/${uid}/syncV2/explorerOps/items/${opId}`).get();
+        if (operationReceipt.exists) return null;
+      }
+    }
     const paths = {
       materials: `users/${uid}/materials/${id}`,
       subtitles: `users/${uid}/materials/${materialId}/subtitleTracks/${language}`,
@@ -149,11 +161,49 @@ exports.openMaterialPlayback = onCall({
   },
 }));
 
+exports.readMaterialText = onCall({
+  region: process.env.ELP_PROGRESS_REGION || 'us-central1',
+  timeoutSeconds: 30,
+  memory: '512MiB',
+  invoker: 'public',
+}, createMaterialTextReader({ db: getFirestore(), bucket: getStorage().bucket() }));
+exports.browseCloudStorage = onCall({
+  region: process.env.ELP_PROGRESS_REGION || 'us-central1',
+  timeoutSeconds: 30,
+  invoker: 'public',
+}, createCloudStorageBrowser({ bucket: getStorage().bucket() }));
+exports.openCloudStorageObject = onCall({
+  region: process.env.ELP_PROGRESS_REGION || 'us-central1',
+  timeoutSeconds: 30,
+  invoker: 'public',
+}, createCloudStorageUrlReader({ bucket: getStorage().bucket() }));
+exports.readCloudStorageText = onCall({
+  region: process.env.ELP_PROGRESS_REGION || 'us-central1',
+  timeoutSeconds: 30,
+  memory: '512MiB',
+  invoker: 'public',
+}, createCloudStorageTextReader({ bucket: getStorage().bucket() }));
+
 const id = (value) => typeof value === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(value);
 const count = (value, min) => Number.isSafeInteger(value) && value >= min;
 const hash = (value) => createHash('sha256').update(value).digest('hex');
 const states = new Set(['playing', 'paused', 'stopped', 'completed']);
 const readOnlyOwnerUid = defineString('ELP_READONLY_OWNER_UID', { default: '' });
+
+exports.manageExplorerLibrary = onCall({
+  region: process.env.ELP_PROGRESS_REGION || 'us-central1',
+  timeoutSeconds: 30,
+  invoker: 'public',
+}, createExplorerLibraryAdmin({
+  db: getFirestore(),
+  FieldValue,
+  HttpsError,
+  ownerUid: () => readOnlyOwnerUid.value().trim(),
+}));
+
+exports.manageExplorerFile = onCall({region: process.env.ELP_PROGRESS_REGION || 'us-central1', timeoutSeconds: 300, memory: '512MiB', invoker: 'public'}, createExplorerFileAdmin({db: getFirestore(), bucket: getStorage().bucket(), FieldValue, HttpsError, ownerUid: () => readOnlyOwnerUid.value().trim()}));
+
+exports.manageExplorerStorage = onCall({region: process.env.ELP_PROGRESS_REGION || 'us-central1', timeoutSeconds: 300, memory: '512MiB', invoker: 'public'}, createExplorerStorageAdmin({db: getFirestore(), bucket: getStorage().bucket(), HttpsError, ownerUid: () => readOnlyOwnerUid.value().trim()}));
 
 function parse(uid, data) {
   if (!id(uid) || !id(data?.opId) || !data?.payload ||

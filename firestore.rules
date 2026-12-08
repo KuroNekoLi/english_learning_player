@@ -136,6 +136,7 @@ service cloud.firestore {
     match /users/{uid}/materials/{materialId} {
       allow read: if canReadOwner(uid);
       allow create: if canWriteOwner(uid) && validMaterial(uid, materialId)
+        && !existsAfter(/databases/$(database)/documents/users/$(uid)/libraryChanges/$('materialDeleted_' + materialId))
         && exists(/databases/$(database)/documents/users/$(uid)/mediaAssets/$(request.resource.data.audioAssetId))
         && (!materialIdentityRequired(uid, request.resource.data.assetSha256)
           || identityMatchesAfter(uid, materialId, request.resource.data.assetSha256))
