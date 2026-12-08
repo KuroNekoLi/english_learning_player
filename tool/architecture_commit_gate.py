@@ -15,11 +15,11 @@ import sys
 import tempfile
 from urllib.parse import urljoin
 
-PIN = '3f5a43e227572a9ce19e0022724f3edcbf6ae007'
+PIN = 'a4ad6f494e9ce9e8bf49cf2be4cae8db40b63b12'
 TOOLS = {
-    'tool/architecture_health.py': 'd9b19bbc0ce161376e3a6f804fbbe57f4e793773304aedbeccf53bc28fa232cc',
-    'tool/architecture_health_ast.dart': 'f9a4c20ebe23ec4bcefd4dde28acdb99c2106177b56f86932b0158a6d1790e79',
-    'tool/architecture_gate.py': 'e86487e5b9f271ac54f1ccf0404a04ae20517628f87fee298ce8fbe6580ce37f',
+    'tool/architecture_health.py': '4fc0e0b0e932e6a3a4d024fdb58f8c3ecd9d63d05858458bb6fc27e2a3f6f921',
+    'tool/architecture_health_ast.dart': '392c67be525990cbad641f0a8a51b98845c8845b7bd98c0486d075f34fdb25f0',
+    'tool/architecture_gate.py': 'b6b3da7204087909133925210d08adcde54f814168ee4c5d795bfcaa3411261a',
 }
 OID = re.compile(r'^[0-9a-f]{40}$')
 ENV = {k: v for k, v in os.environ.items() if not k.startswith('GIT_')}
@@ -92,7 +92,7 @@ def scan(repo, mapping, temp, config, config_bytes, dart, tools):
     (temp / '.dart_tool/package_config.json').write_text(json.dumps(package_config))
     env = dict(ENV, PATH=str(dart.parent) + os.pathsep + ENV.get('PATH', ''))
     raw = subprocess.check_output(
-        [sys.executable, '-I', 'tool/architecture_health.py'],
+        [sys.executable, '-I', '-X', 'utf8', 'tool/architecture_health.py'],
         cwd=temp, env=env, timeout=55, stderr=subprocess.PIPE)
     output = temp.parent / (temp.name + '.json')
     output.write_bytes(raw)
@@ -103,7 +103,7 @@ def run(args):
     repo = Path(args.repo).resolve(strict=True)
     head = oid(args.head)
     target = oid(args.tree)
-    if git(repo, 'rev-parse', '--show-toplevel').decode().strip() != str(repo):
+    if Path(git(repo, 'rev-parse', '--show-toplevel').decode('utf-8').strip()).resolve(strict=True) != repo:
         raise ValueError('repository mismatch')
     if git(repo, 'rev-parse', 'HEAD').decode().strip() != head:
         raise ValueError('HEAD changed')
@@ -126,6 +126,7 @@ def run(args):
     if not dart.is_file() or not os.access(dart, os.X_OK):
         raise ValueError('Dart unavailable')
     tools = {}
+    # The scanner must be present locally; shallow clones may need an explicit fetch of PIN.
     for path, digest in TOOLS.items():
         content = git(repo, 'show', PIN + ':' + path)
         if hashlib.sha256(content).hexdigest() != digest:
@@ -140,7 +141,7 @@ def run(args):
         code = ('import sys,runpy;sys.path.insert(0,sys.argv.pop(1));'
                 'sys.argv.pop(0);runpy.run_path(sys.argv[0],run_name="__main__")')
         runner = temp / 'after/tool/architecture_gate.py'
-        cmd = [sys.executable, '-I', '-c', code, str(runner.parent), str(runner),
+        cmd = [sys.executable, '-I', '-X', 'utf8', '-c', code, str(runner.parent), str(runner),
                '--before', str(before), '--after', str(after), '--history',
                str(before), '--offline', '--json']
         p = subprocess.run(cmd, cwd=temp / 'after', env=ENV,
@@ -168,7 +169,7 @@ def main():
     except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as e:
         report = dict(status='BLOCKED', reason=str(e)[:500])
         code = 2
-    print(json.dumps(report, ensure_ascii=False))
+    print(json.dumps(report, ensure_ascii=True))
     return code
 
 

@@ -307,3 +307,7 @@ The new CodePilot route adds a bounded source-grounded smoke probe for the ELP c
 - No product source edits, Firebase operations, push, release or Gateway restart. Candidate source changes and tests are uncommitted. No claim of universal agent compliance, CI enforcement, runtime correctness or deployed CodePilot guard. The original Phase 3 baseline remains immutable.
 
 Evidence: temporary /tmp/elp-enforcement.kI5PO7 (positive.json, negative.json, hook-negative.log) and /tmp/codepilot-governance-test.qX4Vsv (tests2.log, regression.log, real-acceptance.log); these may be cleaned by the OS.
+
+### Windows staged-tree verification
+
+Git paths are compared as resolved native paths; scanner identities and source digests use POSIX repository-relative paths on all platforms. Python scanner processes use explicit UTF-8 and remain isolated. The reviewed scanner pin is now `a4ad6f494e9ce9e8bf49cf2be4cae8db40b63b12`; each scanner blob is checked against its SHA-256. Shallow clones must fetch the exact pinned commit if absent. On Windows run the staged-tree verifier with `python -I -X utf8 -B tool/architecture_commit_gate.py` and the existing required arguments. The Windows owner-private installer and CodePilot integrated policy runner still require native ACL/process compatibility; do not weaken or silently skip those checks. A standalone staged-tree receipt is separate from a Gateway governance receipt. Existing owner installations must review and reapprove the updated runner and pins before replacement.
