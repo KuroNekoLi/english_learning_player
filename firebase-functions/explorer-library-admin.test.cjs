@@ -40,22 +40,24 @@ test('Explorer library mutations keep snapshot, sync cursor and ELP changes in s
   db.values.set(`users/${uid}/syncV2/state`, { epoch: 1, catalogRevision: 0, catalogReady: true });
   const handler = createExplorerLibraryAdmin({ db, FieldValue: { serverTimestamp: () => 'now' }, HttpsError: class extends Error { constructor(code, message) { super(message); this.code = code; } }, ownerUid: uid });
 
-  await handler(request('createFolder', { id: 'parent', value: '測試資料夾' }));
+  await handler(request('createFolder', { id: 'parent', value: '英文學習' }));
   await handler(request('createFolder', { id: 'child', value: '子資料夾', parentId: 'parent' }));
-  await assert.rejects(handler(request('moveFolder', { id: 'parent', parentId: 'child' })), /自己或其子資料夾/);
+  await assert.rejects(handler(request('moveFolder', { id: 'parent', parentId: 'child' })), /不可修改英文學習根目錄/);
   await handler(request('renameFolder', { id: 'child', value: '重新命名' }));
-  await assert.rejects(handler(request('deleteFolder', { id: 'parent' })), /尚有內容/);
-  await handler(request('moveFolder', { id: 'child', parentId: null }));
+  await assert.rejects(handler(request('deleteFolder', { id: 'parent' })), /不可修改英文學習根目錄/);
+  await assert.rejects(handler(request('moveFolder', { id: 'child', parentId: null })), /不可移至根層/);
+  await assert.rejects(handler(request('createFolder', {id:'extra',value:'健康與醫療'})), /只能在英文學習/);
+  await assert.rejects(handler(request('renameFolder', {id:'parent',value:'new'})), /不可修改英文學習/);
   await handler(request('deleteFolder', { id: 'child' }));
 
   const catalog = db.values.get(`users/${uid}/snapshots/catalog`);
   const state = db.values.get(`users/${uid}/syncV2/state`);
   assert.deepEqual(catalog.folders.map(folder => folder.id), ['parent']);
-  assert.equal(catalog.highWater, 6);
-  assert.equal(state.catalogRevision, 6);
-  assert.equal(db.values.get(`users/${uid}/libraryChanges/folderName_parent`).value, '測試資料夾');
+  assert.equal(catalog.highWater, 5);
+  assert.equal(state.catalogRevision, 5);
+  assert.equal(db.values.get(`users/${uid}/libraryChanges/folderName_parent`).value, '英文學習');
   assert.equal(db.values.get(`users/${uid}/libraryChanges/folderDeleted_child`).value, '1');
-  assert.equal(db.values.size, 2 + 4 + 6 + 6); // seed docs, changes, catalog events, and trigger receipts
+  assert.equal(db.values.size, 2 + 4 + 5 + 5); // seed docs, changes, catalog events, and trigger receipts
 });
 
 test('Explorer library mutations reject non-owner and read-only identities', async () => {
@@ -68,7 +70,7 @@ test('Explorer library mutations reject non-owner and read-only identities', asy
 test('recursive physical delete preserves shared material and records tombstones atomically', async () => {
   const db = new MemoryDb();
   const prefix = 'users/' + uid + '/';
-  const folder = (id, parentId) => ({ id, name: id, parentId, libraryFields: {} });
+  const folder = (id, parentId) => ({ id, name: id==='root'?'英文學習':id, parentId, libraryFields: {} });
   const hash = 'a'.repeat(64);
   const material = (id, folderIds) => ({ id, displayName: id, sourceFileName: null, assetId: 'asset', sha256: hash, byteLength: 1, mediaType: 'audio/mp4', revision: 0, folderIds, libraryFields: {}, subtitleTracks: [], learningManifest: null });
   db.values.set(prefix + 'snapshots/catalog', { schemaVersion: 1, epoch: 1, revision: 0, highWater: 0, folders: [folder('root', null), folder('target', 'root'), folder('child', 'target'), folder('other', 'root')], materials: [material('gone', ['child']), material('shared', ['target', 'other'])], standaloneSubtitles: [], tombstones: [] });
