@@ -212,6 +212,26 @@ final firebaseSyncRuntimeProvider = FutureProvider<FirebaseSyncRuntime?>((
                 return SqliteAudioIdentityReconciler(
                   account,
                   db,
+                  authorized: () =>
+                      consent.isCloudSyncEnabled(account.cloudUid),
+                  verifySidecars: (target, evidence) async {
+                    if (evidence.learning case final document?) {
+                      if (!await learning.verifyIdenticalCurrent(
+                        target,
+                        document,
+                      )) {
+                        return false;
+                      }
+                    }
+                    if (!await subtitles.reconcileTracks(target, evidence)) {
+                      return false;
+                    }
+                    return evidence.learning == null ||
+                        await learning.verifyIdenticalCurrent(
+                          target,
+                          evidence.learning!,
+                        );
+                  },
                 ).reconcile(operation, canonical);
               });
               if (result == null) {

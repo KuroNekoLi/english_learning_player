@@ -5,6 +5,7 @@ import 'package:crypto/crypto.dart';
 import '../../../core/sync/sync_contracts.dart';
 import '../../learning_content/data/sqlite_learning_content_repository.dart';
 import '../../learning_content/domain/learning_document.dart';
+import '../../library/domain/reconciliation_sidecars.dart';
 import 'firebase_documents.dart';
 import 'firebase_storage_objects.dart';
 
@@ -70,6 +71,33 @@ final class FirebaseLearningSync {
     SyncFailureKind.invalidData,
     'invalid_learning_manifest',
   );
+
+  /// Verify existing current bytes; never write mutable learning Storage
+  /// during alias reconciliation.
+  Future<bool> verifyIdenticalCurrent(
+    String materialId,
+    ReconciliationLearning source,
+  ) => _serial(materialId, () async {
+    await _check();
+    final manifest = await documents.readDocument(uid, _current(materialId));
+    final digest = sha256.convert(source.bytes).toString();
+    if (manifest == null ||
+        !_same(manifest, {
+          'schemaVersion': 1,
+          'ownerId': uid,
+          'materialId': materialId,
+          'documentId': source.documentId,
+          'sha256': digest,
+          'byteLength': source.bytes.length,
+          'storagePath': _path(materialId),
+        })) {
+      return false;
+    }
+    await _verifiedRead(_path(materialId), digest, source.bytes.length);
+    await _check();
+    final latest = await documents.readDocument(uid, _current(materialId));
+    return latest != null && _same(latest, manifest);
+  });
 
   Future<void> publish(String materialId, String documentId) =>
       _serial(materialId, () => _publish(materialId, documentId));

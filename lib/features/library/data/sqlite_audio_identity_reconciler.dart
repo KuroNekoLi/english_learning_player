@@ -4,18 +4,85 @@ import '../../../core/db/account_scope.dart';
 import '../../../core/db/local_database.dart';
 import '../../../core/sync/sqlite_sync_outbox.dart';
 import '../../../core/sync/sync_contracts.dart';
+import '../domain/reconciliation_sidecars.dart';
+import 'sqlite_sidecar_reconciler.dart';
 
 /// Adopt an already projected canonical material only for a never-published
-/// audio-only alias. Rich references require an explicit merge protocol.
+/// alias, with optional verified sidecar migration.
 final class SqliteAudioIdentityReconciler {
-  const SqliteAudioIdentityReconciler(this.scope, this.db);
+  const SqliteAudioIdentityReconciler(
+    this.scope,
+    this.db, {
+    this.verifySidecars,
+    this.authorized,
+  });
+  final Future<bool> Function(String, ReconciliationSidecars)? verifySidecars;
+  final Future<bool> Function()? authorized;
   final AccountScope scope;
   final LocalDatabase db;
 
   Future<bool> reconcile(
     SyncOperation op,
     CloudMaterialMetadata canonical,
-  ) => db.transaction(() async {
+  ) async {
+    final sidecars = SqliteSidecarReconciler(scope, db);
+    ReconciliationSidecars? evidence;
+    if (verifySidecars != null && authorized != null) {
+      evidence = await db.transaction(() async {
+        if (await _eligible(op, canonical, allowSidecars: true) == null) {
+          return null;
+        }
+        return sidecars.inspect(op.entityId, canonical.materialId);
+      });
+      if (evidence == null) return false;
+      if (evidence.tracks.isNotEmpty || evidence.learning != null) {
+        if (!await authorized!() ||
+            !await verifySidecars!(canonical.materialId, evidence)) {
+          return false;
+        }
+      }
+    }
+    final verified = evidence;
+    return db.transaction(() async {
+      final row = await _eligible(
+        op,
+        canonical,
+        allowSidecars: verified != null,
+      );
+      if (row == null) return false;
+      if (verified != null) {
+        final latest = await sidecars.inspect(
+          op.entityId,
+          canonical.materialId,
+        );
+        if (latest == null ||
+            !verified.sameAs(latest) ||
+            !await authorized!()) {
+          return false;
+        }
+        await sidecars.migrate(
+          op.entityId,
+          canonical.materialId,
+          verified,
+          authorized!,
+        );
+      }
+      await _adopt(op, canonical, row);
+      if (authorized != null && !await authorized!()) {
+        throw const SyncFailure(
+          SyncFailureKind.permissionDenied,
+          'consent_required',
+        );
+      }
+      return true;
+    });
+  }
+
+  Future<QueryRow?> _eligible(
+    SyncOperation op,
+    CloudMaterialMetadata canonical, {
+    required bool allowSidecars,
+  }) async {
     final owner = scope.ownerId;
     final alias = op.entityId;
     final target = canonical.materialId;
@@ -23,7 +90,7 @@ final class SqliteAudioIdentityReconciler {
         scope.cloudUid != owner ||
         alias == target ||
         op.kind != SyncOperationKind.material) {
-      return false;
+      return null;
     }
     final rows = await db
         .customSelect(
@@ -41,7 +108,7 @@ final class SqliteAudioIdentityReconciler {
           ],
         )
         .get();
-    if (rows.length != 2) return false;
+    if (rows.length != 2) return null;
     final a = rows.singleWhere((r) => r.read<String>('id') == alias);
     final b = rows.singleWhere((r) => r.read<String>('id') == target);
     if (a.readNullable<String>('catalog_sha') != null ||
@@ -55,9 +122,27 @@ final class SqliteAudioIdentityReconciler {
               r.read<int>('byte_length') != canonical.byteLength ||
               r.read<String>('media_type') != canonical.mediaType,
         )) {
-      return false;
+      return null;
     }
-    if (await _hasReferences(alias, target, op.opId)) return false;
+    if (await _hasReferences(
+      alias,
+      target,
+      op.opId,
+      allowSidecars: allowSidecars,
+    )) {
+      return null;
+    }
+    return a;
+  }
+
+  Future<void> _adopt(
+    SyncOperation op,
+    CloudMaterialMetadata canonical,
+    QueryRow a,
+  ) async {
+    final owner = scope.ownerId,
+        alias = op.entityId,
+        target = canonical.materialId;
     // Source paths are app-private local metadata. Preserve them, and keep
     // the shared audio asset/file intact.
     for (final table in ['material_sources', 'folder_source_entries']) {
@@ -80,10 +165,14 @@ final class SqliteAudioIdentityReconciler {
       'DELETE FROM materials WHERE owner_id=? AND id=?',
       [owner, alias],
     );
-    return true;
-  });
+  }
 
-  Future<bool> _hasReferences(String alias, String target, String opId) async {
+  Future<bool> _hasReferences(
+    String alias,
+    String target,
+    String opId, {
+    required bool allowSidecars,
+  }) async {
     final owner = scope.ownerId;
     Future<bool> exists(String sql, List<String> args) async =>
         (await db
@@ -96,13 +185,15 @@ final class SqliteAudioIdentityReconciler {
     // Never silently discard an authored subtitle, learning revision, user
     // edit, progress stream, bookmark, or a folder membership.
     for (final table in [
-      'subtitle_tracks',
-      'learning_documents',
-      'learning_current',
+      if (!allowSidecars) ...[
+        'subtitle_tracks',
+        'learning_documents',
+        'learning_current',
+        'learning_items',
+        'learning_occurrences',
+      ],
       'learning_cloud_current',
       'learning_remote_pending',
-      'learning_items',
-      'learning_occurrences',
       'learner_items',
       'bookmarks',
       'playback_progress',
@@ -123,8 +214,10 @@ final class SqliteAudioIdentityReconciler {
     }
     if (await exists(
       """SELECT 1 FROM sync_outbox WHERE owner_id=? AND
-          (entity_id=? OR instr(payload_json,?)>0) AND op_id<>? LIMIT 1""",
-      [owner, alias, alias, opId],
+          (entity_id=? OR instr(payload_json,?)>0) AND op_id<>?
+          ${allowSidecars ? "AND NOT (entity_id=? AND entity_type IN ('subtitle','learning') AND state IN ('queued','waitingForAuth'))" : ''}
+          LIMIT 1""",
+      [owner, alias, alias, opId, if (allowSidecars) alias],
     )) {
       return true;
     }
@@ -158,6 +251,12 @@ final class SqliteAudioIdentityReconciler {
     if (await exists(
       'SELECT 1 FROM sync_v2_tombstones WHERE owner_id=? AND entity_id=? LIMIT 1',
       [owner, target],
+    )) {
+      return true;
+    }
+    if (await exists(
+      'SELECT 1 FROM folder_import_choices WHERE owner_id=? AND selection=? LIMIT 1',
+      [owner, alias],
     )) {
       return true;
     }

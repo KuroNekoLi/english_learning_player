@@ -6,6 +6,7 @@ import 'package:uuid/uuid.dart';
 
 import '../../../core/sync/sync_contracts.dart';
 import '../../library/material_repository.dart';
+import '../../library/domain/reconciliation_sidecars.dart';
 import '../../subtitles/domain/bilingual_subtitle_splitter.dart';
 import '../../subtitles/domain/srt_parser.dart';
 import '../../subtitles/domain/subtitle_models.dart';
@@ -85,6 +86,136 @@ final class FirebaseSubtitleSync {
       await _checkConsent();
       await documents.writeDocument(uid, manifestPath, manifest);
     }
+  }
+
+  /// Merge only absent language slots. Never call the mutable publish path.
+  /// Existing slots must match the exact bytes, timing and projected cues.
+  Future<bool> reconcileTracks(
+    String target,
+    ReconciliationSidecars evidence,
+  ) async {
+    await _checkConsent();
+    final before = await readVerifiedSnapshot(target);
+    final existing = before?.tracks ?? const <SubtitleTrack>[];
+    final missing = <SubtitleTrack>[];
+    for (final track in evidence.tracks) {
+      final found = existing
+          .where(
+            (t) => reconciliationLanguage(t) == reconciliationLanguage(track),
+          )
+          .singleOrNull;
+      if (found == null) {
+        missing.add(track);
+      } else if (!sameReconciliationTrack(found, track)) {
+        return false;
+      }
+    }
+    if (evidence.learning != null &&
+        existing.length != evidence.tracks.length) {
+      return false;
+    }
+    if (missing.isNotEmpty) {
+      // Legacy manifests infer bilingual projection from shared objects.
+      // Adding a same-digest slot must not change an existing interpretation.
+      for (final track in existing) {
+        final digest = sha256.convert(track.originalBytes);
+        if (missing.any((t) => sha256.convert(t.originalBytes) == digest)) {
+          final manifest = await documents.readDocument(uid, [
+            ..._collection(target),
+            reconciliationLanguage(track),
+          ]);
+          if (manifest == null || manifest['cueProjection'] == null) {
+            return false;
+          }
+        }
+      }
+      // Adding a new language may change learning anchors. Do not do that
+      // automatically while any current learning manifest exists.
+      if (evidence.learning != null ||
+          await documents.readDocument(uid, [
+                'users',
+                uid,
+                'materials',
+                target,
+                'learningDocuments',
+                'current',
+              ]) !=
+              null) {
+        return false;
+      }
+      final records = <({List<String> path, Map<String, Object> record})>[];
+      for (final track in missing) {
+        final bytes = track.originalBytes;
+        if (bytes.isEmpty || bytes.length > maxBytes) _invalid();
+        final digest = sha256.convert(bytes).toString();
+        final path = _object(target, digest);
+        final manifest = <String, Object>{
+          'schemaVersion': 1,
+          'ownerId': uid,
+          'materialId': target,
+          'languageTag': track.languageTag.toLowerCase(),
+          'sha256': digest,
+          'byteLength': bytes.length,
+          'revision': track.revision,
+          'offsetMs': track.offsetMs,
+          'storagePath': path,
+          'cueProjection': _usesBilingualProjection(track)
+              ? 'bilingual'
+              : 'original',
+        };
+        final parsed = await _readTrack(
+          target,
+          _source(target, manifest, [manifest]),
+          bytes: bytes,
+        );
+        if (!sameReconciliationTrack(parsed, track)) return false;
+        records.add((
+          path: [..._collection(target), reconciliationLanguage(track)],
+          record: manifest,
+        ));
+      }
+      for (final entry in records) {
+        final manifest = entry.record;
+        final track = missing.singleWhere(
+          (t) => reconciliationLanguage(t) == entry.path.last,
+        );
+        await _checkConsent();
+        await objects.putSubtitleObject(
+          uid: uid,
+          path: manifest['storagePath'] as String,
+          bytes: track.originalBytes,
+          digest: manifest['sha256'] as String,
+        );
+        await _verifiedRead(
+          manifest['storagePath'] as String,
+          manifest['sha256'] as String,
+          track.originalBytes.length,
+        );
+      }
+      await _checkConsent();
+      if (await documents.readDocument(uid, [
+            'users',
+            uid,
+            'materials',
+            target,
+            'learningDocuments',
+            'current',
+          ]) !=
+          null) {
+        return false;
+      }
+      // All missing slots are created atomically; a concurrent publisher wins
+      // instead of being overwritten. A failed commit leaves the alias intact.
+      await documents.createDocuments(uid, records);
+    }
+    final after = await readVerifiedSnapshot(target);
+    final tracks = after?.tracks ?? const <SubtitleTrack>[];
+    return (evidence.learning == null ||
+            tracks.length == evidence.tracks.length) &&
+        [
+          ...existing,
+          ...evidence.tracks,
+        ].every((a) => tracks.any((b) => sameReconciliationTrack(a, b)));
   }
 
   bool _usesBilingualProjection(SubtitleTrack track) {

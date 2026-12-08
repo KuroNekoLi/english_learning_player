@@ -10,6 +10,8 @@ import 'package:english_learning_player/core/sync/sync_contracts.dart';
 import 'package:english_learning_player/core/files/app_media_store.dart';
 import 'package:english_learning_player/features/library/data/sqlite_material_repository.dart';
 import 'package:english_learning_player/features/library/data/sqlite_audio_identity_reconciler.dart';
+import 'package:english_learning_player/features/library/domain/reconciliation_sidecars.dart';
+import 'package:english_learning_player/features/learning_content/data/sqlite_learning_content_repository.dart';
 import 'package:english_learning_player/features/library/domain/audio_import_source.dart';
 import 'package:english_learning_player/features/library/material_repository.dart';
 import 'package:english_learning_player/features/library/services/audio_import_service.dart';
@@ -36,6 +38,7 @@ void main() {
 
   CloudSyncCoordinator makeCoordinator({
     Future<void> Function(String)? publishSubtitles,
+    Future<bool> Function(String, ReconciliationSidecars)? verifySidecars,
   }) => CloudSyncCoordinator(
     scope: scope,
     identityProvider: identity,
@@ -45,7 +48,12 @@ void main() {
     mediaStore: AppMediaStore(storage: files, scope: scope),
     transport: transport,
     publishSubtitles: publishSubtitles,
-    reconcileMaterial: SqliteAudioIdentityReconciler(scope, database).reconcile,
+    reconcileMaterial: SqliteAudioIdentityReconciler(
+      scope,
+      database,
+      verifySidecars: verifySidecars,
+      authorized: () async => consent.enabled,
+    ).reconcile,
     clock: () => now,
     random: () => 0.5,
   );
@@ -157,6 +165,152 @@ void main() {
       expect(await coordinator.retryPermissionDeniedStandaloneSubtitles(), 1);
       expect(await coordinator.runOne(), SyncRunResult.needsAttention);
       expect(transport.uploadCount, 0);
+    },
+  );
+
+  test(
+    'verified sidecar adoption preserves track and completes dependent job',
+    () async {
+      final local = (await materials.listMaterials()).single;
+      await _importSubtitle(local, materials, 'Keep this');
+      final original = (await materials.listSubtitleTracks(local.id)).single;
+      final remote = await canonical('canonical-id');
+      transport.canonicalMaterial = remote;
+      await materials.upsertCloudMaterialDelta(remote);
+      coordinator = makeCoordinator(
+        verifySidecars: (target, evidence) async {
+          expect(target, remote.materialId);
+          expect(evidence.tracks.single.id, original.id);
+          return true;
+        },
+      );
+      expect(await coordinator.runOne(), SyncRunResult.uploaded);
+      expect(transport.uploadCount, 0);
+      expect((await materials.listMaterials()).single.id, remote.materialId);
+      final tracks = await materials.listSubtitleTracks(remote.materialId);
+      expect(tracks.single.id, original.id);
+      expect(tracks.single.originalBytes, original.originalBytes);
+      expect(tracks.single.isSelected, true);
+      expect(await coordinator.runOne(), SyncRunResult.idle);
+      expect(
+        (await _subtitleOperations(database)).single.read<String>('state'),
+        'completed',
+      );
+    },
+  );
+
+  test(
+    'remote sidecar conflict preserves alias and queued publication',
+    () async {
+      final local = (await materials.listMaterials()).single;
+      await _importSubtitle(local, materials, 'Keep this');
+      final remote = await canonical('canonical-id');
+      transport.canonicalMaterial = remote;
+      await materials.upsertCloudMaterialDelta(remote);
+      coordinator = makeCoordinator(verifySidecars: (_, _) async => false);
+      expect(await coordinator.runOne(), SyncRunResult.needsAttention);
+      expect((await materials.listMaterials()), hasLength(2));
+      expect(await materials.listSubtitleTracks(local.id), hasLength(1));
+      expect(
+        (await _subtitleOperations(database)).single.read<String>('state'),
+        'queued',
+      );
+      expect(transport.uploadCount, 0);
+    },
+  );
+
+  test(
+    'different selected local target subtitle blocks before remote write',
+    () async {
+      final local = (await materials.listMaterials()).single;
+      await _importSubtitle(local, materials, 'Keep this');
+      final remote = await canonical('canonical-id');
+      transport.canonicalMaterial = remote;
+      await materials.upsertCloudMaterialDelta(remote);
+      final target = (await materials.listMaterials()).singleWhere(
+        (m) => m.id == remote.materialId,
+      );
+      await _importSubtitle(target, materials, 'Other version');
+      coordinator = makeCoordinator(
+        verifySidecars: (_, _) async => throw StateError('must not publish'),
+      );
+      expect(await coordinator.runOne(), SyncRunResult.needsAttention);
+      expect((await materials.listMaterials()), hasLength(2));
+      expect(
+        (await materials.listSubtitleTracks(target.id)).single.cues.single.text,
+        'Other version',
+      );
+    },
+  );
+
+  test('sidecar changed during verification prevents retirement', () async {
+    final local = (await materials.listMaterials()).single;
+    await _importSubtitle(local, materials, 'Keep this');
+    final remote = await canonical('canonical-id');
+    transport.canonicalMaterial = remote;
+    await materials.upsertCloudMaterialDelta(remote);
+    coordinator = makeCoordinator(
+      verifySidecars: (_, _) async {
+        await _importSubtitle(local, materials, 'Changed');
+        return true;
+      },
+    );
+    expect(await coordinator.runOne(), SyncRunResult.needsAttention);
+    expect((await materials.listMaterials()), hasLength(2));
+    expect(
+      (await materials.listSubtitleTracks(local.id))
+          .any((t) => t.isSelected && t.cues.single.text == 'Changed'),
+      true,
+    );
+  });
+
+  test(
+    'verified identical learning revision migrates and validates anchors',
+    () async {
+      final local = (await materials.listMaterials()).single;
+      const fixture = 'test/fixtures/learning_content/synthetic';
+      await SubtitleImportService(repository: materials)
+          .importAutoDetectedBytes(
+            ownerId: scope.ownerId,
+            materialId: local.id,
+            sourceName: 'synthetic.srt',
+            bytes: File('$fixture.srt').readAsBytesSync(),
+            manual: true,
+          );
+      final learning = SqliteLearningContentRepository(
+        scope: scope,
+        database: database,
+      );
+      final original = await learning.publish(
+        local.id,
+        File('$fixture.learning.json').readAsBytesSync(),
+      );
+      final bytes = (await learning.exportRevision(
+        local.id,
+        original.documentId,
+      ))!;
+      final remote = await canonical('canonical-id');
+      transport.canonicalMaterial = remote;
+      await materials.upsertCloudMaterialDelta(remote);
+      coordinator = makeCoordinator(
+        verifySidecars: (target, evidence) async {
+          expect(evidence.learning!.documentId, original.documentId);
+          expect(evidence.learning!.bytes, bytes);
+          expect(evidence.tracks, hasLength(2));
+          return true;
+        },
+      );
+      expect(await coordinator.runOne(), SyncRunResult.uploaded);
+      final current = (await learning.current(remote.materialId))!;
+      expect(current.canLocate, true);
+      expect(current.revision.documentId, original.documentId);
+      expect(
+        await learning.exportRevision(remote.materialId, original.documentId),
+        bytes,
+      );
+      expect(await learning.history(local.id), isEmpty);
+      expect((await materials.listMaterials()).single.id, remote.materialId);
+      expect(await coordinator.runOne(), SyncRunResult.idle);
     },
   );
 
