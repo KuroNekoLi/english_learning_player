@@ -127,13 +127,18 @@ final class FirebaseSyncV2CatalogTransport {
       );
     }
     result.sort((left, right) => left.sequence.compareTo(right.sequence));
-    if (result.isNotEmpty && result.first.sequence != revision + 1) _invalid();
+    if (result.isNotEmpty && result.first.sequence != revision + 1) _gap();
     for (var index = 1; index < result.length; index++) {
-      if (result[index].sequence != result[index - 1].sequence + 1) _invalid();
+      if (result[index].sequence != result[index - 1].sequence + 1) _gap();
     }
     response.trace?.documentCount(result.length);
     return List.unmodifiable(result);
   }
+
+  static Never _gap() => throw const SyncFailure(
+    SyncFailureKind.transient,
+    'sync_v2_sequence_gap',
+  );
 
   static Never _invalid() => throw const SyncFailure(
     SyncFailureKind.invalidData,

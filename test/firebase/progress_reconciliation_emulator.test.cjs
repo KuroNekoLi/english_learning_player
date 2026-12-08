@@ -1,0 +1,40 @@
+'use strict';
+const assert=require('node:assert/strict');
+const {test}=require('node:test');
+const {Firestore,FieldValue}=require('../../firebase-functions/node_modules/@google-cloud/firestore');
+const {reconcileProgress}=require('../../firebase-functions/progress-reconciliation.cjs');
+const {createProgressSnapshotProjector}=require('../../firebase-functions/progress-snapshot.cjs');
+const {randomUUID}=require('node:crypto');
+test('reconciliation backs authoritative source, advances revision and resumes idempotent projector',{skip:!process.env.FIRESTORE_EMULATOR_HOST,timeout:60000},async()=>{
+ assert.match(process.env.FIRESTORE_EMULATOR_HOST,/^(127\.0\.0\.1|localhost):\d+$/);
+ const db=new Firestore({projectId:'demo-elp-retention'});
+ try {
+  const uid='progress-'+randomUUID(),root='users/'+uid;
+  const state=db.doc(root+'/syncV2/state'),cat=db.doc(root+'/snapshots/catalog'),snap=db.doc(root+'/snapshots/progress');
+  const checkpoint=id=>({ownerId:uid,materialId:id,deviceId:'device',sessionId:'session',positionMs:42,state:'paused',sequence:1,baseRevision:0,schemaVersion:1});
+  const entry=id=>({materialId:id,revision:1,checkpoint:checkpoint(id)});
+  const original={schemaVersion:1,epoch:2,revision:0,highWater:0,entries:[entry('old'),entry('shared')]};
+  await state.set({epoch:2,catalogReady:true,progressReady:true,catalogRevision:1,progressRevision:0,wordBankRevision:0});
+  await cat.set({epoch:2,highWater:1,materials:[{id:'shared'},{id:'missing'}]});
+  await snap.set(original);
+  await db.doc(root+'/progress/shared').set({revision:1,checkpoint:checkpoint('shared')});
+  await db.doc(root+'/progress/missing').set({revision:1,checkpoint:checkpoint('missing')});
+  const plan=await reconcileProgress({db,uid});
+  assert.equal(plan.extra,1);assert.equal(plan.missing,1);
+  assert.deepEqual((await snap.get()).data(),original);
+  await assert.rejects(reconcileProgress({db,uid,FieldValue,expectedPlanHash:'wrong'}),/plan changed/);
+  const calls=await Promise.allSettled([1,2].map(()=>reconcileProgress({db,uid,FieldValue,expectedPlanHash:plan.planHash})));
+  assert.equal(calls.filter(x=>x.status==='fulfilled').length,1);
+  assert.equal((await state.get()).data().progressRevision,2);
+  assert.deepEqual((await snap.get()).data().entries.map(e=>e.materialId),['missing','shared']);
+  assert.equal((await db.collection(root+'/progress').count().get()).data().count,2);
+  assert.equal((await db.collection(root+'/syncV2/progressEvents/items').count().get()).data().count,2);
+  assert.equal((await reconcileProgress({db,uid})).mutations.length,0);
+  const source=db.doc(root+'/progress/shared');
+  await source.set({revision:2,checkpoint:{...checkpoint('shared'),positionMs:99,sequence:2}});
+  const project=createProgressSnapshotProjector({db,FieldValue});
+  const event={id:'test-trigger',params:{uid,materialId:'shared'},data:{before:{},after:{}}};
+  assert.equal(await project(event),3);assert.equal(await project(event),3);
+  assert.equal((await reconcileProgress({db,uid})).mutations.length,0);
+ }finally{await db.terminate();}
+});

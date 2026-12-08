@@ -26,6 +26,7 @@ import '../data/firebase_sync_v2_catalog_transport.dart';
 import '../data/firebase_progress_snapshot_transport.dart';
 import '../domain/account_snapshot.dart';
 import '../domain/sync_state.dart';
+import '../domain/sync_v2_catalog_event.dart';
 import '../data/sqlite_sync_delta_store.dart';
 import 'cloud_material_download_service.dart';
 import 'cloud_sync_coordinator.dart';
@@ -299,11 +300,18 @@ final class FirebaseSyncRuntime {
       metrics.cursorAfter = metrics.cursorBefore;
       return _readProjectedV2Catalog();
     }
-    if (remote.epoch != local.epoch) {
-      metrics.mode = 'snapshot_epoch_reset';
-      metrics.snapshotFetches = 1;
+    Future<List<CloudMaterialMetadata>> recoverSnapshot(String mode) async {
+      metrics.mode = mode;
+      metrics.snapshotFetches++;
       final snapshot = await accountSnapshotTransport!.fetch(uid);
       await _checkConsent();
+      if (snapshot.epoch != remote.epoch ||
+          snapshot.highWater < remote.catalogRevision) {
+        throw const SyncFailure(
+          SyncFailureKind.transient,
+          'sync_v2_snapshot_stale',
+        );
+      }
       await repository.applyAccountSnapshot(
         projectId: transport.documents.endpoint.project,
         snapshot: snapshot,
@@ -315,6 +323,10 @@ final class FirebaseSyncRuntime {
       final catalog = await _readProjectedV2Catalog();
       onCatalog?.call();
       return catalog;
+    }
+
+    if (remote.epoch != local.epoch) {
+      return recoverSnapshot('snapshot_epoch_reset');
     }
     if (remote.catalogRevision < local.catalogRevision ||
         remote.wordBankRevision != local.wordBankRevision) {
@@ -337,22 +349,22 @@ final class FirebaseSyncRuntime {
     final changed = <CloudMaterialMetadata>[];
     while (revision < remote.catalogRevision) {
       metrics.deltaQueryPages++;
-      final events = await syncV2CatalogTransport!.listAfter(
-        uid,
-        revision: revision,
-      );
-      if (events.isEmpty) {
-        throw const SyncFailure(
-          SyncFailureKind.transient,
-          'sync_v2_sequence_gap',
+      final List<SyncV2CatalogEvent> events;
+      try {
+        events = await syncV2CatalogTransport!.listAfter(
+          uid,
+          revision: revision,
         );
+      } on SyncFailure catch (error) {
+        if (error.code != 'sync_v2_sequence_gap') rethrow;
+        return recoverSnapshot('snapshot_sequence_recovery');
+      }
+      if (events.isEmpty) {
+        return recoverSnapshot('snapshot_sequence_recovery');
       }
       for (final event in events) {
         if (event.epoch != remote.epoch || event.sequence != revision + 1) {
-          throw const SyncFailure(
-            SyncFailureKind.transient,
-            'sync_v2_sequence_gap',
-          );
+          return recoverSnapshot('snapshot_sequence_recovery');
         }
         final material = await repository.applySyncV2CatalogEvent(
           projectId: transport.documents.endpoint.project,
@@ -366,10 +378,7 @@ final class FirebaseSyncRuntime {
         metrics.cursorAfter = '${event.epoch}:${event.sequence}';
       }
       if (events.length < 500 && revision < remote.catalogRevision) {
-        throw const SyncFailure(
-          SyncFailureKind.transient,
-          'sync_v2_sequence_gap',
-        );
+        return recoverSnapshot('snapshot_sequence_recovery');
       }
     }
     if (revision != remote.catalogRevision) {

@@ -1,0 +1,32 @@
+# Firebase Cleanup V2 — Phase 3 Final Release candidate (WP-33)
+
+2026-12-08. Isolated Mac worktree, base 4a24af2. Windows tunnel unavailable; no merge into either main worktree. The prior Windows retention core was reconstructed from the previous verified task code; reconcile with Windows before integration.
+
+## Release candidate
+- Catalog event prefix retention: 30 days, last 100 sequence positions retained, maximum 200 per plan. Preview, approved plan hash, transactional epoch rollover, and state/catalog/progress consistency guards.
+- Added live progress source parity check: missing/extra/mismatched entries block nonempty compaction. No mutation of source progress, receipts, legacy journals, LibraryChange or tombstones.
+- Scheduled function previewSyncRetention (04:00 Asia/Taipei), ELP_SYNC_RETENTION_MODE=off by default; preview only with explicit ELP_SYNC_RETENTION_OWNER_UID. No apply mode, no automatic TTL and no deployed schedule. A scheduler deployment may incur charges; enable only after review.
+- Emulator project demo-elp-retention (isolated local Firestore port 18081). Test actual transactions, two concurrent apply attempts (one success), stale plan rejection, parity mismatch rejection, epoch rollover and next projector event/replay, preservation of legacy journal and receipts.
+- 17/17 Node unit tests and 1/1 real Firestore emulator integration test passed. Previous 15 Flutter tests, analyze and architecture gate were verified on the same Dart changes; this iteration adds only backend files/tests. git diff --check passed.
+
+## Production read-only gate
+Catalog revision 914, epoch 2, 318 materials, 0 eligible events at 30 days. Progress revision 0, 27 projected entries vs 16 canonical documents: 17 extra (none active catalog materials), 6 missing, 10 shared with matching checkpoints/revisions. Do not remove the 17 historical entries without backup/reconciliation; first verify progress projector/backfill and preserve local/outbox or historical progress.
+
+## Remaining
+1. Reconnect Windows, reconcile both working trees; do not overwrite unrelated Mac admin feature or Windows BBC work.
+2. Repair/reconcile canonical progress projection with backup and review, ensure ongoing progress projector runs, repeat live parity checks. No production mutation during this release candidate.
+3. Verify installed clients and legacy reconciliation, especially wordBank/wordContexts. Retain receipts until operation-ID/replay semantics are proven for long-offline outbox. Retain tombstones until resurrection prevention is proven.
+4. Integrate and deploy approved preview entrypoint, then explicitly enable only validated maintenance execution. Production automatic apply, receipt compaction, legacy journal compaction, tombstone compaction and rollout remain blocked. No commit, push, deployment or production deletion.
+
+## Phase 3.1 — production reconciliation (2026-12-08)
+- Root causes: deployed function absent (confirmed gcloud list); existing production env disabled progress snapshot; actual Firestore receipt path had odd segment count. Fixed to syncV2/progressReceipts/items/{receiptId}.
+- Added progress-reconciliation.cjs with read-only preview, reviewed plan hash, authoritative source read in transaction, active-extra/shared-divergence guards, bounded 200 mutations, per-entry contiguous progress events and state/snapshot revision atomic update. No canonical progress writes or deletion, no receipt deletion.
+- QA: 6/6 progress projector unit tests, 2/2 real Firestore emulator integration tests (reconciliation, concurrent stale plan rejection, projector replay, retention). Deployed only projectProgressSparseSnapshot in us-central1; gcloud readback ACTIVE, ELP_PROGRESS_SNAPSHOT_ENABLED=true, correct progress write trigger. Firebase CLI required --force for known retry policy, enabled Cloud Scheduler API during dependency discovery; scheduler function itself not deployed.
+- Backed up old snapshot + canonical snapshot + plan, private file at /Users/linli/.codepilot-mcp/elp-cleanup-backups/progress-reconciliation-2026-12-08T08-24-45-900Z/manifest.json (SHA-256 27e4a7d9528cde2802ccd73122b7dae3ebb4e4a503dfb6a91476f58e9c3830af). Production transaction: 17 inactive snapshot-only entries removed from projection, 6 missing canonical entries added, revision 0→23, epoch 2 unchanged, 16 canonical documents untouched. Readback: 16/16, 0 missing/extra/mismatched, 23 contiguous events, catalog revision 914, retentionBlocked=false, 0 eligible catalog events.
+- Remaining: real production playback-trigger canary, merge/reconcile Windows and Mac release sources, ensure future production env keeps progress snapshot enabled (main checkout env currently false; do not redeploy from stale checkout). No commit/push, no automated compaction or receipt expiry activated. Main worktree untouched. Temporary dependency symlink removed after validation.
+
+## Phase 3 Finalization — 2026-12-08
+- Windows recovered; verified three Dart source/test hashes matched the Mac QA worktree. Imported Windows GC dry-run, its tests, original retention unit tests and notes; retained newer parity-aware retention core and fixed mock collection shape. No unrelated Mac/Windows changes overwritten.
+- Release scope: catalog event prefix only, 30-day retention, minimum 100 sequence positions, max 200 per daily run. Scheduled function scheduledCatalogRetention runs at 04:00 Asia/Taipei; off/preview/apply modes; apply requires explicit configured owner. Each execution previews and revalidates the plan and progress parity transactionally; zero candidates never write or advance epoch. Keep legacy journals, all receipts, tombstones, progress and learning data. No blanket TTL.
+- Progress projector defaults to enabled; production dotenv explicitly true, scheduler apply configured for verified owner in release and Mac main deployment configs. Windows has no production dotenv. Real-device testing intentionally deferred per owner; no extra read amplification audit or subtitle deduplication. GC remains dry-run only.
+- QA: 24 Node unit tests, 2 Firestore Emulator integration tests passed including scheduler apply, blocked parity, zero-candidate and stale-plan rejection; 15 prior Flutter tests and analyze on byte-identical Dart sources. Predeployment production readback epoch 2, catalog revision 914, progress revision 24, 16/16 matching canonical/projected records, zero candidates. Progress revision advancing after deployment confirms ongoing projection; no synthetic playback write.

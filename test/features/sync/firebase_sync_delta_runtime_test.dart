@@ -280,6 +280,81 @@ void main() {
       isNotNull,
     );
     expect((await v2Store.read())?.progressRevision, 3);
+
+    // A compacted prefix can leave no events, or a page that starts later.
+    http.syncStateCatalogRevision = 20;
+    snapshotTransport.revision = 20;
+    await v2Runtime.refresh(triggerSource: 'automatic');
+    expect((await v2Store.read())?.catalogRevision, 20);
+    expect((await v2Store.read())?.progressRevision, 3);
+
+    http.syncStateCatalogRevision = 22;
+    http.v2EventSequence = 22;
+    http.includeV2CatalogEvent = true;
+    snapshotTransport.revision = 22;
+    await v2Runtime.refresh(triggerSource: 'automatic');
+    expect((await v2Store.read())?.catalogRevision, 22);
+
+    http.syncStateCatalogRevision = 24;
+    http.includeV2CatalogEvent = false;
+    await expectLater(
+      v2Runtime.refresh(triggerSource: 'automatic'),
+      throwsA(
+        isA<SyncFailure>().having(
+          (error) => error.code,
+          'code',
+          'sync_v2_snapshot_stale',
+        ),
+      ),
+    );
+    expect((await v2Store.read())?.catalogRevision, 22);
+    snapshotTransport.revision = 24;
+    snapshotTransport.epoch = 4;
+    await expectLater(
+      v2Runtime.refresh(triggerSource: 'automatic'),
+      throwsA(
+        isA<SyncFailure>().having(
+          (error) => error.code,
+          'code',
+          'sync_v2_snapshot_stale',
+        ),
+      ),
+    );
+    expect((await v2Store.read())?.catalogRevision, 22);
+
+    // A new epoch must bootstrap without losing an offline progress write.
+    await progressRepository.recordCheckpoint(
+      stream: (
+        ownerId: account.ownerId,
+        materialId: 'snapshot-material',
+        deviceId: 'offline-device',
+        sessionId: 'offline-session',
+      ),
+      positionMs: 1200,
+      state: CheckpointState.paused,
+      nowMs: 200,
+    );
+    final queuedBefore =
+        (await database
+                .customSelect(
+                  "SELECT COUNT(*) AS count FROM sync_outbox WHERE entity_type = 'progress'",
+                )
+                .getSingle())
+            .read<int>('count');
+    expect(queuedBefore, 1);
+    http.syncStateEpoch = 4;
+    await v2Runtime.refresh(triggerSource: 'automatic');
+    expect((await v2Store.read())?.epoch, 4);
+    expect((await v2Store.read())?.catalogRevision, 24);
+    expect((await v2Store.read())?.progressRevision, 3);
+    final queuedAfter =
+        (await database
+                .customSelect(
+                  "SELECT COUNT(*) AS count FROM sync_outbox WHERE entity_type = 'progress'",
+                )
+                .getSingle())
+            .read<int>('count');
+    expect(queuedAfter, queuedBefore);
   });
 
   test('automatic progress uploads are throttled to 120 seconds and priority flush bypasses the delay', () async {
@@ -630,6 +705,8 @@ final class _EmptyHttp extends FirebaseHttp {
   bool includeMaterialEvent = false;
   bool invalidMaterialDocument = false;
   bool includeV2CatalogEvent = false;
+  int v2EventSequence = 18;
+  int syncStateEpoch = 3;
   int syncStateCatalogRevision = 17;
   int syncStateProgressRevision = 0;
   bool _materialEventReturned = false;
@@ -657,7 +734,9 @@ final class _EmptyHttp extends FirebaseHttp {
     requestBytes += bytes?.length ?? 0;
     if (method == 'POST' &&
         uri.path.endsWith('/catalogEvents/items:runQuery')) {
-      return _response(includeV2CatalogEvent ? _v2CatalogEvent() : '[]');
+      return _response(
+        includeV2CatalogEvent ? _v2CatalogEvent(v2EventSequence) : '[]',
+      );
     }
     if (uri.pathSegments.last.endsWith(':runQuery')) {
       if (includeMaterialEvent &&
@@ -673,7 +752,7 @@ final class _EmptyHttp extends FirebaseHttp {
       return _response(
         jsonEncode({
           'fields': {
-            'epoch': {'integerValue': '3'},
+            'epoch': {'integerValue': '$syncStateEpoch'},
             'catalogRevision': {'integerValue': '$syncStateCatalogRevision'},
             'progressRevision': {'integerValue': '$syncStateProgressRevision'},
             'wordBankRevision': {'integerValue': '0'},
@@ -689,7 +768,7 @@ final class _EmptyHttp extends FirebaseHttp {
         jsonEncode({
           'fields': _structuredFields({
             'schemaVersion': 1,
-            'epoch': 3,
+            'epoch': syncStateEpoch,
             'revision': syncStateProgressRevision,
             'highWater': syncStateProgressRevision,
             'entries': [
@@ -735,6 +814,8 @@ final class _EmptyHttp extends FirebaseHttp {
 final class _SnapshotTransport implements AccountSnapshotTransport {
   int calls = 0;
   bool fail = false;
+  int revision = 17;
+  int epoch = 3;
 
   @override
   Future<AccountSnapshot> fetch(String uid) async {
@@ -748,9 +829,9 @@ final class _SnapshotTransport implements AccountSnapshotTransport {
     if (uid != 'cloud-owner') throw StateError('Unexpected account UID.');
     return AccountSnapshot.fromDocument({
       'schemaVersion': 1,
-      'epoch': 3,
-      'revision': 17,
-      'highWater': 17,
+      'epoch': epoch,
+      'revision': revision,
+      'highWater': revision,
       'folders': [],
       'materials': [
         {
@@ -761,7 +842,7 @@ final class _SnapshotTransport implements AccountSnapshotTransport {
           'sha256': 'a' * 64,
           'byteLength': 10,
           'mediaType': 'audio/mp4',
-          'revision': 17,
+          'revision': revision,
           'folderIds': [],
           'subtitleTracks': [],
           'learningManifest': null,
@@ -773,7 +854,7 @@ final class _SnapshotTransport implements AccountSnapshotTransport {
   }
 }
 
-String _v2CatalogEvent() {
+String _v2CatalogEvent(int sequence) {
   final hash = 'a' * 64;
   final mutation = <String, Object?>{
     'scope': 'materials',
@@ -797,11 +878,12 @@ String _v2CatalogEvent() {
   return jsonEncode([
     {
       'document': {
-        'name': 'projects/demo-delta-runtime-test/databases/(default)/documents/users/cloud-owner/syncV2/catalogEvents/items/e0000000000000018',
+        'name':
+            'projects/demo-delta-runtime-test/databases/(default)/documents/users/cloud-owner/syncV2/catalogEvents/items/e${sequence.toString().padLeft(16, '0')}',
         'fields': _structuredFields({
           'protocolVersion': 2,
           'epoch': 3,
-          'sequence': 18,
+          'sequence': sequence,
           'entityScope': 'materials',
           'entityId': 'snapshot-material',
           'operation': 'upsert',

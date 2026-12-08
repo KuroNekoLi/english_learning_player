@@ -72,7 +72,7 @@ function createProgressSnapshotProjector({ db, FieldValue }) {
     const receiptId = createHash('sha256').update(event.id).digest('hex');
     const snapshotRef = db.doc(`users/${uid}/snapshots/progress`);
     const stateRef = db.doc(`users/${uid}/syncV2/state`);
-    const receiptRef = db.doc(`users/${uid}/syncV2/progressReceipts/${receiptId}`);
+    const receiptRef = db.doc(`users/${uid}/syncV2/progressReceipts/items/${receiptId}`);
     const sourceRef = db.doc(`users/${uid}/progress/${materialId}`);
     return db.runTransaction(async (tx) => {
       const [receipt, snapshotDoc, stateDoc, sourceDoc] = await Promise.all([
