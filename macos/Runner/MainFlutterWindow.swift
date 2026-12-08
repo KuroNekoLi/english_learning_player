@@ -16,5 +16,6 @@ class MainFlutterWindow: NSWindow {
     self.folderAccessPlugin = folderAccessPlugin
 
     super.awakeFromNib()
+    self.title = Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ?? "ELP"
   }
 }

@@ -1,0 +1,35 @@
+{
+    "name": "ELP Debug",
+    "short_name": "ELP Debug",
+    "start_url": ".",
+    "display": "standalone",
+    "background_color": "#35134F",
+    "theme_color": "#35134F",
+    "description": "English Learning Player",
+    "orientation": "portrait-primary",
+    "prefer_related_applications": false,
+    "icons": [
+        {
+            "src": "icons/debug-Icon-192.png",
+            "sizes": "192x192",
+            "type": "image/png"
+        },
+        {
+            "src": "icons/debug-Icon-512.png",
+            "sizes": "512x512",
+            "type": "image/png"
+        },
+        {
+            "src": "icons/debug-Icon-maskable-192.png",
+            "sizes": "192x192",
+            "type": "image/png",
+            "purpose": "maskable"
+        },
+        {
+            "src": "icons/debug-Icon-maskable-512.png",
+            "sizes": "512x512",
+            "type": "image/png",
+            "purpose": "maskable"
+        }
+    ]
+}

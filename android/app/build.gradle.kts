@@ -30,12 +30,15 @@ android {
     }
 
     buildTypes {
+        configureEach {
+            if (name == "profile") manifestPlaceholders["appLabel"] = "ELP Debug"
+        }
         debug {
             applicationIdSuffix = ".debug"
-            manifestPlaceholders["appLabel"] = "English Learning Player (Debug)"
+            manifestPlaceholders["appLabel"] = "ELP Debug"
         }
         release {
-            manifestPlaceholders["appLabel"] = "English Learning Player"
+            manifestPlaceholders["appLabel"] = "ELP"
             // TODO: Add your own signing config for the release build.
             // Signing with the debug keys for now, so `flutter run --release` works.
             signingConfig = signingConfigs.getByName("debug")

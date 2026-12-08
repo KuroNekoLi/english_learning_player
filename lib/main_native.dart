@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:audio_service/audio_service.dart' as service;
+import 'package:flutter/foundation.dart' show kReleaseMode;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -163,7 +164,7 @@ class EnglishLearningPlayer extends ConsumerWidget {
     final uid = ref.watch(firebaseSessionProvider.select((state) => state.uid));
     return MaterialApp(
       key: ValueKey(uid),
-      title: 'English Learning Player',
+      title: kReleaseMode ? 'ELP' : 'ELP Debug',
       builder: (context, child) => LocalDataResetOverlay(child: child!),
       theme: EditorialTheme.light,
       darkTheme: EditorialTheme.dark,

@@ -1,6 +1,8 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show kReleaseMode;
 import 'package:material_ui/material_ui.dart';
+import 'package:web/web.dart' as web;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'app/web_library_page.dart';
@@ -19,8 +21,28 @@ import 'features/auth/web/web_account_page.dart';
 import 'features/sync/widgets/sync_landing.dart';
 import 'features/sync/widgets/local_data_reset_tile.dart';
 
+const _appName = kReleaseMode ? 'ELP' : 'ELP Debug';
+
+void _applyWebBranding() {
+  web.document.title = _appName;
+  if (kReleaseMode) return;
+  web.document
+      .querySelector('link[rel="icon"]')
+      ?.setAttribute('href', 'debug-favicon.png');
+  web.document
+      .querySelector('link[rel="apple-touch-icon"]')
+      ?.setAttribute('href', 'icons/debug-Icon-192.png');
+  web.document
+      .querySelector('link[rel="manifest"]')
+      ?.setAttribute('href', 'manifest-debug.json');
+  web.document
+      .querySelector('meta[name="apple-mobile-web-app-title"]')
+      ?.setAttribute('content', _appName);
+}
+
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  _applyWebBranding();
   registerEditorialFontLicenses();
   final webAuth = await WebFirebaseAuthAdapter.initialize();
   final engine = JustAudioAdapter();
@@ -60,7 +82,7 @@ final class EnglishLearningWebApp extends ConsumerWidget {
     );
     return MaterialApp(
       key: ValueKey(uid),
-      title: 'English Learning Player',
+      title: _appName,
       builder: (context, child) => LocalDataResetOverlay(child: child!),
       theme: EditorialTheme.light,
       darkTheme: EditorialTheme.dark,
