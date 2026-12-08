@@ -231,11 +231,11 @@ def compare(before, after):
 
 
 def load(path, label):
-    return validate(json.loads(Path(path).read_text()), label)
+    return validate(json.loads(Path(path).read_text(encoding='utf-8')), label)
 
 
 def fresh_scan():
-    data = subprocess.check_output([sys.executable, 'tool/architecture_health.py'], text=True)
+    data = subprocess.check_output([sys.executable, 'tool/architecture_health.py'], text=True, encoding='utf-8')
     return validate(json.loads(data), 'after')
 
 
