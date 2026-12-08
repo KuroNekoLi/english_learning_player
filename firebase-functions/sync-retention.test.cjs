@@ -20,7 +20,9 @@ test('only expired contiguous prefix is eligible, and retains minimum tail', () 
 });
 test('fails closed on mismatched snapshots, unsupported scope, malformed event or gap', () => {
   assert.throws(()=>plan([event(1)],{state:{...state,progressRevision:9}}),/consistent/);
-  assert.throws(()=>plan([event(1)],{state:{...state,wordBankRevision:1}}),/supported/);
+  assert.throws(()=>plan([event(1)],{state:{...state,wordBankRevision:-1}}),/supported/);
+  assert.equal(plan([event(1)],{state:{...state,wordBankRevision:7}}).wordBankRevision,7);
+  assert.equal(plan([event(1)],{state:{...state,wordBankV2Revision:7}}).wordBankV2Revision,7);
   assert.throws(()=>plan([event(1),event(3)]),/discontinuous/);
   assert.throws(()=>plan([{...event(1),createdAtMs:undefined}]),/Invalid/);
   assert.throws(()=>plan([event(206)]),/Invalid/);

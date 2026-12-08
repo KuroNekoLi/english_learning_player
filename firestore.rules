@@ -26,6 +26,11 @@ service cloud.firestore {
       allow list, write: if false;
     }
 
+    match /users/{uid}/snapshots/wordBank/wordBankChunks/{chunkId} {
+      allow get: if canReadOwner(uid);
+      allow list, write: if false;
+    }
+
     match /users/{uid}/syncV2/state {
       allow get: if canReadOwner(uid);
       allow list, write: if false;

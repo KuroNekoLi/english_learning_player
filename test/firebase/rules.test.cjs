@@ -766,3 +766,24 @@ test('learning objects enforce immutable hashes and legacy current compatibility
   await assertFails(uploadBytes(ref(storage,path),bytes,metadata));
   await assertFails(deleteObject(ref(storage,path)));
 });
+
+test('Word Bank V2 baseline and journal are owner/reader only and server-write only', async () => {
+  const paths = [
+    'users/alice/snapshots/wordBank',
+    'users/alice/snapshots/wordBank/wordBankChunks/generation-000000',
+    'users/alice/syncV2/wordBankEvents/items/e0000000000000001',
+  ];
+  await environment.withSecurityRulesDisabled(async context => {
+    for (const path of paths) await setDoc(doc(context.firestore(), path), {schemaVersion: 1});
+  });
+  const owner = environment.authenticatedContext('alice').firestore();
+  const reader = environment.authenticatedContext('alice-reader', {elpReadOnlyOwnerUid: 'alice'}).firestore();
+  const other = environment.authenticatedContext('mallory').firestore();
+  for (const path of paths) {
+    for (const context of [owner, reader]) {
+      await assertSucceeds(getDoc(doc(context, path)));
+      await assertFails(setDoc(doc(context, path), {schemaVersion: 2}));
+    }
+    await assertFails(getDoc(doc(other, path)));
+  }
+});

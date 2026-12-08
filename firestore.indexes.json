@@ -2,6 +2,11 @@
   "indexes": [],
   "fieldOverrides": [
     {
+      "collectionGroup": "wordBankChunks",
+      "fieldPath": "entries",
+      "indexes": []
+    },
+    {
       "collectionGroup": "subtitleTracks",
       "fieldPath": "ownerId",
       "indexes": [

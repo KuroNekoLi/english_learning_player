@@ -20,7 +20,9 @@ function planCatalogRetention({uid, nowMs, state, catalog, progress, events}) {
   if (!state || state.catalogReady !== true || state.progressReady !== true ||
       state.epoch !== catalog.epoch || state.epoch !== progress.epoch ||
       state.catalogRevision !== catalog.highWater || state.progressRevision !== progress.highWater ||
-      state.wordBankRevision !== 0 || !Number.isSafeInteger(state.epoch + 1)) {
+      !Number.isSafeInteger(state.wordBankRevision) || state.wordBankRevision < 0 ||
+      !Number.isSafeInteger(state.wordBankV2Revision ?? 0) || (state.wordBankV2Revision ?? 0) < 0 ||
+      !Number.isSafeInteger(state.epoch + 1)) {
     throw new Error('Retention requires consistent ready snapshots and supported scope revisions.');
   }
   if (!Array.isArray(events) || events.length > BATCH_SIZE) throw new Error('Invalid retention page.');
@@ -39,7 +41,7 @@ function planCatalogRetention({uid, nowMs, state, catalog, progress, events}) {
     if (event.sequence > catalog.highWater - MIN_TAIL || event.createdAtMs >= cutoffMs) break;
     candidates.push({id:event.id,sequence:event.sequence,epoch:event.epoch,createdAtMs:event.createdAtMs});
   }
-  const basis = {uid,epoch:state.epoch,catalogRevision:catalog.highWater,progressRevision:progress.highWater,candidates};
+  const basis = {uid,epoch:state.epoch,catalogRevision:catalog.highWater,progressRevision:progress.highWater,wordBankRevision:state.wordBankRevision,wordBankV2Revision:state.wordBankV2Revision??0,candidates};
   return {...basis,retentionDays:RETENTION_DAYS,minimumTail:MIN_TAIL,
     planHash:createHash('sha256').update(JSON.stringify(basis)).digest('hex'),
     candidateCount:candidates.length,

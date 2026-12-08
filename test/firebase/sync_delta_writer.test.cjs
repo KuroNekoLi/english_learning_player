@@ -29,12 +29,15 @@ function createHarness() {
           return { exists: documents.has(ref.path), data: () => documents.get(ref.path) };
         },
         create(ref, data) {
+          if (documents.has(ref.path)) throw new Error('already exists');
+          pending.push([ref.path, data]);
+        },
+        set(ref, data) {
           pending.push([ref.path, data]);
         },
       };
       const result = await callback(transaction);
       for (const [path, data] of pending) {
-        if (documents.has(path)) throw new Error('already exists');
         documents.set(path, data);
         writes.push([path, data]);
       }
@@ -108,4 +111,38 @@ test('invalid owner or entity scope is rejected before any write', async () => {
   await assert.rejects(() => writeJournal(event, 'unknown', 'm'), /Invalid sync journal source identity/);
   await assert.rejects(() => writeJournal({ ...event, params: { uid: '../owner' } }, 'materials', 'm'));
   assert.equal(writes.length, 0);
+});
+
+test('word bank V2 sequence and payload are atomic, idempotent and authoritative', async () => {
+  const { db, documents, writes } = createHarness();
+  const writeJournal = createJournalWriter({ db, FieldValue });
+  const root = 'users/owner_1';
+  const statePath = root + '/syncV2/state';
+  const wordPath = root + '/wordBank/example';
+  documents.set(statePath, { epoch: 3, wordBankRevision: 0, wordBankReady: false, catalogRevision: 17 });
+  const canonical = { schemaVersion: 1, ownerId: 'owner_1', word: 'example',
+    payload: '', revision: 2, savedAtMs: 100, opId: 'new' };
+  documents.set(wordPath, canonical);
+  const event = {
+    id: 'late-event', params: { uid: 'owner_1' },
+    data: { before: snapshot(wordPath, false), after: snapshot(wordPath, true) },
+  };
+  await writeJournal(event, 'wordBank', 'example');
+  await writeJournal(event, 'wordBank', 'example');
+  const first = documents.get(root + '/syncV2/wordBankEvents/items/e0000000000000001');
+  assert.equal(first.sequence, 1);
+  assert.deepEqual(first.payload.record, canonical);
+  assert.equal(first.operation, 'upsert');
+  assert.equal(documents.get(statePath).wordBankV2Revision, 1);
+  assert.equal(documents.get(statePath).wordBankRevision, 0);
+  assert.equal(documents.get(statePath).wordBankReady, false);
+  assert.equal(documents.get(statePath).catalogRevision, 17);
+  assert.equal(writes.length, 3);
+  documents.delete(wordPath);
+  await writeJournal({...event, id: 'new-delete'}, 'wordBank', 'example');
+  const second = documents.get(root + '/syncV2/wordBankEvents/items/e0000000000000002');
+  assert.equal(second.operation, 'delete');
+  assert.equal(second.payload.record, null);
+  assert.equal(documents.get(statePath).wordBankV2Revision, 2);
+  assert.equal(documents.get(statePath).wordBankRevision, 0);
 });

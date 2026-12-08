@@ -65,6 +65,31 @@ function createJournalWriter({ db, FieldValue }) {
           }
           return;
         }
+        // Keep the legacy journal for old clients. V2 uses one account-wide
+        // monotonically increasing sequence for words and contexts.
+        if (entityScope === 'wordBank' || entityScope === 'wordContexts') {
+          const stateRef = db.doc(`users/${ownerId}/syncV2/state`);
+          const stateDoc = await transaction.get(stateRef);
+          if (stateDoc.exists) {
+            const state = stateDoc.data();
+            const sourceDoc = await transaction.get(db.doc(source.ref.path));
+            const sequence = (state.wordBankV2Revision ?? 0) + 1;
+            if (!Number.isSafeInteger(sequence) || sequence < 1) {
+              throw new Error('Invalid word bank revision.');
+            }
+            const kind = sourceDoc.exists ? 'upsert' : 'delete';
+            const record = sourceDoc.exists ? sourceDoc.data() : null;
+            const id = `e${String(sequence).padStart(16, '0')}`;
+            transaction.create(db.doc(`users/${ownerId}/syncV2/wordBankEvents/items/${id}`), {
+              protocolVersion: 2, epoch: state.epoch, sequence,
+              entityScope, entityId, operation: kind,
+              payload: { scope: entityScope, id: entityId, operation: kind, record },
+              createdAt: FieldValue.serverTimestamp(),
+            });
+            transaction.set(stateRef, { ...state, wordBankV2Revision: sequence,
+              updatedAt: FieldValue.serverTimestamp() });
+          }
+        }
         transaction.create(journal, payload);
       });
     } catch (error) {
