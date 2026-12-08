@@ -192,6 +192,68 @@ final class FirebaseDocuments {
     await http.read(response).drain<void>();
   }
 
+  /// Create the material and its unique audio identity in one atomic commit.
+  /// Every write has an exists:false precondition; a competing writer cannot
+  /// overwrite the winner, and a failed commit creates neither document.
+  Future<void> createDocuments(
+    String uid,
+    List<({List<String> path, Map<String, Object> record})> records,
+  ) async {
+    final root = endpoint.firestore(const []);
+    for (final entry in records) {
+      _requireOwner(uid, entry.path);
+    }
+    final response = await http.send(
+      'POST',
+      root.replace(
+        pathSegments: [
+          ...root.pathSegments.take(root.pathSegments.length - 1),
+          'documents:commit',
+        ],
+      ),
+      authorization: () async => 'Bearer ${await _authToken()}',
+      contentType: 'application/json',
+      bytes: FirebaseHttp.encode({
+        'writes': records
+            .map(
+              (entry) => {
+                'update': {
+                  'name': [
+                    ...root.pathSegments.skip(1),
+                    ...entry.path,
+                  ].join('/'),
+                  'fields': entry.record.map(
+                    (key, value) => MapEntry(key, _value(value)),
+                  ),
+                },
+                'currentDocument': {'exists': false},
+              },
+            )
+            .toList(),
+      }),
+    );
+    if (response.statusCode == 400 ||
+        response.statusCode == 409 ||
+        response.statusCode == 412) {
+      final error = (await http.json(response))['error'];
+      final conflict =
+          error is Map &&
+          [
+            'FAILED_PRECONDITION',
+            'ALREADY_EXISTS',
+            'ABORTED',
+          ].contains(error['status']);
+      throw SyncFailure(
+        conflict ? SyncFailureKind.transient : SyncFailureKind.invalidData,
+        conflict
+            ? 'material_identity_write_conflict'
+            : 'firebase_http_${response.statusCode}',
+      );
+    }
+    await http.requireSuccess(response);
+    await http.read(response).drain<void>();
+  }
+
   Future<void> deleteVersionedDocument(
     String uid,
     List<String> path,

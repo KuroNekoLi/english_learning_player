@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:crypto/crypto.dart';
 import 'package:drift/drift.dart';
+import 'package:uuid/uuid.dart';
 
 import '../../../core/db/account_scope.dart';
 import '../../../core/db/local_database.dart';
@@ -1030,6 +1031,38 @@ final class SqliteMaterialRepository
           ],
         )
         .get();
+    // A source key identifies the import path, not the audio identity.
+    // Reuse an active material by account + exact bytes even when the source
+    // key/name differs (BBC Publisher, iCloud mirror, or manual import).
+    final reusable = await _findReusableAudio(asset);
+    if (reusable != null) {
+      final id = reusable.read<String>('id');
+      final assetId = await _ensureAsset(
+        asset,
+        storedCreatedAt,
+        requireMatchingMetadata: true,
+      );
+      await _database.customStatement(
+        '''INSERT INTO material_sources
+           (owner_id, source_key, asset_id, material_id) VALUES (?, ?, ?, ?)
+           ON CONFLICT(owner_id, source_key, asset_id)
+           DO UPDATE SET material_id = excluded.material_id''',
+        [_scope.ownerId, sourceKey, assetId, id],
+      );
+      await _database.customStatement(
+        '''UPDATE materials SET downloaded_at_ms = COALESCE(downloaded_at_ms, ?)
+           WHERE owner_id = ? AND id = ?''',
+        [storedCreatedAt.millisecondsSinceEpoch, _scope.ownerId, id],
+      );
+      final material = await cacheCloudAudio(
+        materialId: id,
+        asset: asset,
+        title: reusable.read<String>('title'),
+        cachedAt: storedCreatedAt,
+      );
+      return InsertMaterialResult(material: material, wasDuplicate: true);
+    }
+    // A rescan of an explicitly deleted source must not resurrect it.
     if (existing.isNotEmpty) {
       return InsertMaterialResult(
         material: _materialFromRow(existing.single),
@@ -1095,6 +1128,62 @@ final class SqliteMaterialRepository
     );
   });
 
+  /// Select a material which contains the union of known learning capabilities.
+  /// Cloud manifests count even before their files have been cached locally.
+  /// If historical duplicates have complementary capabilities, fail closed
+  /// rather than select an incomplete alias or create yet another material.
+  Future<QueryRow?> _findReusableAudio(StoredAudioAsset asset) async {
+    final candidates = await _database
+        .customSelect(
+          '''
+      SELECT m.id, m.title,
+        (EXISTS (SELECT 1 FROM subtitle_tracks s WHERE s.owner_id=m.owner_id
+          AND s.material_id=m.id AND lower(s.language_tag) LIKE 'en%')
+         OR EXISTS (SELECT 1 FROM sync_v2_manifest_catalog v
+           WHERE v.owner_id=m.owner_id AND v.scope='subtitles'
+             AND substr(v.entity_id,1,length(m.id)+1)=m.id||':'
+             AND lower(substr(v.entity_id,length(m.id)+2)) LIKE 'en%')) AS has_en,
+        (EXISTS (SELECT 1 FROM subtitle_tracks s WHERE s.owner_id=m.owner_id
+          AND s.material_id=m.id AND lower(s.language_tag) LIKE 'zh%')
+         OR EXISTS (SELECT 1 FROM sync_v2_manifest_catalog v
+           WHERE v.owner_id=m.owner_id AND v.scope='subtitles'
+             AND substr(v.entity_id,1,length(m.id)+1)=m.id||':'
+             AND lower(substr(v.entity_id,length(m.id)+2)) LIKE 'zh%')) AS has_zh,
+        (EXISTS (SELECT 1 FROM learning_current l WHERE l.owner_id=m.owner_id
+          AND l.material_id=m.id)
+         OR EXISTS (SELECT 1 FROM sync_v2_manifest_catalog v
+           WHERE v.owner_id=m.owner_id AND v.scope='learning'
+             AND v.entity_id=m.id)) AS has_learning
+      FROM materials m JOIN media_assets a
+        ON a.owner_id=m.owner_id AND a.id=m.audio_asset_id
+      LEFT JOIN cloud_material_catalog c
+        ON c.owner_id=m.owner_id AND c.material_id=m.id
+      WHERE m.owner_id=? AND a.sha256=? AND a.byte_length=? AND a.media_type=?
+        AND (a.relative_path != '' OR c.sha256=a.sha256)
+        AND NOT EXISTS (SELECT 1 FROM library_changes l
+          WHERE l.owner_id=m.owner_id AND l.entity_id=m.id
+            AND l.field='materialDeleted')
+      ORDER BY m.created_at_ms DESC,m.id ASC
+      ''',
+          variables: [
+            Variable.withString(_scope.ownerId),
+            Variable.withString(asset.sha256),
+            Variable.withInt(asset.byteLength),
+            Variable.withString(asset.mediaType),
+          ],
+        )
+        .get();
+    if (candidates.isEmpty) return null;
+    const capabilities = ['has_en', 'has_zh', 'has_learning'];
+    final required = capabilities.where(
+      (name) => candidates.any((row) => row.read<int>(name) != 0),
+    );
+    for (final row in candidates) {
+      if (required.every((name) => row.read<int>(name) != 0)) return row;
+    }
+    throw StateError('duplicate_audio_requires_reconciliation');
+  }
+
   @override
   Future<LearningMaterial> replaceAudioFromSource({
     required StoredAudioAsset asset,
@@ -1114,6 +1203,39 @@ final class SqliteMaterialRepository
         )
         .getSingleOrNull();
     if (existing == null) throw StateError('Source material is missing.');
+    // A changed folder file must not overwrite the audio for another
+    // source which shares this material, or a centrally published BBC item.
+    final shared = await _database
+        .customSelect(
+          '''SELECT
+         (SELECT COUNT(DISTINCT source_key) FROM material_sources
+           WHERE owner_id=? AND material_id=? AND source_key!=?) AS other_sources,
+         (SELECT COUNT(*) FROM folder_source_entries
+           WHERE owner_id=? AND material_id=? AND present=1) AS folder_sources''',
+          variables: [
+            Variable.withString(_scope.ownerId),
+            Variable.withString(materialId),
+            Variable.withString(sourceKey),
+            Variable.withString(_scope.ownerId),
+            Variable.withString(materialId),
+          ],
+        )
+        .getSingle();
+    final reusable = await _findReusableAudio(asset);
+    if (RegExp(r'^bbc_[A-Za-z0-9_-]{11}$').hasMatch(materialId) ||
+        shared.read<int>('other_sources') > 0 ||
+        shared.read<int>('folder_sources') > 1 ||
+        (reusable != null && reusable.read<String>('id') != materialId)) {
+      final imported = await insertAudio(
+        asset: asset,
+        sourceKey: sourceKey,
+        title: existing.read<String>('title'),
+        sourceFileName: sourceFileName,
+        materialId: const Uuid().v4(),
+        createdAt: updatedAt,
+      );
+      return imported.material;
+    }
     final at = DateTime.fromMillisecondsSinceEpoch(
       updatedAt.millisecondsSinceEpoch,
       isUtc: true,

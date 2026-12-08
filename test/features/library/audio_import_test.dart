@@ -282,7 +282,7 @@ void main() {
     expect(storage.mediaDirectory(accountA).listSync(), hasLength(1));
   });
 
-  test('same bytes from another source create a separate material', () async {
+  test('same bytes from another source reuse one material', () async {
     final importer = service(accountA, repositoryA);
     final first = await importer.importAudio(
       bytes('first.mp3', [1, 3, 5], sourceKey: 'source-one'),
@@ -291,10 +291,10 @@ void main() {
       bytes('second.mp3', [1, 3, 5], sourceKey: 'source-two'),
     );
 
-    expect(second.wasDuplicate, isFalse);
-    expect(second.material.id, isNot(first.material.id));
+    expect(second.wasDuplicate, isTrue);
+    expect(second.material.id, first.material.id);
     expect(second.material.audioAssetId, first.material.audioAssetId);
-    expect(await repositoryA.listMaterials(), hasLength(2));
+    expect(await repositoryA.listMaterials(), hasLength(1));
     expect(storage.mediaDirectory(accountA).listSync(), hasLength(1));
   });
 

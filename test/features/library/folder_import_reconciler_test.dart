@@ -586,17 +586,20 @@ void main() {
     },
   );
 
-  test('ambiguous rename does not merge learning materials', () async {
-    gateway.put('old-a.mp3', [7, 7]);
-    gateway.put('old-b.mp3', [7, 7]);
-    await reconciler().reconcile();
-    gateway.remove('old-a.mp3');
-    gateway.remove('old-b.mp3');
-    gateway.put('newer.mp3', [7, 7]);
-    final result = await reconciler().reconcile();
-    expect(result.renamedAudio, 0);
-    expect(await materials.listMaterials(), hasLength(3));
-  });
+  test(
+    'identical audio from different paths reuses one learning material',
+    () async {
+      gateway.put('old-a.mp3', [7, 7]);
+      gateway.put('old-b.mp3', [7, 7]);
+      await reconciler().reconcile();
+      gateway.remove('old-a.mp3');
+      gateway.remove('old-b.mp3');
+      gateway.put('newer.mp3', [7, 7]);
+      final result = await reconciler().reconcile();
+      expect(result.importedAudio, 0);
+      expect(await materials.listMaterials(), hasLength(1));
+    },
+  );
 
   test('failed scan does not mark existing source as missing', () async {
     gateway.put('lesson.mp3', [6, 6, 6]);

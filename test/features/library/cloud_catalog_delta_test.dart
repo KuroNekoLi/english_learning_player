@@ -3,6 +3,7 @@ import 'package:english_learning_player/core/db/account_scope.dart';
 import 'package:english_learning_player/core/db/local_database.dart';
 import 'package:english_learning_player/core/sync/sync_contracts.dart';
 import 'package:english_learning_player/features/library/data/sqlite_material_repository.dart';
+import 'package:english_learning_player/features/library/material_repository.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -48,6 +49,86 @@ void main() {
         'First renamed',
       );
       expect((await repository.readCloudMaterial('two'))?.title, 'Second');
+    },
+  );
+
+  test(
+    'mirror import reuses older complete cloud material without upload',
+    () async {
+      const canonical = 'bbc_cPjPv7L4mRU';
+      final audioHash = 'a' * 64;
+      await repository.upsertCloudMaterialDelta(
+        item(canonical, 'BBC title', audioHash),
+      );
+      await repository.upsertCloudMaterialDelta(
+        item('incomplete-copy', 'New copy', audioHash),
+      );
+      await database.customStatement(
+        "UPDATE materials SET created_at_ms=1 WHERE id=?",
+        [canonical],
+      );
+      await database.customStatement(
+        "UPDATE materials SET created_at_ms=2 WHERE id=?",
+        ['incomplete-copy'],
+      );
+      for (final entry in [
+        ('subtitles', '$canonical:en'),
+        ('subtitles', '$canonical:zh-TW'),
+        ('learning', canonical),
+      ]) {
+        await database.customStatement(
+          'INSERT INTO sync_v2_manifest_catalog(owner_id,scope,entity_id,payload_json) VALUES(?,?,?,?)',
+          ['catalog-owner', entry.$1, entry.$2, '{}'],
+        );
+      }
+      final imported = await repository.insertAudio(
+        asset: StoredAudioAsset(
+          id: 'mirror-asset',
+          sha256: audioHash,
+          byteLength: 10,
+          mediaType: 'audio/mp4',
+          relativePath: 'mirror.m4a',
+        ),
+        sourceKey: 'mirror-path',
+        title: 'Renamed audio',
+        materialId: 'new-uuid',
+        createdAt: DateTime.utc(2026, 12, 7),
+      );
+      expect(imported.wasDuplicate, isTrue);
+      expect(imported.material.id, canonical);
+      expect(await repository.readCloudMaterial(canonical), isNotNull);
+      expect(
+        await database
+            .customSelect(
+              "SELECT * FROM sync_outbox WHERE entity_type='material'",
+            )
+            .get(),
+        isEmpty,
+      );
+      expect(
+        (await repository.listMaterials()).any(
+          (material) => material.id == 'new-uuid',
+        ),
+        isFalse,
+      );
+      final changed = await repository.replaceAudioFromSource(
+        asset: StoredAudioAsset(
+          id: 'new-asset',
+          sha256: 'b' * 64,
+          byteLength: 10,
+          mediaType: 'audio/mp4',
+          relativePath: 'new.m4a',
+        ),
+        sourceKey: 'mirror-path',
+        materialId: canonical,
+        sourceFileName: 'Renamed audio.m4a',
+        updatedAt: DateTime.utc(2026, 12, 8),
+      );
+      expect(changed.id, isNot(canonical));
+      expect(
+        (await repository.audioAssetForMaterial(canonical))?.sha256,
+        audioHash,
+      );
     },
   );
 

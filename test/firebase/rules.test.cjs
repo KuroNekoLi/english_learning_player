@@ -8,7 +8,7 @@ const {
   assertSucceeds,
   initializeTestEnvironment,
 } = require('@firebase/rules-unit-testing');
-const { deleteDoc, doc, getDoc, runTransaction, setDoc } = require('firebase/firestore');
+const { deleteDoc, doc, getDoc, runTransaction, setDoc, writeBatch } = require('firebase/firestore');
 const { deleteObject, ref, getBytes, getMetadata, updateMetadata, uploadBytes } = require('firebase/storage');
 const {
   isGoogleOwner,
@@ -97,6 +97,41 @@ test('Firestore owner can publish valid asset and material idempotently', async 
   await assertSucceeds(setDoc(materialRef, materialDocument));
   await assertFails(setDoc(materialRef, { ...materialDocument, title: 'Changed title' }));
   assert.equal((await getDoc(materialRef)).data().status, 'cloudReady');
+});
+
+test('material identity atomically admits only one concurrent material and protects owner scope', async () => {
+  const uid='identity-owner';
+  const db=environment.authenticatedContext(uid).firestore();
+  const makeAsset=(id)=>({...assetDocument,ownerId:uid,assetId:id,storagePath:`users/${uid}/assets/${id}/${sha}`});
+  const makeMaterial=(id,asset)=>({...materialDocument,ownerId:uid,materialId:id,audioAssetId:asset.assetId,storagePath:asset.storagePath});
+  const a=makeAsset('asset-a'), b=makeAsset('asset-b');
+  await setDoc(doc(db,`users/${uid}/mediaAssets/${a.assetId}`),a);
+  await setDoc(doc(db,`users/${uid}/mediaAssets/${b.assetId}`),b);
+  const identityRef=doc(db,`users/${uid}/materialIdentities/${sha}`);
+  const materialRef=id=>doc(db,`users/${uid}/materials/${id}`);
+  const identity=id=>({schemaVersion:1,ownerId:uid,sha256:sha,materialId:id});
+  await environment.withSecurityRulesDisabled(async context=>{
+    await setDoc(doc(context.firestore(),`users/${uid}/syncV2/materialIdentityPolicy`),{enabled:true});
+  });
+  await assertFails(setDoc(materialRef('legacy'),makeMaterial('legacy',a)));
+  await assertFails(setDoc(identityRef,identity('dangling')));
+  const create=(id,asset)=>{
+    const batch=writeBatch(db);
+    batch.set(identityRef,identity(id));
+    batch.set(materialRef(id),makeMaterial(id,asset));
+    return batch.commit();
+  };
+  const results=await Promise.allSettled([create('a',a),create('b',b)]);
+  assert.equal(results.filter(r=>r.status==='fulfilled').length,1);
+  const winner=(await getDoc(identityRef)).data().materialId;
+  const loser=winner==='a'?'b':'a';
+  assert.equal((await getDoc(materialRef(winner))).exists(),true);
+  assert.equal((await getDoc(materialRef(loser))).exists(),false);
+  await assertFails(setDoc(identityRef,identity(loser)));
+  await assertFails(setDoc(materialRef('third'),makeMaterial('third',a)));
+  await assertFails(deleteDoc(identityRef));
+  const stranger=environment.authenticatedContext('identity-stranger').firestore();
+  await assertFails(getDoc(doc(stranger,`users/${uid}/materialIdentities/${sha}`)));
 });
 
 test('Firestore accepts WebM assets below 200 MiB and rejects oversized metadata', async () => {

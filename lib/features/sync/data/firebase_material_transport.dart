@@ -83,12 +83,69 @@ final class FirebaseMaterialTransport
   Future<void> publishMaterial({
     required String uid,
     required CloudMaterialMetadata metadata,
-  }) => documents.writeDocument(uid, [
-    'users',
-    uid,
-    'materials',
-    metadata.materialId,
-  ], metadata.toFirestoreDocument(uid));
+  }) async {
+    final materialPath = ['users', uid, 'materials', metadata.materialId];
+    final identityPath = ['users', uid, 'materialIdentities', metadata.sha256];
+    final identity = <String, Object>{
+      'schemaVersion': 1,
+      'ownerId': uid,
+      'sha256': metadata.sha256,
+      'materialId': metadata.materialId,
+    };
+    // An existing material ID remains stable. A competing offline alias is
+    // retained locally for reconciliation instead of overwriting cloud content.
+    for (var attempt = 0; attempt < 3; attempt++) {
+      final currentIdentity = await documents.readDocument(uid, identityPath);
+      if (currentIdentity != null &&
+          identity.entries.any(
+            (entry) => currentIdentity[entry.key] != entry.value,
+          )) {
+        throw const SyncFailure(
+          SyncFailureKind.invalidData,
+          'material_identity_conflict',
+        );
+      }
+      final currentMaterial = await documents.readDocument(uid, materialPath);
+      if (currentMaterial != null) {
+        final current = CloudMaterialMetadata.fromDocument(
+          uid,
+          currentMaterial,
+        );
+        if (current.materialId != metadata.materialId ||
+            current.sha256 != metadata.sha256 ||
+            current.assetId != metadata.assetId ||
+            current.byteLength != metadata.byteLength ||
+            current.mediaType != metadata.mediaType ||
+            current.storagePath != metadata.storagePath) {
+          throw const SyncFailure(
+            SyncFailureKind.invalidData,
+            'material_identity_conflict',
+          );
+        }
+        if (currentIdentity != null) return;
+      } else if (currentIdentity != null) {
+        throw const SyncFailure(
+          SyncFailureKind.invalidData,
+          'material_identity_dangling',
+        );
+      }
+      try {
+        await documents.createDocuments(uid, [
+          if (currentIdentity == null) (path: identityPath, record: identity),
+          if (currentMaterial == null)
+            (path: materialPath, record: metadata.toFirestoreDocument(uid)),
+        ]);
+        return;
+      } on SyncFailure catch (failure) {
+        if (failure.code != 'material_identity_write_conflict' &&
+            failure.kind != SyncFailureKind.permissionDenied) {
+          rethrow;
+        }
+        // Read back after a race, rather than treating every denial as success.
+        if (attempt == 2) rethrow;
+      }
+    }
+  }
 
   Future<List<CloudMaterialMetadata>> listMaterials(String uid) async {
     final records = await documents.listDocuments(uid, [
