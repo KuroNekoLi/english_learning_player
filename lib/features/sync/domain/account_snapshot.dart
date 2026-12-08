@@ -121,6 +121,10 @@ final class AccountSnapshot {
         'id',
         'displayName',
         'sourceFileName',
+        'publishedAt',
+        'publishedAtPrecision',
+        'sourceChannelId',
+        'sourceChannelName',
         'assetId',
         'sha256',
         'byteLength',
@@ -139,6 +143,17 @@ final class AccountSnapshot {
       final mime = material['mediaType'];
       final revision = material['revision'];
       final source = material['sourceFileName'];
+      for (final key in const [
+        'publishedAt',
+        'publishedAtPrecision',
+        'sourceChannelId',
+        'sourceChannelName',
+      ]) {
+        final value = material[key];
+        if (value != null && (value is! String || value.length > 256)) {
+          _invalid();
+        }
+      }
       final placements = material['folderIds'];
       final tracks = material['subtitleTracks'];
       if (id is! String ||

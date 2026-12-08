@@ -52,6 +52,10 @@ void main() {
         'id': 'lesson-1',
         'displayName': 'Lesson One',
         'sourceFileName': 'lesson.m4a',
+        'publishedAt': '2026-12-06T12:00:00Z',
+        'publishedAtPrecision': 'estimated',
+        'sourceChannelId': 'bbc-channel',
+        'sourceChannelName': 'BBC News',
         'assetId': 'asset-1',
         'sha256': 'a' * 64,
         'byteLength': 1200,
@@ -101,6 +105,12 @@ void main() {
       expect(catalog, hasLength(1));
       expect(catalog.single.materialId, 'lesson-1');
       expect(catalog.single.title, 'Lesson One');
+      expect(catalog.single.publishedAt, DateTime.utc(2026, 12, 6, 12));
+      expect(catalog.single.sourceChannelName, 'BBC News');
+      expect(
+        (await repository.listMaterials()).single.publishedAt,
+        DateTime.utc(2026, 12, 6, 12),
+      );
       expect(
         catalog.single.storagePath,
         contains('firebase-owner/assets/asset-1'),

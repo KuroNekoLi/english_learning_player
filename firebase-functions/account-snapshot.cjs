@@ -107,12 +107,16 @@ function validateAccountCatalogSnapshot(snapshot) {
       'id', 'displayName', 'sourceFileName', 'assetId', 'sha256',
       'byteLength', 'mediaType', 'revision', 'folderIds', 'libraryFields',
       'subtitleTracks', 'learningManifest',
+      'publishedAt', 'publishedAtPrecision', 'sourceChannelId', 'sourceChannelName',
     ], 'material');
     assertId(material.id, 'material ID');
     assertString(material.displayName, 'display name');
     if (material.sourceFileName !== null &&
         material.sourceFileName !== undefined) {
       assertString(material.sourceFileName, 'source file name', 1024);
+    }
+    for (const key of ['publishedAt','publishedAtPrecision','sourceChannelId','sourceChannelName']) {
+      if (material[key] != null) assertString(material[key], key, 256);
     }
     assertId(material.assetId, 'asset ID');
     if (typeof material.sha256 !== 'string' || !HASH.test(material.sha256) ||

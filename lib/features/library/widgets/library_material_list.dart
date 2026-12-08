@@ -491,6 +491,12 @@ final class _MaterialTile extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         children: [
           Text(_dateAndDuration, maxLines: 1, overflow: TextOverflow.ellipsis),
+          if (material.publishedAt != null)
+            Text(
+              '${material.sourceChannelName ?? 'YouTube'} · ${material.publishedAtPrecision == 'estimated' ? '約 ' : ''}${material.publishedAt!.toLocal().toIso8601String().substring(0, 10)} 上傳',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
           Text(_assetDetails, maxLines: 1, overflow: TextOverflow.ellipsis),
           if (downloadProgress?.phase == CloudDownloadPhase.failed)
             Text(

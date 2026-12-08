@@ -174,3 +174,10 @@ test('projector waits for a ready backfill and rejects catalog hard-limit overfl
   );
   assert.equal(large.documents.get('users/owner/syncV2/state').catalogRevision, 0);
 });
+
+test('publication metadata persists in snapshot across metadata-less updates', () => {
+  const fields = {publishedAt:'2026-12-06T12:00:00Z',publishedAtPrecision:'estimated',sourceChannelId:'bbc',sourceChannelName:'BBC News'};
+  let snapshot = applyCatalogMutation(baseSnapshot(), {scope:'materials',id:'lesson',operation:'upsert',entity:material('lesson',fields)},1);
+  snapshot = applyCatalogMutation(snapshot,{scope:'materials',id:'lesson',operation:'upsert',entity:material('lesson')},2);
+  for (const [key,value] of Object.entries(fields)) assert.equal(snapshot.materials[0][key],value);
+});

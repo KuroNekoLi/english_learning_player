@@ -33,6 +33,25 @@ void main() {
         payloadHash: 'f' * 64,
       );
 
+  test('publication metadata survives a metadata-only catalog delta', () async {
+    final old = item('one', 'First', 'a' * 64);
+    await repository.upsertCloudMaterialDelta(old);
+    final fields = old.toFirestoreDocument('catalog-owner');
+    fields.addAll({
+      'publishedAt': '2026-12-06T12:00:00Z',
+      'publishedAtPrecision': 'estimated',
+      'sourceChannelId': 'bbc-channel',
+      'sourceChannelName': 'BBC News',
+    });
+    final updated = CloudMaterialMetadata.fromDocument('catalog-owner', fields);
+    expect(await repository.upsertCloudMaterialDelta(updated), isTrue);
+    expect(await repository.upsertCloudMaterialDelta(updated), isFalse);
+    final lesson = (await repository.listMaterials()).single;
+    expect(lesson.publishedAt, DateTime.utc(2026, 12, 6, 12));
+    expect(lesson.sourceChannelName, 'BBC News');
+    expect(lesson.publishedAtPrecision, 'estimated');
+  });
+
   test(
     'single material changes update one catalog entry and no-op skips writes',
     () async {

@@ -15,6 +15,10 @@ final class LearningMaterial {
     required this.ownerId,
     required this.title,
     this.sourceFileName,
+    this.publishedAt,
+    this.publishedAtPrecision,
+    this.sourceChannelId,
+    this.sourceChannelName,
     required this.audioAssetId,
     required this.status,
     required this.createdAt,
@@ -32,6 +36,10 @@ final class LearningMaterial {
   final String ownerId;
   final String title;
   final String? sourceFileName;
+  final DateTime? publishedAt;
+  final String? publishedAtPrecision;
+  final String? sourceChannelId;
+  final String? sourceChannelName;
   final String audioAssetId;
   final MaterialStatus status;
   final DateTime createdAt;

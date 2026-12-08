@@ -69,7 +69,8 @@ service cloud.firestore {
       return data.keys().hasOnly([
           'schemaVersion', 'ownerId', 'materialId', 'title', 'audioAssetId',
           'assetSha256', 'byteLength', 'mediaType', 'storagePath', 'opId',
-          'payloadHash', 'status', 'sourceFileName'
+          'payloadHash', 'status', 'sourceFileName', 'publishedAt',
+          'publishedAtPrecision', 'sourceChannelId', 'sourceChannelName'
         ])
         && data.keys().hasAll([
           'schemaVersion', 'ownerId', 'materialId', 'title', 'audioAssetId',
@@ -83,6 +84,10 @@ service cloud.firestore {
         && (data.get('sourceFileName', null) == null
           || (data.sourceFileName is string && data.sourceFileName.size() > 0
             && data.sourceFileName.size() <= 1024))
+        && (data.get('publishedAt', null) == null || (data.publishedAt is string && data.publishedAt.size() <= 64))
+        && (data.get('publishedAtPrecision', null) == null || data.publishedAtPrecision in ['estimated', 'exact'])
+        && (data.get('sourceChannelId', null) == null || (data.sourceChannelId is string && data.sourceChannelId.size() <= 128))
+        && (data.get('sourceChannelName', null) == null || (data.sourceChannelName is string && data.sourceChannelName.size() <= 256))
         && data.audioAssetId is string && data.audioAssetId.size() > 0
         && data.assetSha256 is string && data.assetSha256.matches('^[a-f0-9]{64}$')
         && data.byteLength is int && data.byteLength > 0

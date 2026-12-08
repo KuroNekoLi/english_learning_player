@@ -43,6 +43,10 @@ final class CloudMaterialMetadata {
     required this.materialId,
     required this.title,
     this.sourceFileName,
+    this.publishedAt,
+    this.publishedAtPrecision,
+    this.sourceChannelId,
+    this.sourceChannelName,
     required this.assetId,
     required this.sha256,
     required this.byteLength,
@@ -55,6 +59,10 @@ final class CloudMaterialMetadata {
   final String materialId;
   final String title;
   final String? sourceFileName;
+  final DateTime? publishedAt;
+  final String? publishedAtPrecision;
+  final String? sourceChannelId;
+  final String? sourceChannelName;
   final String assetId;
   final String sha256;
   final int byteLength;
@@ -111,6 +119,18 @@ final class CloudMaterialMetadata {
       materialId: materialId,
       title: title,
       sourceFileName: sourceFileName as String?,
+      publishedAt: DateTime.tryParse(
+        fields['publishedAt'] is String ? fields['publishedAt'] as String : '',
+      )?.toUtc(),
+      publishedAtPrecision: fields['publishedAtPrecision'] is String
+          ? fields['publishedAtPrecision'] as String
+          : null,
+      sourceChannelId: fields['sourceChannelId'] is String
+          ? fields['sourceChannelId'] as String
+          : null,
+      sourceChannelName: fields['sourceChannelName'] is String
+          ? fields['sourceChannelName'] as String
+          : null,
       assetId: assetId,
       sha256: sha,
       byteLength: size,
@@ -128,6 +148,10 @@ final class CloudMaterialMetadata {
       'materialId': materialId,
       'title': title,
       'sourceFileName': ?sourceFileName,
+      'publishedAt': ?publishedAt?.toUtc().toIso8601String(),
+      'publishedAtPrecision': ?publishedAtPrecision,
+      'sourceChannelId': ?sourceChannelId,
+      'sourceChannelName': ?sourceChannelName,
       'audioAssetId': assetId,
       'assetSha256': sha256,
       'byteLength': byteLength,

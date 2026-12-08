@@ -620,6 +620,12 @@ final class SqliteMaterialRepository
       materialId: id,
       title: title,
       sourceFileName: record['sourceFileName'] as String?,
+      publishedAt: DateTime.tryParse(
+        record['publishedAt'] is String ? record['publishedAt'] as String : '',
+      )?.toUtc(),
+      publishedAtPrecision: record['publishedAtPrecision'] as String?,
+      sourceChannelId: record['sourceChannelId'] as String?,
+      sourceChannelName: record['sourceChannelName'] as String?,
       assetId: assetId,
       sha256: hash,
       byteLength: byteLength,
@@ -702,7 +708,11 @@ final class SqliteMaterialRepository
             previous.byteLength == item.byteLength &&
             previous.mediaType == item.mediaType &&
             previous.storagePath == item.storagePath &&
-            previous.sourceFileName == item.sourceFileName) {
+            previous.sourceFileName == item.sourceFileName &&
+            previous.publishedAt == item.publishedAt &&
+            previous.publishedAtPrecision == item.publishedAtPrecision &&
+            previous.sourceChannelId == item.sourceChannelId &&
+            previous.sourceChannelName == item.sourceChannelName) {
           return false;
         }
         final now = DateTime.now().toUtc();
@@ -874,6 +884,10 @@ final class SqliteMaterialRepository
              a.sha256, a.byte_length,
              a.relative_path,
              c.sha256 AS cloud_sha256,
+             json_extract(c.payload_json, '\$.publishedAt') AS publishedAt,
+             json_extract(c.payload_json, '\$.publishedAtPrecision') AS publishedAtPrecision,
+             json_extract(c.payload_json, '\$.sourceChannelId') AS sourceChannelId,
+             json_extract(c.payload_json, '\$.sourceChannelName') AS sourceChannelName,
              json_extract(c.payload_json, '\$.title') AS cloud_title,
              COALESCE(json_extract(c.payload_json, '\$.sourceFileName'),
                       m.source_file_name) AS source_file_name
@@ -928,6 +942,16 @@ final class SqliteMaterialRepository
                         row.read<String>('title'),
                   ),
                   sourceFileName: row.readNullable<String>('source_file_name'),
+                  publishedAt: DateTime.tryParse(
+                    row.readNullable<String>('publishedAt') ?? '',
+                  )?.toUtc(),
+                  publishedAtPrecision: row.readNullable<String>(
+                    'publishedAtPrecision',
+                  ),
+                  sourceChannelId: row.readNullable<String>('sourceChannelId'),
+                  sourceChannelName: row.readNullable<String>(
+                    'sourceChannelName',
+                  ),
                   audioAssetId: row.read<String>('audio_asset_id'),
                   audioSha256: row.read<String>('sha256'),
                   byteLength: row.read<int>('byte_length'),

@@ -1,3 +1,6 @@
+import '../features/library/widgets/library_publication_filter_menu.dart';
+import '../features/library/domain/publication_filter.dart';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -36,6 +39,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
   bool _searching = false;
   bool _gridMode = false;
   bool _groupBySubtitles = false;
+  PublicationFilter _publicationFilter = const PublicationFilter();
   bool _importing = false;
   bool _connectingFolder = false;
   List<MediaFileImportProgress> _importProgress = const [];
@@ -169,13 +173,16 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
     );
     final materials = library.asData?.value ?? const <LearningMaterial>[];
     final query = _searchController.text.trim().toLowerCase();
-    final visibleMaterials = materials
-        .where(
-          (material) => query.isEmpty
-              ? !assigned.contains(material.id)
-              : material.title.toLowerCase().contains(query),
-        )
-        .toList();
+    final visibleMaterials = _publicationFilter.apply(
+      materials
+          .where(
+            (material) => query.isEmpty
+                ? _publicationFilter.active || !assigned.contains(material.id)
+                : material.title.toLowerCase().contains(query),
+          )
+          .toList(),
+      DateTime.now(),
+    );
 
     return Scaffold(
       appBar: AppBar(
@@ -214,6 +221,11 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                 ? null
                 : () => _importAudio(context),
             onImportFolder: _connectingFolder ? null : _connectFolderSource,
+          ),
+          LibraryPublicationFilterMenu(
+            filter: _publicationFilter,
+            materials: materials,
+            onChanged: (value) => setState(() => _publicationFilter = value),
           ),
           LibrarySubtitleGroupingMenu(
             grouped: _groupBySubtitles,

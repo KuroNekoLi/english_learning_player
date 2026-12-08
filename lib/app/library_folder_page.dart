@@ -1,3 +1,6 @@
+import '../features/library/widgets/library_publication_filter_menu.dart';
+import '../features/library/domain/publication_filter.dart';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -34,6 +37,7 @@ final class _LibraryFolderPageState extends ConsumerState<LibraryFolderPage> {
   bool _adding = false;
   bool _importing = false;
   bool _groupBySubtitles = false;
+  PublicationFilter _publicationFilter = const PublicationFilter();
   List<MediaFileImportProgress> _importProgress = const [];
 
   Future<void> _addMaterial() async {
@@ -126,7 +130,8 @@ final class _LibraryFolderPageState extends ConsumerState<LibraryFolderPage> {
     final downloadProgress = ref.watch(
       firebaseSyncViewModelProvider.select((state) => state.downloadProgress),
     );
-    final visible = materials.value ?? const <LearningMaterial>[];
+    final allMaterials = materials.value ?? const <LearningMaterial>[];
+    final visible = _publicationFilter.apply(allMaterials, DateTime.now());
 
     final current = folders.value
         ?.where((item) => item.id == widget.folder.id)
@@ -150,6 +155,11 @@ final class _LibraryFolderPageState extends ConsumerState<LibraryFolderPage> {
             tooltip: '從教材庫加入教材',
             onPressed: _adding || !materials.hasValue ? null : _addMaterial,
             icon: const Icon(Icons.playlist_add),
+          ),
+          LibraryPublicationFilterMenu(
+            filter: _publicationFilter,
+            materials: allMaterials,
+            onChanged: (value) => setState(() => _publicationFilter = value),
           ),
           LibrarySubtitleGroupingMenu(
             grouped: _groupBySubtitles,

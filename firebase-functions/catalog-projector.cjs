@@ -60,6 +60,10 @@ function applyCatalogMutation(snapshot, mutation, sequence) {
         subtitleTracks: previous?.subtitleTracks ?? [],
         learningManifest: previous?.learningManifest ?? null,
       };
+      for (const key of ['publishedAt','publishedAtPrecision','sourceChannelId','sourceChannelName']) {
+        const value = entity[key] ?? previous?.[key];
+        if (typeof value === 'string' && value.length > 0) item[key] = value;
+      }
       if (index < 0) next.materials.push(item);
       else next.materials[index] = item;
       removeTombstone(next, 'materials', id);
