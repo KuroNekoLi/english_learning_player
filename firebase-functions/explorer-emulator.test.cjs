@@ -1,0 +1,48 @@
+'use strict';
+const test=require('node:test'),assert=require('node:assert/strict');
+const {initializeApp}=require('firebase-admin/app');
+const {getFirestore,FieldValue}=require('firebase-admin/firestore');
+const {getStorage}=require('firebase-admin/storage');
+const {createHash,randomUUID}=require('node:crypto');
+const {createExplorerFileAdmin}=require('./explorer-file-admin.cjs');
+const {createExplorerLibraryAdmin}=require('./explorer-library-admin.cjs');
+const {createExplorerStorageAdmin}=require('./explorer-storage-admin.cjs');
+const {HttpsError}=require('firebase-functions/v2/https');
+test('Explorer actual Firestore and Storage Emulator roundtrip',{skip:process.env.ELP_RUN_EXPLORER_EMULATOR!=='1',timeout:60000},async()=>{
+ assert.ok(process.env.FIRESTORE_EMULATOR_HOST);
+ assert.ok(process.env.FIREBASE_STORAGE_EMULATOR_HOST||process.env.STORAGE_EMULATOR_HOST);
+ const projectId='demo-english-learning-player';
+ const app=initializeApp({projectId,storageBucket:projectId+'.appspot.com'});
+ const db=getFirestore(app),bucket=getStorage(app).bucket(),uid='explorer-test-'+randomUUID(),root='users/'+uid+'/';
+ const auth={uid,token:{firebase:{sign_in_provider:'google.com'}}};
+ const ownerUid=()=>uid;
+ const library=createExplorerLibraryAdmin({db,FieldValue,HttpsError,ownerUid}),file=createExplorerFileAdmin({db,bucket,FieldValue,HttpsError,ownerUid}),storage=createExplorerStorageAdmin({db,bucket,HttpsError,ownerUid});
+ const call=(handler,data)=>handler({auth,data});
+ try{
+  await db.doc(root+'snapshots/catalog').set({schemaVersion:1,epoch:1,revision:0,highWater:0,folders:[],materials:[],standaloneSubtitles:[],tombstones:[]});
+  await db.doc(root+'syncV2/state').set({epoch:1,catalogRevision:0,catalogReady:true});
+  await call(library,{action:'createFolder',id:'root',value:'root'});
+  await call(library,{action:'createFolder',id:'child',value:'child',parentId:'root'});
+  const bytes=Buffer.from('emulator-audio-fixture'),hash=v=>createHash('sha256').update(v).digest('hex'),sha256=hash(bytes),payloadHash=hash('payload'),opId='emulator-op',assetId='asset';
+  const audioPath=root+'assets/'+assetId+'/'+sha256;
+  await bucket.file(audioPath).save(bytes,{resumable:false,metadata:{contentType:'audio/mp4',metadata:{ownerId:uid,assetId,sha256,opId,payloadHash}}});
+  await call(file,{action:'importAudio',materialId:'material',folderId:'child',assetId,sha256,payloadHash,opId,mediaType:'audio/mp4',byteLength:bytes.length,title:'test',sourceFileName:'test.m4a'});
+  const srt=Buffer.from('1\n00:00:00,000 --> 00:00:01,000\nHello');
+  const written=await call(file,{action:'writeSubtitle',materialId:'material',language:'en',base64:srt.toString('base64'),expectedSha256:null});
+  const subtitlePath=root+'subtitles/material/'+written.sha256;
+  assert.deepEqual((await bucket.file(subtitlePath).download())[0],srt);
+  let catalog=(await db.doc(root+'snapshots/catalog').get()).data();
+  assert.deepEqual(catalog.materials[0].folderIds,['child']);
+  assert.equal(catalog.materials[0].subtitleTracks[0].sha256,written.sha256);
+  await call(library,{action:'deleteFolderTree',id:'child',expectedRevision:catalog.highWater});
+  catalog=(await db.doc(root+'snapshots/catalog').get()).data();
+  assert.equal(catalog.materials.length,0);
+  assert.equal((await db.doc(root+'materials/material').get()).exists,false);
+  assert.equal((await db.doc(root+'materials/material/subtitleTracks/en').get()).exists,false);
+  assert.equal((await db.doc(root+'syncV2/state').get()).data().catalogRevision,catalog.highWater);
+  const candidate=await call(storage,{action:'inspect',path:subtitlePath});
+  await call(storage,{action:'delete',path:subtitlePath,generation:candidate.generation});
+  assert.equal((await bucket.file(subtitlePath).exists())[0],false);
+  assert.equal((await bucket.file(audioPath).exists())[0],true);
+ }finally{await db.terminate();}
+});

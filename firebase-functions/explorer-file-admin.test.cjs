@@ -1,0 +1,50 @@
+'use strict';
+const test=require('node:test'), assert=require('node:assert/strict'), fs=require('node:fs'), path=require('node:path');
+const {createHash}=require('node:crypto');
+const {createExplorerFileAdmin,validateText,canonicalLearning}=require('./explorer-file-admin.cjs');
+const hash=v=>createHash('sha256').update(v).digest('hex');
+const root='users/owner/';
+const fixture=()=>fs.readFileSync(path.join(__dirname,'../test/fixtures/learning_content/synthetic.learning.json'));
+test('Learning v1 schema and canonical document identity',()=>{
+  const bytes=fixture(); validateText('learning',bytes);
+  const a=canonicalLearning(bytes), b=canonicalLearning(Buffer.from(JSON.stringify(JSON.parse(bytes))));
+  assert.equal(a.documentId,b.documentId); assert.deepEqual(a.bytes,b.bytes);
+  assert.notEqual(a.documentId,hash(a.bytes));
+  assert.throws(()=>validateText('learning',Buffer.from('{}')));
+  assert.deepEqual(require('./explorer-learning-v1.schema.json'),require('../docs/learning-content/learning-v1.schema.json'));
+});
+test('SRT rejects bad ranges and invalid UTF-8',()=>{
+  validateText('subtitle',Buffer.from('1\n00:00:01,000 --> 00:00:02,000\nHello'));
+  assert.throws(()=>validateText('subtitle',Buffer.from('1\n00:00:02,000 --> 00:00:01,000\nHello')));
+  assert.throws(()=>validateText('subtitle',Buffer.from([255])));
+});
+test('import, replace and delete manifests update catalog and preserve blobs',async()=>{
+ const docs=new Map(), objects=new Map();
+ const db={doc:path=>({path}),collection:path=>({where:(k,op,v)=>({limit:()=>({path,k,v,query:true})})}),runTransaction:async callback=>{
+  const writes=[]; const tx={get:async r=>r.query?{empty:![...docs].some(([p,v])=>p.startsWith(r.path+'/')&&v[r.k]===r.v)}:{exists:docs.has(r.path),data:()=>structuredClone(docs.get(r.path))},set:(r,v)=>writes.push([r.path,v]),create:(r,v)=>writes.push([r.path,v]),delete:r=>writes.push([r.path,null])};
+  const result=await callback(tx);for(const [p,v] of writes)v===null?docs.delete(p):docs.set(p,structuredClone(v));return result;
+ }};
+ const bucket={file:p=>({getMetadata:async()=>[objects.get(p).metadata],createReadStream:async function*(){yield objects.get(p).bytes},save:async(bytes,options)=>{if(objects.has(p))throw Object.assign(new Error('exists'),{code:412});objects.set(p,{bytes,metadata:options.metadata});},download:async()=>[objects.get(p).bytes]})};
+ docs.set(root+'snapshots/catalog',{schemaVersion:1,epoch:1,revision:0,highWater:0,folders:[{id:'folder',name:'folder',parentId:null,libraryFields:{}}],materials:[],standaloneSubtitles:[],tombstones:[]});
+ docs.set(root+'syncV2/state',{epoch:1,catalogReady:true,catalogRevision:0});
+ const handler=createExplorerFileAdmin({db,bucket,FieldValue:{serverTimestamp:()=>0},HttpsError:class extends Error{constructor(code,m){super(m);this.code=code}},ownerUid:()=> 'owner'});
+ const call=data=>handler({auth:{uid:'owner',token:{firebase:{sign_in_provider:'google.com'}}},data});
+ const bytes=Buffer.from('test-audio'), sha256=hash(bytes), payloadHash=hash('operation'),opId='op';
+ objects.set(root+'assets/asset/'+sha256,{bytes,metadata:{size:bytes.length,contentType:'audio/mp4',metadata:{ownerId:'owner',assetId:'asset',sha256,opId,payloadHash}}});
+ const audio={action:'importAudio',materialId:'mat',assetId:'asset',folderId:'folder',sha256,payloadHash,opId,mediaType:'audio/mp4',byteLength:bytes.length,title:'title',sourceFileName:'title.m4a'};
+ await call(audio);await assert.rejects(call(audio),e=>e.code==='already-exists');
+ assert.deepEqual(docs.get(root+'snapshots/catalog').materials[0].folderIds,['folder']);
+ const srt=text=>Buffer.from('1\n00:00:01,000 --> 00:00:02,000\n'+text).toString('base64');
+ const base={materialId:'mat',language:'en'};
+ const a=await call({...base,action:'writeSubtitle',base64:srt('Hello'),expectedSha256:null});
+ await assert.rejects(call({...base,action:'writeSubtitle',base64:srt('Again'),expectedSha256:null}),e=>e.code==='aborted');
+ const b=await call({...base,action:'writeSubtitle',base64:srt('Again'),expectedSha256:a.sha256});
+ await call({...base,action:'deleteSubtitle',expectedSha256:b.sha256});
+ assert.equal(docs.get(root+'snapshots/catalog').materials[0].subtitleTracks.length,0);
+ const l=await call({action:'writeLearning',materialId:'mat',base64:fixture().toString('base64'),expectedSha256:null});
+ assert.equal(docs.get(root+'snapshots/catalog').materials[0].learningManifest.documentId,canonicalLearning(fixture()).documentId);
+ await call({action:'deleteLearning',materialId:'mat',expectedSha256:l.sha256});
+ assert.equal(docs.get(root+'snapshots/catalog').materials[0].learningManifest,null);
+ assert.ok(objects.has(root+'subtitles/mat/'+a.sha256));
+ assert.equal(docs.get(root+'syncV2/state').catalogRevision,7);
+});
