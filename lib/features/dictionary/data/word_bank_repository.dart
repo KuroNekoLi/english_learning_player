@@ -250,6 +250,38 @@ final class WordBankRepository {
         [ownerId, change.word, change.contextId],
       );
 
+  Future<({Set<String> words, Set<String> contexts})>
+  acknowledgedIdentities() async {
+    final words = await _database
+        .customSelect(
+          'SELECT word FROM dictionary_saved_words WHERE pending = 0',
+        )
+        .get();
+    final contexts = await _database
+        .customSelect(
+          'SELECT context_id FROM dictionary_word_contexts WHERE owner_id = ? AND pending = 0',
+          variables: [Variable.withString(ownerId)],
+        )
+        .get();
+    return (
+      words: words.map((row) => row.read<String>('word')).toSet(),
+      contexts: contexts.map((row) => row.read<String>('context_id')).toSet(),
+    );
+  }
+
+  /// Commit a fully decoded baseline as one local transaction. Merge contexts
+  /// first so migrated legacy copies do not enqueue already-known cloud rows.
+  Future<bool> applyV2Baseline(
+    List<WordBankChange> words,
+    List<WordBankContextChange> contexts, {
+    required bool queueLegacy,
+  }) => _database.transaction(() async {
+    final changed = await merge(words);
+    final contextChanged = await mergeContexts(contexts);
+    await retainLegacyContexts(words, pending: queueLegacy);
+    return changed || contextChanged;
+  });
+
   Future<bool> mergeContexts(Iterable<WordBankContextChange> changes) =>
       _database.transaction(() async {
         var updated = false;

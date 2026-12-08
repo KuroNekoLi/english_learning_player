@@ -349,20 +349,33 @@ final class FirebaseSyncViewModel extends Notifier<FirebaseSyncViewState> {
     bool allowReconciliation = true,
   }) {
     _phase(owner, pass, SyncPhase.catalog);
-    return runtime.refresh(
-      onCatalog: () => _presentCatalog(runtime),
-      onHydration: (done, total) {
-        if (_currentPass(owner, pass)) {
-          state = state.copyWith(
-            phase: SyncPhase.hydration,
-            hydrated: done,
-            catalogTotal: total,
-          );
-        }
-      },
-      triggerSource: triggerSource,
-      allowReconciliation: allowReconciliation,
-    );
+    return runtime
+        .refresh(
+          onCatalog: () => _presentCatalog(runtime),
+          onHydration: (done, total) {
+            if (_currentPass(owner, pass)) {
+              state = state.copyWith(
+                phase: SyncPhase.hydration,
+                hydrated: done,
+                catalogTotal: total,
+              );
+            }
+          },
+          triggerSource: triggerSource,
+          allowReconciliation: allowReconciliation,
+        )
+        .then((catalog) async {
+          if (_currentPass(owner, pass) && await _canPresent(runtime)) {
+            if (runtime.wordBankChanged) {
+              ref.invalidate(savedDictionaryWordsProvider);
+            }
+            if (runtime.wordBankV2Issue case final issue?) {
+              FirebaseSyncLog.markFailure();
+              state = state.copyWith(diagnosticIssue: '單字庫：$issue');
+            }
+          }
+          return catalog;
+        });
   }
 
   Future<bool> _canPresent(FirebaseSyncRuntime runtime) async {

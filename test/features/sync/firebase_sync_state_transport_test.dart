@@ -32,6 +32,21 @@ void main() {
       expect(state.wordBankRevision, 4);
       expect(state.catalogReady, isTrue);
       expect(state.progressReady, isFalse);
+      final fields =
+          (jsonDecode(_document()) as Map<String, dynamic>)['fields']
+              as Map<String, dynamic>;
+      fields['wordBankRevision'] = {'integerValue': '0'};
+      fields['wordBankV2Revision'] = {'integerValue': '9'};
+      fields['wordBankReady'] = {'booleanValue': true};
+      final updated = await FirebaseSyncStateTransport(
+        FirebaseDocuments(
+          endpoint,
+          _Session(),
+          _Http(jsonEncode({'fields': fields})),
+        ),
+      ).fetch('owner');
+      expect(updated.wordBankRevision, 9);
+      expect(updated.wordBankReady, isTrue);
     },
   );
 

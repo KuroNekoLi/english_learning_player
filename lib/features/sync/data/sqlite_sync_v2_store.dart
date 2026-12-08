@@ -60,6 +60,27 @@ final class SqliteSyncV2Store {
     );
   }
 
+  Future<void> recordWordBankRevision({
+    required int epoch,
+    required int revision,
+  }) async {
+    final updated = await database.customUpdate(
+      '''
+      UPDATE sync_v2_account_state SET word_bank_revision = ?
+      WHERE project_id = ? AND local_uid = ? AND cloud_owner_uid = ?
+        AND epoch = ?
+      ''',
+      variables: [
+        Variable.withInt(revision),
+        Variable.withString(projectId),
+        Variable.withString(scope.ownerId),
+        Variable.withString(scope.cloudUid),
+        Variable.withInt(epoch),
+      ],
+    );
+    if (updated != 1) throw StateError('Word bank scope changed.');
+  }
+
   bool matches(LocalSyncV2State local, SyncState remote) =>
       local.matches(remote);
 }

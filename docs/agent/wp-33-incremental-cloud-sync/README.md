@@ -57,3 +57,12 @@
 CodePilot MCP Gateway 可用，但指定 ELP checkout 尚未列入其核准專案；不能透過 CodePilot 驗證此 checkout 的工作樹或程式圖。已檢查公開 GitHub repository 作為遠端參照。CodePilot 固定容器 runner 回報 Docker CLI 可用但 daemon 未啟動，故該 runner 尚未執行。此限制不影響本機 Flutter/Dart 操作。
 
 正式 Firestore Rules 與 8 個 Functions 已部署；本次 snapshot/progress projector 尚未啟用或安全 backfill。完整 Flutter regression、Emulator 限制和四平台 build 結果見 [TEST_REPORT.md](TEST_REPORT.md)。本機 Runtime 測試已觀察十輪 idle 每輪單一 Sync State GET；這不是 Emulator 或正式 billable-read 實測。Ready Snapshot 成功路徑、291/1,000/5,000 Emulator workload、Storage lazy-download/playback 與 iPhone 前後對照仍待完成；詳見 [WP-33.16.md](WP-33.16.md)、[BENCHMARK_RESULTS.md](BENCHMARK_RESULTS.md) 及 [FINAL_REVIEW.md](FINAL_REVIEW.md)。
+
+## Word Bank Sync V2（2026-12-08）
+
+- 共用 Sync State 的 wordBankV2Revision（舊 wordBankRevision 保持 0），wordBankReady 為正式啟用閘門；無變更不額外讀取單字庫。
+- Word Bank / Context 變更由既有 trigger 交易式產生 V2 payload journal，保留 V1 journal；SQLite 合併保護 Pending，缺口使用 baseline 或必要時完整對帳。
+- Snapshot 使用不可變 generation、manifest 與每片 700 KiB 安全預算；所有 chunks 成功後才發布 manifest 與 readiness。Catalogue epoch 變更不重設單字庫 revision。
+- 上線順序：部署兩個新版 journal triggers / Rules / Indexes，確認 projector 已生效後以 tool/backfill_word_bank_snapshot.cjs 建立 baseline。新版 projector 即使未 Ready 仍產生增量，快照採一致讀取與 revision CAS；舊版 V2 客戶端繼續讀取 wordBankRevision=0，不會因新版單字庫變更中斷教材同步。
+- 本機驗證：Flutter 28 passed；Node 26 passed / 1 skipped；Rules Emulator 20 passed；異動 Dart analyzer 無問題；Architecture Gate PASS_WITH_WARNINGS（0 blockers / 17 warnings）。尚未執行 production backfill、部署與多裝置實機驗收。
+- 後續：舊 generation / journal retention、實際讀寫成本監控、context identity 與字幕修正後的 projection 更新。

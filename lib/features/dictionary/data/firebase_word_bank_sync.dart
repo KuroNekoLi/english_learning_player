@@ -11,6 +11,7 @@ import '../domain/original_context_matcher.dart';
 import '../domain/original_word_context.dart';
 import 'dictionary_repository.dart';
 import 'word_bank_repository.dart';
+import 'firebase_word_bank_snapshot.dart';
 
 typedef FirebaseWordBankMetricsSink = void Function(
   FirebaseWordBankSyncMetrics metrics,
@@ -123,6 +124,135 @@ final class FirebaseWordBankSync {
         targetedDocumentReads: 1,
       ),
     );
+  }
+
+  /// Prefer an immutable bounded snapshot; recover from the canonical
+  /// collections only if no sufficiently recent baseline is available.
+  Future<({bool changed, int revision})> bootstrapV2({
+    required int targetRevision,
+    bool requireCurrent = false,
+  }) async {
+    final snapshot = await FirebaseWordBankSnapshot.fetch(
+      documents,
+      uid,
+      targetRevision: targetRevision,
+      checkConsent: _checkConsent,
+      requireCurrent: requireCurrent,
+    );
+    final words = <WordBankChange>[];
+    final contexts = <WordBankContextChange>[];
+    if (snapshot != null) {
+      for (final entry in snapshot.entries) {
+        if (entry.scope == 'wordBank') {
+          words.add(_decode(entry.record));
+        } else {
+          contexts.add(_decodeContext(entry.record));
+        }
+      }
+    } else {
+      words.addAll(
+        (await documents.listDocuments(
+          uid,
+          _collection,
+          strict: true,
+        )).map(_decode),
+      );
+      contexts.addAll(
+        (await documents.listDocuments(
+          uid,
+          _contextCollection,
+          strict: true,
+        )).map(_decodeContext),
+      );
+    }
+    await _checkConsent();
+    final changed = await local.applyV2Baseline(
+      words,
+      contexts,
+      queueLegacy: !readOnly,
+    );
+    // An old baseline can omit a record created after its high-water.
+    // Only gap recovery verifies missing acknowledged records against
+    // canonical documents, never deleting an unverified or pending edit.
+    final removed = requireCurrent
+        ? await _reconcileMissingV2(words, contexts)
+        : false;
+    await _checkConsent();
+    return (
+      changed: changed || removed,
+      revision: snapshot?.revision ?? targetRevision,
+    );
+  }
+
+  Future<bool> _reconcileMissingV2(
+    List<WordBankChange> words,
+    List<WordBankContextChange> contexts,
+  ) async {
+    final acknowledged = await local.acknowledgedIdentities();
+    var changed = false;
+    final absentWords = acknowledged.words.difference(
+      words.map((word) => word.word).toSet(),
+    );
+    final absentContexts = acknowledged.contexts.difference(
+      contexts.map((context) => context.contextId).toSet(),
+    );
+    for (final id in absentWords) {
+      await _checkConsent();
+      final record = await documents.readDocument(uid, [..._collection, id]);
+      await _checkConsent();
+      if (record == null) changed = await local.removeRemoteWord(id) || changed;
+    }
+    for (final id in absentContexts) {
+      await _checkConsent();
+      final record = await documents.readDocument(uid, [
+        ..._contextCollection,
+        id,
+      ]);
+      await _checkConsent();
+      if (record == null) {
+        changed = await local.removeRemoteContext(id) || changed;
+      }
+    }
+    return changed;
+  }
+
+  /// V2 journal payload is the authoritative record captured by the server.
+  Future<bool> applyV2Change({
+    required String entityScope,
+    required String entityId,
+    required String operation,
+    required Object? record,
+  }) async {
+    await _checkConsent();
+    if (entityId.isEmpty || entityId.contains('/')) {
+      throw const FormatException('Invalid word bank event identity');
+    }
+    if (operation == 'delete' && record == null) {
+      if (entityScope == 'wordBank') return local.removeRemoteWord(entityId);
+      if (entityScope == 'wordContexts') {
+        return local.removeRemoteContext(entityId);
+      }
+    }
+    if (operation == 'upsert' && record is Map<String, Object?>) {
+      final fields = Map<String, Object>.from(record);
+      if (entityScope == 'wordBank') {
+        final change = _decode(fields);
+        if (change.word != entityId) {
+          throw const FormatException('Word ID mismatch');
+        }
+        final changed = await local.merge([change]);
+        await local.retainLegacyContexts([change], pending: !readOnly);
+        return changed;
+      }
+      if (entityScope == 'wordContexts') {
+        final context = _decodeContext(fields);
+        if (context.contextId != entityId) {
+          throw const FormatException('Context ID mismatch');
+        }
+        return local.mergeContexts([context]);
+      }
+    }
+    throw const FormatException('Invalid word bank event payload');
   }
 
   Future<bool> _run({required bool refresh}) async {

@@ -12,6 +12,10 @@ import 'package:english_learning_player/core/sync/sqlite_sync_outbox.dart';
 import 'package:english_learning_player/core/sync/progress_policy.dart';
 import 'package:english_learning_player/features/auth/data/firebase_identity_session.dart';
 import 'package:english_learning_player/features/library/data/sqlite_material_repository.dart';
+import 'package:english_learning_player/features/dictionary/data/firebase_word_bank_sync.dart';
+import 'package:english_learning_player/features/dictionary/data/word_bank_repository.dart';
+import 'package:english_learning_player/features/dictionary/domain/word.dart';
+import 'package:english_learning_player/features/dictionary/domain/original_word_context.dart';
 import 'package:english_learning_player/features/library/material_repository.dart';
 import 'package:english_learning_player/features/progress/data/progress_repository.dart';
 import 'package:english_learning_player/features/progress/data/sqlite_progress_repository.dart';
@@ -163,6 +167,191 @@ void main() {
     },
   );
 
+  test(
+    'V2 word bank bootstrap, idle, delta, retry and pending protection',
+    () async {
+      final account = AccountScope(localUid, cloudUid: ownerUid);
+      final store = SqliteSyncV2Store(
+        database: database,
+        scope: account,
+        projectId: project,
+      );
+      final bank = WordBankRepository(database, ownerId: localUid);
+      final sync = FirebaseWordBankSync(
+        uid: ownerUid,
+        documents: runtime.transport.documents,
+        local: bank,
+        consent: runtime.consent,
+        readOnly: true,
+      );
+      final v2 = FirebaseSyncRuntime(
+        uid: ownerUid,
+        scopeId: localUid,
+        isReadOnly: true,
+        deltaStore: deltaStore,
+        accountSnapshotTransport: _SnapshotTransport(),
+        syncStateTransport: FirebaseSyncStateTransport(
+          runtime.transport.documents,
+        ),
+        syncV2Store: store,
+        syncV2CatalogTransport: FirebaseSyncV2CatalogTransport(
+          runtime.transport.documents,
+        ),
+        wordBank: sync,
+        hasDueMedia: (_) async => false,
+        transport: runtime.transport,
+        downloader: runtime.downloader,
+        consent: runtime.consent,
+        repository: runtime.repository,
+        subtitles: runtime.subtitles,
+        progress: runtime.progress,
+        progressTransport: null,
+        progressCoordinator: null,
+      );
+      const word = Word(
+        word: 'example',
+        pronunciations: WordPronunciations(),
+        entries: [],
+      );
+      Map<String, Object?> record(int revision, {bool removed = false}) => {
+        'schemaVersion': 1,
+        'ownerId': ownerUid,
+        'word': 'example',
+        'payload': removed
+            ? ''
+            : jsonEncode({
+                'word': 'example',
+                'pronunciations': {},
+                'entries': [],
+              }),
+        'savedAtMs': 100,
+        'revision': revision,
+        'opId': 'remote-$revision',
+      };
+      Map<String, Object?> event(
+        int sequence,
+        Map<String, Object?> value, {
+        String scope = 'wordBank',
+        String id = 'example',
+      }) => {
+        'protocolVersion': 2,
+        'epoch': 3,
+        'sequence': sequence,
+        'entityScope': scope,
+        'entityId': id,
+        'operation': 'upsert',
+        'payload': {
+          'scope': scope,
+          'id': id,
+          'operation': 'upsert',
+          'record': value,
+        },
+      };
+      http.syncStateWordBankReady = true;
+      final generation = 'a' * 32;
+      http.wordBankSnapshotManifest = {
+        'schemaVersion': 1,
+        'ownerId': ownerUid,
+        'revision': 0,
+        'generation': generation,
+        'chunkCount': 1,
+        'entryCount': 1,
+      };
+      http.wordBankSnapshotChunks = [
+        {
+          'schemaVersion': 1,
+          'ownerId': ownerUid,
+          'revision': 0,
+          'generation': generation,
+          'index': 0,
+          'entries': [
+            {'scope': 'wordBank', 'id': 'example', 'record': record(1)},
+          ],
+        },
+      ];
+      http.failWordBankChunk = true;
+      expect((await v2.refresh()).single.materialId, 'snapshot-material');
+      expect(v2.wordBankV2Issue, isNotNull);
+      expect(await bank.list(), isEmpty);
+      http.failWordBankChunk = false;
+      http.resetCounters();
+      await v2.refresh();
+      expect(http.requests, hasLength(3));
+      expect(
+        http.requests.any(
+          (request) => request.$2.path.contains('/wordBankChunks/'),
+        ),
+        isTrue,
+      );
+      expect(v2.wordBankV2Issue, isNull);
+      expect((await bank.list()).single.key, 'example');
+      expect(v2.wordBankChanged, isTrue);
+
+      http.resetCounters();
+      await v2.refresh();
+      expect(http.requests.single.$2.path, endsWith('/syncV2/state'));
+
+      const context = OriginalWordContext(
+        materialId: 'snapshot-material',
+        materialTitle: 'Lesson',
+        startMs: 0,
+        endMs: 1000,
+        english: 'An example.',
+        translations: ['Example translation'],
+      );
+      final contextPayload = jsonEncode(context.toJson());
+      final contextId = WordBankRepository.contextIdForPayload(contextPayload);
+      http.wordBankEvents = [
+        event(
+          1,
+          {
+            'schemaVersion': 1,
+            'ownerId': ownerUid,
+            'word': 'example',
+            'contextId': contextId,
+            'payload': contextPayload,
+          },
+          scope: 'wordContexts',
+          id: contextId,
+        ),
+      ];
+      http.syncStateWordBankRevision = 1;
+      http.failWordBankDelta = true;
+      await v2.refresh();
+      expect(v2.wordBankV2Issue, isNotNull);
+      expect((await store.read())!.wordBankRevision, 0);
+      http.failWordBankDelta = false;
+      http.resetCounters();
+      await v2.refresh();
+      expect(http.requests, hasLength(2));
+      expect((await store.read())!.wordBankRevision, 1);
+      expect((await bank.list()).single.originalContexts, hasLength(1));
+
+      http.wordBankEvents.add(event(2, record(2, removed: true)));
+      http.syncStateWordBankRevision = 2;
+      await v2.refresh();
+      expect(await bank.list(), isEmpty);
+      expect((await store.read())!.wordBankRevision, 2);
+      await bank.save(word);
+      http.wordBankEvents.add(event(3, record(3, removed: true)));
+      http.syncStateWordBankRevision = 3;
+      await v2.refresh();
+      expect((await bank.list()).single.key, 'example');
+      expect(await bank.pending(), hasLength(1));
+      expect((await store.read())!.wordBankRevision, 3);
+
+      http.wordBankEvents.clear();
+      http.wordBankBaseline = [record(4, removed: true)];
+      http.wordContextBaseline = [];
+      http.syncStateWordBankRevision = 5;
+      await v2.refresh();
+      expect(v2.wordBankV2Issue, isNull);
+      expect((await store.read())!.wordBankRevision, 5);
+      expect(await bank.pending(), hasLength(1));
+      expect((await bank.list()).single.key, 'example');
+    },
+  );
+
   test('snapshot bootstrap avoids legacy reads and ten idle polls each issue one Sync State GET', () async {
     final account = AccountScope(localUid, cloudUid: ownerUid);
     final v2Store = SqliteSyncV2Store(
@@ -258,7 +447,7 @@ void main() {
     expect(http.requests, hasLength(2));
     expect(http.requests[0].$1, 'GET');
     expect(http.requests[1].$1, 'POST');
-    expect(http.requests[1].$2.path, endsWith('/catalogEvents/items:runQuery'));
+    expect(http.requests[1].$2.path, endsWith('/catalogEvents:runQuery'));
     expect(
       http.requests.any(
         (request) => request.$2.path.endsWith('/materials/snapshot-material'),
@@ -709,6 +898,16 @@ final class _EmptyHttp extends FirebaseHttp {
   int syncStateEpoch = 3;
   int syncStateCatalogRevision = 17;
   int syncStateProgressRevision = 0;
+  int syncStateWordBankRevision = 0;
+  bool syncStateWordBankReady = false;
+  List<Map<String, Object?>> wordBankBaseline = [];
+  List<Map<String, Object?>> wordContextBaseline = [];
+  List<Map<String, Object?>> wordBankEvents = [];
+  bool failWordBankBaseline = false;
+  bool failWordBankDelta = false;
+  Map<String, Object?>? wordBankSnapshotManifest;
+  List<Map<String, Object?>> wordBankSnapshotChunks = [];
+  bool failWordBankChunk = false;
   bool _materialEventReturned = false;
   int requestBytes = 0;
   int responseBytes = 0;
@@ -732,10 +931,59 @@ final class _EmptyHttp extends FirebaseHttp {
   }) async {
     requests.add((method, uri));
     requestBytes += bytes?.length ?? 0;
-    if (method == 'POST' &&
-        uri.path.endsWith('/catalogEvents/items:runQuery')) {
+    if (method == 'POST' && uri.path.endsWith('/catalogEvents:runQuery')) {
       return _response(
         includeV2CatalogEvent ? _v2CatalogEvent(v2EventSequence) : '[]',
+      );
+    }
+    if (method == 'POST' && uri.path.endsWith('/wordBankEvents:runQuery')) {
+      if (failWordBankDelta) return _response('', statusCode: 503);
+      final query = jsonDecode(utf8.decode(bytes!))['structuredQuery'];
+      final revision = int.parse(
+        query['where']['fieldFilter']['value']['integerValue'] as String,
+      );
+      return _response(
+        jsonEncode([
+          for (final event in wordBankEvents)
+            if ((event['sequence'] as int) > revision)
+              {
+                'document': {
+                  'name': '${uri.path}/e${event['sequence']}',
+                  'fields': _structuredFields(event),
+                },
+              },
+        ]),
+      );
+    }
+    if (method == 'GET' && uri.path.endsWith('/snapshots/wordBank')) {
+      final manifest = wordBankSnapshotManifest;
+      return manifest == null
+          ? _response('', statusCode: 404)
+          : _response(jsonEncode({'fields': _structuredFields(manifest)}));
+    }
+    if (method == 'GET' && uri.path.contains('/wordBankChunks/')) {
+      if (failWordBankChunk) return _response('', statusCode: 503);
+      final index = int.parse(uri.pathSegments.last.split('-').last);
+      return _response(
+        jsonEncode({
+          'fields': _structuredFields(wordBankSnapshotChunks[index]),
+        }),
+      );
+    }
+    if (method == 'GET' &&
+        (uri.path.endsWith('/wordBank') ||
+            uri.path.endsWith('/wordContexts'))) {
+      if (failWordBankBaseline) return _response('', statusCode: 503);
+      return _response(
+        jsonEncode({
+          'documents': [
+            for (final item
+                in uri.path.endsWith('/wordBank')
+                    ? wordBankBaseline
+                    : wordContextBaseline)
+              {'fields': _structuredFields(item)},
+          ],
+        }),
       );
     }
     if (uri.pathSegments.last.endsWith(':runQuery')) {
@@ -755,7 +1003,8 @@ final class _EmptyHttp extends FirebaseHttp {
             'epoch': {'integerValue': '$syncStateEpoch'},
             'catalogRevision': {'integerValue': '$syncStateCatalogRevision'},
             'progressRevision': {'integerValue': '$syncStateProgressRevision'},
-            'wordBankRevision': {'integerValue': '0'},
+            'wordBankRevision': {'integerValue': '$syncStateWordBankRevision'},
+            'wordBankReady': {'booleanValue': syncStateWordBankReady},
             'catalogReady': {'booleanValue': true},
             'progressReady': {'booleanValue': true},
           },

@@ -14,6 +14,7 @@ final class FirebaseSyncV2CatalogTransport {
     String uid, {
     required int revision,
     int limit = 500,
+    bool wordBank = false,
   }) async {
     final session = documents.session;
     final caller = session.uid;
@@ -35,8 +36,7 @@ final class FirebaseSyncV2CatalogTransport {
         'users',
         uid,
         'syncV2',
-        'catalogEvents',
-        'items:runQuery',
+        wordBank ? 'wordBankEvents:runQuery' : 'catalogEvents:runQuery',
       ],
     );
     final response = await documents.http.send(
@@ -97,13 +97,15 @@ final class FirebaseSyncV2CatalogTransport {
           sequence is! int ||
           sequence <= revision ||
           scope is! String ||
-          !const {
-            'materials',
-            'library',
-            'subtitles',
-            'learning',
-            'standaloneSubtitles',
-          }.contains(scope) ||
+          !(wordBank
+              ? const {'wordBank', 'wordContexts'}.contains(scope)
+              : const {
+                  'materials',
+                  'library',
+                  'subtitles',
+                  'learning',
+                  'standaloneSubtitles',
+                }.contains(scope)) ||
           entityId is! String ||
           entityId.isEmpty ||
           operation is! String ||

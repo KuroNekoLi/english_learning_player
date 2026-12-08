@@ -82,6 +82,8 @@ final class FirebaseSyncRuntime {
   final Future<bool> Function(DateTime now) hasDueMedia;
   Future<SyncRunResult>? _mediaPass;
   Future<List<CloudMaterialMetadata>>? _catalogPass;
+  bool wordBankChanged = false;
+  String? wordBankV2Issue;
   final _subtitlePasses = <String, Future<void>>{};
   final _learningPasses = <String, Future<bool>>{};
   final _subtitleDownloadObservers = <String, Set<void Function()>>{};
@@ -229,6 +231,8 @@ final class FirebaseSyncRuntime {
     required String triggerSource,
     required bool allowReconciliation,
   }) async {
+    wordBankChanged = false;
+    wordBankV2Issue = null;
     final metrics = _SyncRunMetrics(triggerSource);
     try {
       return accountSnapshotTransport != null &&
@@ -294,6 +298,10 @@ final class FirebaseSyncRuntime {
       await _refreshProgressSnapshot(remote, metrics);
       local = (await syncV2Store!.read())!;
     }
+    if (remote.epoch == local.epoch) {
+      await _refreshWordBankV2(remote);
+      local = (await syncV2Store!.read())!;
+    }
     if (syncV2Store!.matches(local, remote)) {
       metrics.mode = 'sync_state_idle';
       metrics.cursorBefore = '${local.epoch}:${local.catalogRevision}';
@@ -328,8 +336,7 @@ final class FirebaseSyncRuntime {
     if (remote.epoch != local.epoch) {
       return recoverSnapshot('snapshot_epoch_reset');
     }
-    if (remote.catalogRevision < local.catalogRevision ||
-        remote.wordBankRevision != local.wordBankRevision) {
+    if (remote.catalogRevision < local.catalogRevision) {
       metrics.failureCode = 'sync_v2_scope_reset_or_delta_unavailable';
       throw const SyncFailure(
         SyncFailureKind.transient,
@@ -400,8 +407,9 @@ final class FirebaseSyncRuntime {
       metrics.syncStateGets++;
       final remote = await syncStateTransport!.fetch(uid);
       await _checkConsent();
-      if (remote.epoch != epoch || !remote.progressReady) return;
-      await _refreshProgressSnapshot(remote, metrics);
+      if (remote.epoch != epoch) return;
+      await _refreshWordBankV2(remote);
+      if (remote.progressReady) await _refreshProgressSnapshot(remote, metrics);
     } on Object catch (error) {
       if (error is SyncFailure &&
           (error.code == 'consent_required' ||
@@ -416,6 +424,104 @@ final class FirebaseSyncRuntime {
         reason: 'initialization_deferred',
       );
     }
+  }
+
+  Future<void> _refreshWordBankV2(SyncState remote) async {
+    final source = wordBank;
+    final journal = syncV2CatalogTransport;
+    final store = deltaStore;
+    if (source == null || journal == null || store == null) return;
+    final marker = SyncDeltaScope(
+      projectId: transport.documents.endpoint.project,
+      localUid: scopeId,
+      cloudOwnerUid: uid,
+      entityScope: 'wordBankV2Baseline',
+      protocolVersion: 2,
+    );
+    try {
+      if (!remote.wordBankReady) {
+        // Backend activation is explicit: never acknowledge a baseline before
+        // the snapshot and projector are published together.
+        wordBankV2Issue = 'word_bank_v2_not_ready';
+        return;
+      }
+      final local = await syncV2Store!.read();
+      if (local == null || local.epoch != remote.epoch) return;
+      var revision = local.wordBankRevision;
+      if (!await store.isInitialized(marker) ||
+          revision > remote.wordBankRevision) {
+        revision = await _bootstrapWordBankV2(source, remote);
+        await store.initializeScope(
+          marker,
+          highWater: null,
+          initializedAtMs: _clock().millisecondsSinceEpoch,
+        );
+      }
+      while (revision < remote.wordBankRevision) {
+        final List<SyncV2CatalogEvent> page;
+        try {
+          page = await journal.listAfter(
+            uid,
+            revision: revision,
+            wordBank: true,
+            limit: 25,
+          );
+        } on SyncFailure catch (error) {
+          if (error.code != 'sync_v2_sequence_gap') rethrow;
+          await _bootstrapWordBankV2(source, remote, requireCurrent: true);
+          return;
+        }
+        if (page.isEmpty) {
+          await _bootstrapWordBankV2(source, remote, requireCurrent: true);
+          return;
+        }
+        for (final event in page) {
+          if (event.sequence > remote.wordBankRevision) return;
+          await _checkConsent();
+          wordBankChanged =
+              await source.applyV2Change(
+                entityScope: event.scope,
+                entityId: event.entityId,
+                operation: event.operation,
+                record: event.payload['record'],
+              ) ||
+              wordBankChanged;
+          await _checkConsent();
+          await syncV2Store!.recordWordBankRevision(
+            epoch: remote.epoch,
+            revision: event.sequence,
+          );
+          revision = event.sequence;
+        }
+      }
+    } catch (error) {
+      if (error is SyncFailure &&
+          (error.code == 'consent_required' ||
+              error.kind == SyncFailureKind.unauthenticated)) {
+        rethrow;
+      }
+      wordBankV2Issue = error is SyncFailure
+          ? safeSyncCode(error.code)
+          : 'word_bank_v2_refresh_failed';
+    }
+  }
+
+  Future<int> _bootstrapWordBankV2(
+    FirebaseWordBankSync source,
+    SyncState remote, {
+    bool requireCurrent = false,
+  }) async {
+    final baseline = await source.bootstrapV2(
+      targetRevision: remote.wordBankRevision,
+      requireCurrent: requireCurrent,
+    );
+    wordBankChanged = baseline.changed || wordBankChanged;
+    await _checkConsent();
+    await syncV2Store!.recordWordBankRevision(
+      epoch: remote.epoch,
+      revision: baseline.revision,
+    );
+    return baseline.revision;
   }
 
   Future<void> _refreshProgressSnapshot(
@@ -516,7 +622,11 @@ final class FirebaseSyncRuntime {
   /// existing low-frequency reconciliation interval. Ordinary catalog polls
   /// consume targeted journal documents instead.
   Future<bool> requiresWordBankFullRefresh() async {
-    if (syncV2Store != null && await syncV2Store!.read() != null) {
+    // V2 bootstraps and consumes the word bank independently using Sync State.
+    if (syncV2Store != null &&
+        syncStateTransport != null &&
+        syncV2CatalogTransport != null &&
+        deltaStore != null) {
       return false;
     }
     final store = deltaStore;

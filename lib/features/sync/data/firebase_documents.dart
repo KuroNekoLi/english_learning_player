@@ -40,8 +40,9 @@ final class FirebaseDocuments {
 
   Future<List<Map<String, Object>>> listDocuments(
     String uid,
-    List<String> path,
-  ) async {
+    List<String> path, {
+    bool strict = false,
+  }) async {
     _requireOwner(uid, path);
     final records = <Map<String, Object>>[];
     final seenTokens = <String>{};
@@ -56,11 +57,23 @@ final class FirebaseDocuments {
       final json = await http.json(response);
       final documents = json['documents'];
       if (documents is List) {
-        for (final document in documents.whereType<Map<String, dynamic>>()) {
-          records.add(_fromFields(document));
+        for (final document in documents) {
+          if (document is Map<String, dynamic>) {
+            records.add(_fromFields(document));
+          } else if (strict) {
+            throw const FormatException('Invalid Firestore list document');
+          }
         }
+      } else if (strict && documents != null) {
+        throw const FormatException('Invalid Firestore list envelope');
       }
       page = json['nextPageToken'] as String?;
+      if (strict &&
+          page != null &&
+          page.isNotEmpty &&
+          seenTokens.contains(page)) {
+        throw const FormatException('Repeated Firestore list page token');
+      }
     } while (page != null && page.isNotEmpty && seenTokens.add(page));
     return records;
   }

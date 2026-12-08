@@ -360,7 +360,6 @@ final class SqliteMaterialRepository
         epoch = excluded.epoch,
         catalog_revision = excluded.catalog_revision,
         progress_revision = 0,
-        word_bank_revision = 0,
         initialized_at_ms = excluded.initialized_at_ms
       ''',
       [
