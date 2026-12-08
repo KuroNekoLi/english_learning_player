@@ -1,5 +1,6 @@
 'use strict';
 const { previewCatalogRetention, applyCatalogRetention } = require('./sync-retention.cjs');
+const { runWordBankRetention } = require('./word-bank-retention.cjs');
 
 // One bounded batch per invocation. Never use blanket TTL or delete receipts.
 async function runRetentionPreview({ db, FieldValue, mode, uid, nowMs = Date.now(), logger = console }) {
@@ -23,4 +24,19 @@ async function runRetentionPreview({ db, FieldValue, mode, uid, nowMs = Date.now
   logger.info('ELP_SYNC_RETENTION_APPLIED', applied);
   return applied;
 }
-module.exports = { runRetentionPreview };
+// Reuse the existing scheduler, with independent opt-in and failure isolation.
+async function runScheduledRetention({wordBankMode='off', ...options}) {
+  const results = await Promise.allSettled([
+    runRetentionPreview(options),
+    runWordBankRetention({...options, mode:wordBankMode}),
+  ]);
+  if (results.some(r=>r.status==='rejected')) {
+    // No user data or raw error payloads in scheduled logs.
+    (options.logger??console).error('ELP_SYNC_RETENTION_FAILED', {
+      catalog:results[0].status,wordBank:results[1].status,
+    });
+    throw new Error('One or more retention scopes failed.');
+  }
+  return {catalog:results[0].value,wordBank:results[1].value};
+}
+module.exports = { runRetentionPreview, runScheduledRetention };

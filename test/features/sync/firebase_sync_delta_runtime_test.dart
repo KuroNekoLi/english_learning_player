@@ -349,6 +349,42 @@ void main() {
       expect((await store.read())!.wordBankRevision, 5);
       expect(await bank.pending(), hasLength(1));
       expect((await bank.list()).single.key, 'example');
+
+      // A device offline across compaction recovers from the new generation,
+      // not from the removed event prefix or a full canonical collection scan.
+      http.syncStateWordBankRevision = 110;
+      http.wordBankSnapshotManifest = {
+        ...http.wordBankSnapshotManifest!,
+        'revision': 110,
+        'generation': 'b' * 32,
+      };
+      http.wordBankSnapshotChunks = [
+        {
+          ...http.wordBankSnapshotChunks.single,
+          'revision': 110,
+          'generation': 'b' * 32,
+          'entries': [
+            {
+              'scope': 'wordBank',
+              'id': 'example',
+              'record': record(5, removed: true),
+            },
+          ],
+        },
+      ];
+      http.failWordBankBaseline = true;
+      http.resetCounters();
+      await v2.refresh();
+      expect(v2.wordBankV2Issue, isNull);
+      expect((await store.read())!.wordBankRevision, 110);
+      expect(await bank.pending(), hasLength(1));
+      expect((await bank.list()).single.key, 'example');
+      expect(
+        http.requests.any(
+          (request) => request.$2.path.contains('/wordBankChunks/'),
+        ),
+        isTrue,
+      );
     },
   );
 

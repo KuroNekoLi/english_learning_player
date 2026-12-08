@@ -4,6 +4,8 @@ const { randomUUID } = require('node:crypto');
 const { SNAPSHOT_SAFE_BYTES, firestoreDocumentSizeBytes, firestoreValueBytes } = require('./account-snapshot.cjs');
 
 const MAX_CHUNKS = 10000;
+// A publisher cannot activate an abandoned generation after its cleanup window.
+const MAX_PUBLICATION_MS = 60 * 60 * 1000;
 const OWNER = /^[A-Za-z0-9_-]{1,128}$/;
 const WORD = /^[a-z]+(['’][a-z]+)*$/u;
 const HASH = /^[a-f0-9]{64}$/;
@@ -85,8 +87,9 @@ function chunkId(generation, index) {
 // concurrent projected revision, and delayed triggers remain in the tail. Immutable
 // generations are published only after every bounded chunk has been written.
 // A partially written generation never becomes a readable baseline manifest.
-async function publishWordBankSnapshot({ db, FieldValue, uid }) {
+async function publishWordBankSnapshot({ db, FieldValue, uid, maxChunks = MAX_CHUNKS }) {
   if (typeof uid !== 'string' || !OWNER.test(uid)) throw new TypeError('Invalid owner.');
+  const startedAt = Date.now();
   const root = 'users/' + uid;
   const stateRef = db.doc(root + '/syncV2/state');
   const manifestRef = db.doc(root + '/snapshots/wordBank');
@@ -104,6 +107,7 @@ async function publishWordBankSnapshot({ db, FieldValue, uid }) {
       generation: randomUUID().replaceAll('-', ''), words: records(words), contexts: records(contexts) };
   }, { readOnly: true });
   const { manifest, chunks } = buildWordBankSnapshot(captured);
+  if (chunks.length > maxChunks) throw new Error("Word bank baseline exceeds publication limit.");
   // Ten 700 KiB documents stay below the 10 MiB commit request limit.
   for (let start = 0; start < chunks.length; start += 10) {
     const batch = db.batch();
@@ -115,7 +119,8 @@ async function publishWordBankSnapshot({ db, FieldValue, uid }) {
   }
   await db.runTransaction(async tx => {
     const [state, previous] = await Promise.all([tx.get(stateRef), tx.get(manifestRef)]);
-    if (!state.exists || (state.data().wordBankV2Revision ?? 0) !== manifest.revision ||
+    if (Date.now() - startedAt >= MAX_PUBLICATION_MS ||
+        !state.exists || (state.data().wordBankV2Revision ?? 0) !== manifest.revision ||
         (previous.exists && previous.data().revision > manifest.revision)) {
       throw new Error('Word bank changed during snapshot publication; retry after draining writers.');
     }
@@ -125,4 +130,4 @@ async function publishWordBankSnapshot({ db, FieldValue, uid }) {
   return manifest;
 }
 
-module.exports = { buildWordBankSnapshot, publishWordBankSnapshot, chunkId };
+module.exports = { buildWordBankSnapshot, publishWordBankSnapshot, chunkId, validateRecord, MAX_PUBLICATION_MS };

@@ -6,7 +6,7 @@ const { getStorage } = require('firebase-admin/storage');
 const { onCall, HttpsError } = require('firebase-functions/v2/https');
 const { onDocumentWritten } = require('firebase-functions/v2/firestore');
 const { onSchedule } = require('firebase-functions/v2/scheduler');
-const { runRetentionPreview } = require('./sync-retention-schedule.cjs');
+const { runScheduledRetention } = require('./sync-retention-schedule.cjs');
 const { defineBoolean, defineString } = require('firebase-functions/params');
 const { isReadOnlyLogin, isGoogleOwner, readerEmail } = require('./access.cjs');
 const { createMediaPlaybackHandler, verifiedMediaPath } = require('./media-playback.cjs');
@@ -27,6 +27,7 @@ const progressSnapshotProjector = createProgressSnapshotProjector({ db: getFires
 const progressSnapshotEnabled = defineBoolean('ELP_PROGRESS_SNAPSHOT_ENABLED', { default: true });
 const deltaRegion = process.env.ELP_PROGRESS_REGION || 'us-central1';
 const retentionMode = defineString('ELP_SYNC_RETENTION_MODE', { default: 'off' });
+const wordBankRetentionMode = defineString('ELP_WORD_BANK_RETENTION_MODE', { default: 'off' });
 const retentionOwner = defineString('ELP_SYNC_RETENTION_OWNER_UID', { default: '' });
 exports.scheduledCatalogRetention = onSchedule({
   schedule: '0 4 * * *',
@@ -34,10 +35,11 @@ exports.scheduledCatalogRetention = onSchedule({
   region: deltaRegion,
   maxInstances: 1,
   retryCount: 0,
-}, () => runRetentionPreview({
+}, () => runScheduledRetention({
   db: getFirestore(),
   FieldValue,
   mode: retentionMode.value(),
+  wordBankMode: wordBankRetentionMode.value(),
   uid: retentionOwner.value().trim(),
 }));
 

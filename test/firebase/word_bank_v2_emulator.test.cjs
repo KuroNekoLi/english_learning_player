@@ -1,8 +1,9 @@
 'use strict';
 const assert = require('node:assert/strict');
 const test = require('node:test');
-const { Firestore, FieldValue } = require('../../firebase-functions/node_modules/@google-cloud/firestore');
+const { Firestore, FieldValue, Timestamp } = require('../../firebase-functions/node_modules/@google-cloud/firestore');
 const { publishWordBankSnapshot } = require('../../firebase-functions/word-bank-snapshot.cjs');
+const { runWordBankRetention } = require('../../firebase-functions/word-bank-retention.cjs');
 
 test('V2 word and context triggers, snapshot publication and legacy compatibility', {
   timeout: 60000,
@@ -45,5 +46,56 @@ test('V2 word and context triggers, snapshot publication and legacy compatibilit
     assert.equal(rows[1].payload.record.payload,'');
     const chunk = await user.collection('snapshots').doc('wordBank').collection('wordBankChunks').doc(manifest.generation + '-000000').get();
     assert.equal(chunk.data().revision,1);
+    // Seed an established journal tail without issuing 102 canonical mutations.
+    // The first three events above are real Functions-triggered writes.
+    const events=user.collection('syncV2').doc('wordBankEvents').collection('items');
+    const batch=db.batch();
+    for(let sequence=4;sequence<=105;sequence++){
+      const id='e'+String(sequence).padStart(16,'0');
+      batch.create(events.doc(id),{...rows[1],sequence,createdAt:Timestamp.now()});
+    }
+    batch.update(state,{wordBankV2Revision:105});
+    await batch.commit();
+    const canonicalBefore=await word.get();
+    const future=Date.now()+31*86400000;
+    const options={db,FieldValue,uid,nowMs:future,logger:{info(){}}};
+    const preview=await runWordBankRetention({...options,mode:'preview'});
+    assert.equal(preview.compact,true);
+    assert.equal((await events.get()).size,105);
+    const compacted=await runWordBankRetention({...options,mode:'apply'});
+    assert.equal(compacted.status,'compacted');
+    assert.equal(compacted.snapshotRevision,105);
+    assert.equal(compacted.deletedEvents,0);
+    assert.equal((await events.get()).size,105);
+    const manifestRef=user.collection('snapshots').doc('wordBank');
+    const latest=(await manifestRef.get()).data();
+    assert.equal(latest.revision,105);
+    assert.equal(latest.entryCount,2);
+    assert.notEqual(latest.generation,manifest.generation);
+    const young=await runWordBankRetention({...options,nowMs:Date.now(),mode:'apply'});
+    assert.equal(young.status,'no_candidates');
+    assert.equal((await chunk.ref.get()).exists,true);
+    const applied=await runWordBankRetention({...options,mode:'apply'});
+    assert.equal(applied.deletedEvents,5);
+    assert.equal(applied.deletedChunks,1);
+    assert.equal((await events.get()).size,100);
+    assert.equal((await chunk.ref.get()).exists,false);
+    const active=manifestRef.collection('wordBankChunks').doc(latest.generation+'-000000');
+    assert.equal((await active.get()).exists,true);
+    assert.deepEqual((await word.get()).data(),canonicalBefore.data());
+    assert.equal((await user.collection('wordContexts').get()).size,1);
+    const finalState=(await state.get()).data();
+    assert.equal(finalState.epoch,2);
+    assert.equal(finalState.wordBankRevision,0);
+    assert.equal(finalState.wordBankV2Revision,105);
+    assert.equal((await user.collection('syncChanges').doc('wordBank').collection('events').get()).size,2);
+    assert.equal((await runWordBankRetention({...options,mode:'apply'})).status,'no_candidates');
+    // Inject a corrupt active baseline and a stale orphan in this disposable emulator.
+    await active.delete();
+    await chunk.ref.create(chunk.data());
+    await assert.rejects(runWordBankRetention({...options,mode:'apply'}),/baseline is incomplete/);
+    assert.equal((await chunk.ref.get()).exists,true);
+    assert.equal((await events.get()).size,100);
+
   } finally { await db.terminate(); }
 });

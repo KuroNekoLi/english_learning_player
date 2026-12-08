@@ -66,3 +66,13 @@ CodePilot MCP Gateway 可用，但指定 ELP checkout 尚未列入其核准專�
 - 上線順序：部署兩個新版 journal triggers / Rules / Indexes，確認 projector 已生效後以 tool/backfill_word_bank_snapshot.cjs 建立 baseline。新版 projector 即使未 Ready 仍產生增量，快照採一致讀取與 revision CAS；舊版 V2 客戶端繼續讀取 wordBankRevision=0，不會因新版單字庫變更中斷教材同步。
 - 本機驗證：Flutter 28 passed；Node 26 passed / 1 skipped；Rules Emulator 20 passed；異動 Dart analyzer 無問題；Architecture Gate PASS_WITH_WARNINGS（0 blockers / 17 warnings）。尚未執行 production backfill、部署與多裝置實機驗收。
 - 後續：舊 generation / journal retention、實際讀寫成本監控、context identity 與字幕修正後的 projection 更新。
+
+
+### Phase 5 — Word Bank Data Compaction
+
+- Reuse scheduledCatalogRetention at 04:00 Asia/Taipei; independent ELP_WORD_BANK_RETENTION_MODE defaults to off. Configure the existing explicit owner and preview before apply. Catalog retention retains its own mode.
+- At 100 outstanding V2 revisions, publish a fresh immutable baseline using consistent canonical reads and revision CAS. No deletes on that invocation. Publication expires after one hour.
+- Retain at least the newest 100 events and all events younger than 30 days. Only a contiguous, expired prefix covered by the active snapshot may be pruned.
+- Reclaim non-current chunks only after 30 days from creation and at least 24 hours since the current manifest update. Validate active snapshot identities, entries and completeness in the same transaction as deletions. Limit event page to 200, old chunk page to 4 and estimated delete bytes to 4 MiB (including conservative index overhead). Proof is bounded to 32 active chunks; beyond this limit maintenance fails closed.
+- Do not touch canonical wordBank/wordContexts, legacy journal, receipts, catalog/progress revisions or the shared epoch. A client missing old events uses the existing gap recovery; a stale baseline can fall back to canonical reads. Pending local edits remain protected.
+- Phase 4.4 physical-device verification intentionally skipped at owner request. Production Phase 5 deployment and enabling apply require separate authorization. No production data is changed by implementation or preview.
