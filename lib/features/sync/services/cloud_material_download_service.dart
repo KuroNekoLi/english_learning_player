@@ -5,6 +5,8 @@ import '../../../core/sync/sync_contracts.dart';
 import '../data/background_download_contracts.dart';
 import '../../library/domain/audio_import_source.dart';
 import '../../library/material_repository.dart';
+import '../../library/services/offline_material_verifier.dart'
+    show hasCurrentOfflineAudio;
 
 abstract interface class CloudMaterialDownloadTransport {
   /// The adapter must authenticate the caller and read only this UID's object.
@@ -51,6 +53,21 @@ final class CloudMaterialDownloadService {
   final BackgroundDownloadPort? backgroundDownloads;
 
   String get _ownerUid => remoteOwnerUid ?? _scope.ownerId;
+
+  Future<bool> reuseOfflineAudio(
+    CloudMaterialMetadata metadata,
+    StoredAudioAsset? asset,
+  ) async {
+    await _checkAccess();
+    final available = await hasCurrentOfflineAudio(
+      _mediaStore,
+      asset,
+      metadata,
+      verifyBytes: true,
+    );
+    await _checkAccess();
+    return available;
+  }
 
   Future<LearningMaterial> download(
     CloudMaterialMetadata metadata, {

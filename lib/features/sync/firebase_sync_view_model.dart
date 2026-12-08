@@ -35,6 +35,8 @@ final class FirebaseSyncViewState {
     this.materials = const [],
     this.conflicts = const {},
     this.downloadProgress = const {},
+    this.catalogVerifiedAt,
+    this.catalogRefreshIssue,
   });
 
   final bool busy;
@@ -49,6 +51,8 @@ final class FirebaseSyncViewState {
   final List<CloudMaterialMetadata> materials;
   final Map<String, List<ProgressCandidate>> conflicts;
   final Map<String, CloudDownloadProgress> downloadProgress;
+  final DateTime? catalogVerifiedAt;
+  final String? catalogRefreshIssue;
 
   bool get isDownloading => downloadProgress.values.any(
     (progress) =>
@@ -73,6 +77,9 @@ final class FirebaseSyncViewState {
     List<CloudMaterialMetadata>? materials,
     Map<String, List<ProgressCandidate>>? conflicts,
     Map<String, CloudDownloadProgress>? downloadProgress,
+    DateTime? catalogVerifiedAt,
+    String? catalogRefreshIssue,
+    bool clearCatalogRefreshIssue = false,
   }) => FirebaseSyncViewState(
     busy: busy ?? this.busy,
     syncing: syncing ?? this.syncing,
@@ -89,6 +96,10 @@ final class FirebaseSyncViewState {
     materials: materials ?? this.materials,
     conflicts: conflicts ?? this.conflicts,
     downloadProgress: downloadProgress ?? this.downloadProgress,
+    catalogVerifiedAt: catalogVerifiedAt ?? this.catalogVerifiedAt,
+    catalogRefreshIssue: clearCatalogRefreshIssue
+        ? null
+        : catalogRefreshIssue ?? this.catalogRefreshIssue,
   );
 }
 
@@ -365,7 +376,13 @@ final class FirebaseSyncViewModel extends Notifier<FirebaseSyncViewState> {
           allowReconciliation: allowReconciliation,
         )
         .then((catalog) async {
-          if (_currentPass(owner, pass) && await _canPresent(runtime)) {
+          if (_currentPass(owner, pass) &&
+              await _canPresent(runtime) &&
+              _currentPass(owner, pass)) {
+            state = state.copyWith(
+              catalogVerifiedAt: DateTime.now().toUtc(),
+              clearCatalogRefreshIssue: true,
+            );
             if (runtime.wordBankChanged) {
               ref.invalidate(savedDictionaryWordsProvider);
             }
@@ -375,7 +392,65 @@ final class FirebaseSyncViewModel extends Notifier<FirebaseSyncViewState> {
             }
           }
           return catalog;
+        })
+        .catchError((Object error, StackTrace stack) {
+          if (_currentPass(owner, pass)) {
+            state = state.copyWith(
+              catalogRefreshIssue: error is SyncFailure
+                  ? _failureMessage(error)
+                  : '教材索引更新失敗，已保留本機資料。',
+            );
+          }
+          Error.throwWithStackTrace(error, stack);
         });
+  }
+
+  /// Explicit local-library refresh: reuse the existing serialized catalog pass.
+  /// No separate discovery, media upload, or pending offline-download loop.
+  Future<void> refreshCatalogForRetrieval() async {
+    if (ref.read(localResetGateProvider) || state.busy || _activePass != null) {
+      return;
+    }
+    final owner = ref.read(accountScopeProvider).ownerId;
+    final pass = _activePass = Object();
+    FirebaseSyncRuntime? runtime;
+    state = state.copyWith(
+      syncing: true,
+      phase: SyncPhase.catalog,
+      clearCatalogRefreshIssue: true,
+    );
+    try {
+      final current = runtime = await _runtime();
+      if (!_currentPass(owner, pass)) return;
+      if (!await _canPresent(current)) {
+        throw const SyncFailure(
+          SyncFailureKind.permissionDenied,
+          'consent_required',
+        );
+      }
+      if (!_currentPass(owner, pass)) return;
+      await _refreshCatalog(
+        current,
+        owner,
+        pass,
+        triggerSource: 'manual_retrieval',
+      );
+      if (_currentPass(owner, pass) &&
+          await _canPresent(current) &&
+          _currentPass(owner, pass)) {
+        _refreshLibrary();
+      }
+    } catch (error) {
+      if (_currentPass(owner, pass)) {
+        state = state.copyWith(
+          catalogRefreshIssue: error is SyncFailure
+              ? _failureMessage(error)
+              : '教材索引更新失敗，已保留本機資料。',
+        );
+      }
+    } finally {
+      await _finishPass(runtime, owner, pass);
+    }
   }
 
   Future<bool> _canPresent(FirebaseSyncRuntime runtime) async {
@@ -585,10 +660,28 @@ final class FirebaseSyncViewModel extends Notifier<FirebaseSyncViewState> {
 
   Future<void> downloadOffline(String materialId) async {
     if (ref.read(localResetGateProvider)) return;
+    final scope = ref.read(accountScopeProvider);
+    bool sameAccount() =>
+        ref.mounted &&
+        ref.read(accountScopeProvider).ownerId == scope.ownerId &&
+        ref.read(accountScopeProvider).cloudUid == scope.cloudUid &&
+        !ref.read(localResetGateProvider);
     final keepAlive = ref.keepAlive();
     try {
       final runtime = await _runtime();
+      if (!sameAccount() ||
+          runtime.scopeId != scope.ownerId ||
+          runtime.uid != scope.cloudUid) {
+        return;
+      }
+      if (!await _canPresent(runtime) || !sameAccount()) {
+        throw const SyncFailure(
+          SyncFailureKind.permissionDenied,
+          'consent_required',
+        );
+      }
       final metadata = await runtime.repository.readCloudMaterial(materialId);
+      if (!sameAccount()) return;
       if (metadata == null) {
         throw const SyncFailure(
           SyncFailureKind.invalidData,
@@ -601,6 +694,7 @@ final class FirebaseSyncViewModel extends Notifier<FirebaseSyncViewState> {
           'consent_required',
         );
       }
+      if (!sameAccount()) return;
       await _downloadOne(runtime, metadata, requestedNow: true);
     } finally {
       keepAlive.close();

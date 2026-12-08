@@ -55,7 +55,7 @@ final class FirebaseSubtitleSync {
       final digest = sha256.convert(bytes).toString();
       final object = _object(materialId, digest);
       final manifestPath = [..._collection(materialId), key];
-      final projected = _usesBilingualProjection(track);
+      final projected = track.usesBilingualProjection;
       final manifest = {
         'schemaVersion': 1,
         'ownerId': uid,
@@ -160,7 +160,7 @@ final class FirebaseSubtitleSync {
           'revision': track.revision,
           'offsetMs': track.offsetMs,
           'storagePath': path,
-          'cueProjection': _usesBilingualProjection(track)
+          'cueProjection': track.usesBilingualProjection
               ? 'bilingual'
               : 'original',
         };
@@ -219,12 +219,6 @@ final class FirebaseSubtitleSync {
         ].every((a) => tracks.any((b) => sameReconciliationTrack(a, b)));
   }
 
-  bool _usesBilingualProjection(SubtitleTrack track) {
-    final key = track.languageTag.toLowerCase().split('-').first;
-    return track.cues.isNotEmpty &&
-        track.cues.every((cue) => cue.id.endsWith('-$key'));
-  }
-
   Future<void> download(
     String materialId, {
     void Function()? onDownload,
@@ -259,7 +253,7 @@ final class FirebaseSubtitleSync {
             track.languageTag.toLowerCase() == source.language &&
             track.offsetMs == source.offsetMs &&
             sha256.convert(track.originalBytes).toString() == source.digest &&
-            _usesBilingualProjection(track) == source.wantsProjection,
+            track.usesBilingualProjection == source.wantsProjection,
       )) {
         continue;
       }

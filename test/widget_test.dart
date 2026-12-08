@@ -1,3 +1,6 @@
+import 'package:english_learning_player/features/library/domain/cloud_material_criteria.dart';
+import 'package:english_learning_player/features/player/playback_history_provider.dart';
+import 'package:english_learning_player/features/sync/firebase_sync_dependencies.dart';
 import 'package:english_learning_player/features/library/library_dependencies.dart';
 import 'package:english_learning_player/core/platform/folder_access_gateway_provider.dart';
 import 'package:english_learning_player/core/platform/folder_access_gateway.dart';
@@ -42,6 +45,55 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('目前沒有教材'), findsOneWidget);
   });
+
+  testWidgets(
+    'library cloud entry opens criteria and results without network',
+    (tester) async {
+      final date = taipeiCalendarDay(DateTime.now())
+          .subtract(const Duration(hours: 8));
+      final cloud = LearningMaterial(
+        id: 'cloud-news',
+        ownerId: 'local-default',
+        title: 'Cloud news fixture',
+        audioAssetId: 'cloud-news',
+        status: MaterialStatus.cloudReady,
+        createdAt: date,
+        publishedAt: date,
+        sourceChannelId: bbcNewsChannelId,
+        sourceChannelName: 'BBC News',
+        hasOfflineAudio: false,
+      );
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            libraryFolderRepositoryProvider.overrideWith(
+              (ref) async => FakeLibraryFolderRepository(),
+            ),
+            materialRepositoryProvider.overrideWith(
+              (ref) async => _FakeMaterialRepository([cloud]),
+            ),
+            playbackHistoryProvider.overrideWith((ref) async => []),
+            firebaseSyncRuntimeProvider.overrideWith((ref) async => null),
+          ],
+          child: const EnglishLearningPlayer(),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('取得雲端教材'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('查詢可用教材'));
+      await tester.pumpAndSettle();
+      expect(find.text('找到 1 部教材'), findsOneWidget);
+      expect(find.text('Cloud news fixture'), findsOneWidget);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(find.text('查詢可用教材'), findsOneWidget);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(find.text('取得雲端教材'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
 
   testWidgets('local repository data reaches the library view', (tester) async {
     await tester.pumpWidget(

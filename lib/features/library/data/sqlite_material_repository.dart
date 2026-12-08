@@ -835,6 +835,44 @@ final class SqliteMaterialRepository
     return rows.map(_decodeCloudMaterial).toList(growable: false);
   }
 
+  /// Read the authoritative, locally projected child manifests. No remote read.
+  Future<
+    ({List<Map<String, Object?>> subtitles, Map<String, Object?>? learning})
+  >
+  readOfflineMaterialManifests(String materialId) async {
+    final rows = await _database
+        .customSelect(
+          '''
+      SELECT scope, payload_json FROM sync_v2_manifest_catalog
+      WHERE owner_id = ? AND (
+        (scope = 'subtitles' AND substr(entity_id, 1, length(?) + 1) = ? || ':')
+        OR (scope = 'learning' AND entity_id = ?))
+      ''',
+          variables: [
+            Variable.withString(_scope.ownerId),
+            Variable.withString(materialId),
+            Variable.withString(materialId),
+            Variable.withString(materialId),
+          ],
+        )
+        .get();
+    final subtitles = <Map<String, Object?>>[];
+    Map<String, Object?>? learning;
+    for (final row in rows) {
+      final payload =
+          jsonDecode(row.read<String>('payload_json')) as Map<String, Object?>;
+      if (row.read<String>('scope') == 'subtitles') {
+        subtitles.add(payload);
+      } else {
+        learning = payload;
+      }
+    }
+    return (
+      subtitles: List<Map<String, Object?>>.unmodifiable(subtitles),
+      learning: learning,
+    );
+  }
+
   Future<List<CloudMaterialMetadata>> cloudCatalog() async {
     final rows = await _database
         .customSelect(

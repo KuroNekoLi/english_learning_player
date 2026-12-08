@@ -22,6 +22,8 @@ import '../features/player/widgets/recent_playback_mini_player.dart';
 import '../features/sync/firebase_sync_view_model.dart';
 import '../features/sync/widgets/sync_activity_banner.dart';
 import 'library_folder_page.dart';
+import 'cloud_material_retrieval_route.dart';
+import '../features/library/widgets/cloud_material_retrieval_page.dart';
 
 final class WebLibraryPage extends ConsumerStatefulWidget {
   const WebLibraryPage({super.key});
@@ -135,9 +137,18 @@ final class _WebLibraryPageState extends ConsumerState<WebLibraryPage> {
                   key: ValueKey(account.ownerId),
                   prewarmBinding: prewarm,
                   library: library,
-                  heading: const EditorialPageHeading(
-                    eyebrow: "LISTENING LIBRARY",
-                    title: "我的教材",
+                  heading: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      const EditorialPageHeading(
+                        eyebrow: "LISTENING LIBRARY",
+                        title: "我的教材",
+                      ),
+                      CloudMaterialLibraryEntry(
+                        onOpen: () =>
+                            openCloudMaterialRetrieval(context, account),
+                      ),
+                    ],
                   ),
                   materials: materials
                       .where((item) => !assigned.contains(item.id))

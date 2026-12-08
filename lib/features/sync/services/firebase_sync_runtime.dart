@@ -1143,18 +1143,45 @@ final class FirebaseSyncRuntime {
     if (!await transport.isCurrentAudio(uid, metadata)) {
       throw const SyncFailure(SyncFailureKind.transient, 'cloud_audio_updated');
     }
-    onPhaseChanged?.call(CloudDownloadPhase.audio);
-    await downloader.download(
-      metadata,
-      onProgress: onProgress,
-      onAudioCached: () {
-        onAudioCached?.call();
-        onPhaseChanged?.call(CloudDownloadPhase.subtitles);
-      },
-    );
+    void audioCached() {
+      onAudioCached?.call();
+      onPhaseChanged?.call(CloudDownloadPhase.subtitles);
+    }
+
+    final cached = await repository.audioAssetForMaterial(metadata.materialId);
+    if (await downloader.reuseOfflineAudio(metadata, cached)) {
+      audioCached();
+    } else {
+      onPhaseChanged?.call(CloudDownloadPhase.audio);
+      await downloader.download(
+        metadata,
+        onProgress: onProgress,
+        onAudioCached: audioCached,
+      );
+    }
     if (await isMaterialDeleted(metadata.materialId)) return;
     await _downloadSubtitles(metadata.materialId);
-    await _downloadLearning(metadata.materialId);
+    if (!await _downloadLearning(metadata.materialId)) {
+      throw const SyncFailure(
+        SyncFailureKind.transient,
+        'learning_sync_unavailable',
+      );
+    }
+    // A pending or invalid learning payload is not a completed offline download.
+    final manifests = await repository.readOfflineMaterialManifests(
+      metadata.materialId,
+    );
+    final expected = manifests.learning?['documentId'];
+    if (expected is String) {
+      final current = await learning?.repository.current(metadata.materialId);
+      if (current?.revision.documentId != expected ||
+          current?.canLocate != true) {
+        throw const SyncFailure(
+          SyncFailureKind.transient,
+          'learning_offline_incomplete',
+        );
+      }
+    }
     await _downloadProgress(metadata.materialId);
   }
 

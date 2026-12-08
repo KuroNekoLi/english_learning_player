@@ -26,6 +26,8 @@ import '../features/library/widgets/library_subtitle_grouping_menu.dart';
 import '../features/sync/firebase_sync_view_model.dart';
 import '../features/sync/widgets/sync_activity_banner.dart';
 import 'library_folder_page.dart';
+import 'cloud_material_retrieval_route.dart';
+import '../features/library/widgets/cloud_material_retrieval_page.dart';
 
 class LibraryPage extends ConsumerStatefulWidget {
   const LibraryPage({super.key});
@@ -257,9 +259,18 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                   key: ValueKey(account.ownerId),
                   prewarmBinding: prewarm,
                   library: library,
-                  heading: const EditorialPageHeading(
-                    eyebrow: "LISTENING LIBRARY",
-                    title: "我的教材",
+                  heading: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      const EditorialPageHeading(
+                        eyebrow: "LISTENING LIBRARY",
+                        title: "我的教材",
+                      ),
+                      CloudMaterialLibraryEntry(
+                        onOpen: () =>
+                            openCloudMaterialRetrieval(context, account),
+                      ),
+                    ],
                   ),
                   materials: visibleMaterials,
                   gridMode: _gridMode,

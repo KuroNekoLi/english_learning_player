@@ -1,0 +1,47 @@
+[
+  {
+    "file": "screenshots/mobile-library.png",
+    "label": "手機｜教材庫入口",
+    "sha256": "e502f2acbf2b514ad89b471df7f7929de5643478210d34a1caf8f026b0582808"
+  },
+  {
+    "file": "screenshots/mobile-criteria.png",
+    "label": "手機｜查詢條件",
+    "sha256": "5ea2c54a64510b17b321cc1d79b50956b48a29291043975d0b1b9de1e1d0f8ca"
+  },
+  {
+    "file": "screenshots/mobile-results.png",
+    "label": "手機｜搜尋結果",
+    "sha256": "6e7f426ca4ee1930179f5e8a341974b7727fbf007ce4a8401e39d3df38843975"
+  },
+  {
+    "file": "screenshots/mobile-player.png",
+    "label": "手機｜播放器導頁示意",
+    "sha256": "0ef9cc4ca5c67b6828acc5b778d66ab2da5dbb5ebdfadbfafae6492af6a36d90"
+  },
+  {
+    "file": "screenshots/desktop-criteria.png",
+    "label": "桌面｜查詢條件",
+    "sha256": "c71d055844a0050531d750c143e63a036cb515fb9724e1fa250be71f5065db99"
+  },
+  {
+    "file": "screenshots/desktop-results.png",
+    "label": "桌面｜搜尋結果",
+    "sha256": "169441949643d7e612a7a936765420f3d0a6c7e2cf454eaddd2d26f3f3108297"
+  },
+  {
+    "file": "screenshots/desktop-multi.png",
+    "label": "桌面｜多選下載",
+    "sha256": "aa1261083698da5512b9c3e3c619abf89cdb8bd3004a08f0c034a4d8c3a13308"
+  },
+  {
+    "file": "screenshots/mobile-dark-stale.png",
+    "label": "深色｜舊索引",
+    "sha256": "0b3b6a7171a4e6b1f87dfa0e0aadad8be81a81f336552d37864a74d0e133deac"
+  },
+  {
+    "file": "screenshots/mobile-dark-unavailable.png",
+    "label": "深色｜尚未取得索引",
+    "sha256": "bc2d640b6e5b2250fb56d746c2295c0343973ad6c1fe95fa220bdb3668502081"
+  }
+]

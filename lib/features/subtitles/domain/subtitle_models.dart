@@ -51,6 +51,12 @@ final class SubtitleTrack {
   final bool isSelected;
   final List<SubtitleCue> cues;
 
+  /// The bilingual splitter uses language-suffixed cue identifiers.
+  bool get usesBilingualProjection {
+    final key = languageTag.toLowerCase().split('-').first;
+    return cues.isNotEmpty && cues.every((cue) => cue.id.endsWith('-$key'));
+  }
+
   bool get isDownloadedReplica =>
       sourceName == 'cloud-${languageTag.toLowerCase()}.srt' &&
       id.length == 36 &&

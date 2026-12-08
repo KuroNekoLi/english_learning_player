@@ -1,0 +1,27 @@
+[
+  {
+    "file": "integrated-screenshots/mobile-criteria.png",
+    "label": "正式共用頁面｜手機查詢條件",
+    "sha256": "9c7a0b41bbf0f50d3ad6f801c246c16a8d2017104bb999ca1d100f976ef74ce1"
+  },
+  {
+    "file": "integrated-screenshots/mobile-results.png",
+    "label": "正式共用頁面｜手機搜尋結果",
+    "sha256": "9d53425712dc895c4e76f334de5a82683098ef881d7e87f41d1425d0ab0ee7a8"
+  },
+  {
+    "file": "integrated-screenshots/desktop-dark-criteria.png",
+    "label": "正式共用頁面｜桌面深色查詢條件",
+    "sha256": "5a9e0e4772f7b82fba001760fa33d304fdd5917d9f381ff324ba07be4cc7fbc0"
+  },
+  {
+    "file": "integrated-screenshots/desktop-dark-results.png",
+    "label": "正式共用頁面｜桌面深色搜尋結果",
+    "sha256": "ba886b45d52fbb37f1c5a1fa935cbbe3f78bdbc5131493ac78e04780558a361c"
+  },
+  {
+    "file": "integrated-screenshots/mobile-today-empty.png",
+    "label": "手機｜本日無教材、改查近七天",
+    "sha256": "ee8de335bdb021550168555205ad5566d22ace3fce7e8a3cf07a43882dc53d20"
+  }
+]
