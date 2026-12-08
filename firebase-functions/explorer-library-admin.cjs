@@ -62,6 +62,22 @@ function createExplorerLibraryAdmin({ db, FieldValue, HttpsError, ownerUid }) {
         if (catalog.epoch !== state.epoch || catalog.highWater !== state.catalogRevision) {
           throw new HttpsError('aborted', 'Catalog 與同步游標不一致，請重新整理後再試。');
         }
+        const canonicalRoots = catalog.folders.filter(f => !f.parentId && f.name === '英文學習');
+        const root = canonicalRoots.length === 1 ? canonicalRoots[0] : null;
+        if (action === 'createFolder' && !parentId && (catalog.folders.length || value.trim() !== '英文學習')) throw new HttpsError('failed-precondition', '只能在英文學習下新增子資料夾。');
+        if (action === 'createFolder' && catalog.folders.some(f => f.id === newId)) throw new HttpsError('already-exists','資料夾 ID 已存在。');
+        if (['moveFolder','moveMaterial'].includes(action) && !parentId) throw new HttpsError('failed-precondition','不可移至根層，請選取英文學習下的資料夾。');
+        if (root && id === root.id && ['moveFolder','renameFolder','deleteFolder','deleteFolderTree'].includes(action)) throw new HttpsError('failed-precondition','不可修改英文學習根目錄。');
+        if (['createFolder','moveFolder','moveMaterial'].includes(action) && parentId) {
+          let cursor=parentId; const visited=new Set();
+          while(cursor && !visited.has(cursor)) {
+            visited.add(cursor); const folder=catalog.folders.find(f=>f.id===cursor);
+            if(!folder) break;
+            if(root && cursor===root.id) break;
+            cursor=folder.parentId;
+          }
+          if(!root || cursor!==root.id) throw new HttpsError('failed-precondition','目的地必須位於英文學習根目錄下。');
+        }
         const physical = ['deleteMaterial', 'deleteFolderTree'].includes(action);
         if (physical && expectedRevision !== catalog.highWater) {
           throw new HttpsError('aborted', '目錄已更新，請重新確認刪除範圍。');

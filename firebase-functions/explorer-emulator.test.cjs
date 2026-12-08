@@ -21,7 +21,7 @@ test('Explorer actual Firestore and Storage Emulator roundtrip',{skip:process.en
  try{
   await db.doc(root+'snapshots/catalog').set({schemaVersion:1,epoch:1,revision:0,highWater:0,folders:[],materials:[],standaloneSubtitles:[],tombstones:[]});
   await db.doc(root+'syncV2/state').set({epoch:1,catalogRevision:0,catalogReady:true});
-  await call(library,{action:'createFolder',id:'root',value:'root'});
+  await call(library,{action:'createFolder',id:'root',value:'英文學習'});
   await call(library,{action:'createFolder',id:'child',value:'child',parentId:'root'});
   const bytes=Buffer.from('emulator-audio-fixture'),hash=v=>createHash('sha256').update(v).digest('hex'),sha256=hash(bytes),payloadHash=hash('payload'),opId='emulator-op',assetId='asset';
   const audioPath=root+'assets/'+assetId+'/'+sha256;
