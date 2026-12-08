@@ -111,7 +111,9 @@ final class FirebaseSubtitleSync {
       }
     }
     if (evidence.learning != null &&
-        existing.length != evidence.tracks.length) {
+        existing.any(
+          (b) => !evidence.tracks.any((a) => sameReconciliationTrack(a, b)),
+        )) {
       return false;
     }
     if (missing.isNotEmpty) {
@@ -131,16 +133,15 @@ final class FirebaseSubtitleSync {
       }
       // Adding a new language may change learning anchors. Do not do that
       // automatically while any current learning manifest exists.
-      if (evidence.learning != null ||
-          await documents.readDocument(uid, [
-                'users',
-                uid,
-                'materials',
-                target,
-                'learningDocuments',
-                'current',
-              ]) !=
-              null) {
+      if (await documents.readDocument(uid, [
+            'users',
+            uid,
+            'materials',
+            target,
+            'learningDocuments',
+            'current',
+          ]) !=
+          null) {
         return false;
       }
       final records = <({List<String> path, Map<String, Object> record})>[];

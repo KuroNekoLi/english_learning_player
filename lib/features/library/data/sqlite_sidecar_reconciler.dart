@@ -69,6 +69,11 @@ final class SqliteSidecarReconciler {
       return null;
     }
     if (document != null) {
+      if (targetTracks.any(
+        (b) => !local.any((a) => sameReconciliationTrack(a, b)),
+      )) {
+        return null;
+      }
       final pending = await db
           .customSelect(
             'SELECT 1 FROM learning_remote_pending WHERE owner_id=? AND material_id=? LIMIT 1',

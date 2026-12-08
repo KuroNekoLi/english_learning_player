@@ -113,8 +113,9 @@ service firebase.storage {
           && (objectId == 'current' || request.resource.metadata.sha256 == objectId);
       }
       allow read: if canReadLearning();
-      allow create, update: if canWriteLearning() && validLearning();
-      allow delete: if canWriteLearning();
+      allow create: if canWriteLearning() && (objectId == 'current' || resource == null) && validLearning();
+      allow update: if objectId == 'current' && canWriteLearning() && validLearning();
+      allow delete: if objectId == 'current' && canWriteLearning();
     }
 
     match /{allPaths=**} {

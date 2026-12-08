@@ -219,6 +219,7 @@ final firebaseSyncRuntimeProvider = FutureProvider<FirebaseSyncRuntime?>((
                       if (!await learning.verifyIdenticalCurrent(
                         target,
                         document,
+                        allowMissing: true,
                       )) {
                         return false;
                       }
@@ -226,7 +227,14 @@ final firebaseSyncRuntimeProvider = FutureProvider<FirebaseSyncRuntime?>((
                     if (!await subtitles.reconcileTracks(target, evidence)) {
                       return false;
                     }
-                    return evidence.learning == null ||
+                    if (evidence.learning == null) return true;
+                    if (!await learning.reconcileMissingCurrent(
+                      target,
+                      evidence.learning!,
+                    )) {
+                      return false;
+                    }
+                    return await subtitles.reconcileTracks(target, evidence) &&
                         await learning.verifyIdenticalCurrent(
                           target,
                           evidence.learning!,

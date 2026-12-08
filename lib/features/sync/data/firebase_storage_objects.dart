@@ -215,11 +215,17 @@ final class FirebaseStorageObjects {
     required List<int> bytes,
     required String digest,
   }) async {
-    if (!path.startsWith('users/$uid/learning/') ||
+    final segments = path.split('/');
+    if (segments.length != 5 ||
+        segments[0] != 'users' ||
+        segments[1] != uid ||
+        segments[2] != 'learning' ||
+        !RegExp(r'^[A-Za-z0-9_-]{1,128}$').hasMatch(segments[3]) ||
+        !RegExp(r'^[a-f0-9]{64}$').hasMatch(digest) ||
         bytes.isEmpty ||
         bytes.length > 2097152 ||
         crypto.sha256.convert(bytes).toString() != digest ||
-        !path.endsWith('/current') ||
+        !path.endsWith('/$digest') ||
         session.uid != uid) {
       _invalidAsset();
     }
@@ -229,7 +235,6 @@ final class FirebaseStorageObjects {
       bytes: bytes,
       digest: digest,
       type: 'application/json',
-      mutable: true,
     );
   }
 
@@ -239,14 +244,9 @@ final class FirebaseStorageObjects {
     required List<int> bytes,
     required String digest,
     required String type,
-    bool mutable = false,
   }) async {
     var existing = await _objectMetadata(uid, path);
-    if (existing == null ||
-        (mutable &&
-            (existing['metadata'] is! Map ||
-                existing['metadata']['sha256'] != digest ||
-                int.tryParse('${existing['size']}') != bytes.length))) {
+    if (existing == null) {
       final boundary = const Uuid().v4();
       final metadata = {
         'name': path,
@@ -268,8 +268,7 @@ final class FirebaseStorageObjects {
           ...utf8.encode('\r\n--$boundary--'),
         ],
       );
-      if (!mutable &&
-          (response.statusCode == 403 || response.statusCode == 409)) {
+      if (response.statusCode == 403 || response.statusCode == 409) {
         await http.read(response).drain<void>();
         existing = await _objectMetadata(uid, path);
         if (existing == null) {

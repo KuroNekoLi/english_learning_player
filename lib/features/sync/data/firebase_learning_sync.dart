@@ -9,7 +9,7 @@ import '../../library/domain/reconciliation_sidecars.dart';
 import 'firebase_documents.dart';
 import 'firebase_storage_objects.dart';
 
-/// Replicate one mutable cloud selection; retain local validated history.
+/// Replicate a versioned selection of immutable blobs; retain validated history.
 final class FirebaseLearningSync {
   FirebaseLearningSync({
     required this.uid,
@@ -51,7 +51,10 @@ final class FirebaseLearningSync {
     materialId,
     'learningDocuments',
   ];
-  String _path(String materialId) => 'users/$uid/learning/$materialId/current';
+  String _path(String materialId, String objectId) =>
+      'users/$uid/learning/$materialId/$objectId';
+  bool _validPath(String materialId, String digest, Object? path) =>
+      path == _path(materialId, digest) || path == _path(materialId, 'current');
   List<String> _current(String materialId) => [
     ..._collection(materialId),
     'current',
@@ -72,16 +75,17 @@ final class FirebaseLearningSync {
     'invalid_learning_manifest',
   );
 
-  /// Verify existing current bytes; never write mutable learning Storage
-  /// during alias reconciliation.
+  /// Check the current manifest without overwriting a different revision.
   Future<bool> verifyIdenticalCurrent(
     String materialId,
-    ReconciliationLearning source,
-  ) => _serial(materialId, () async {
+    ReconciliationLearning source, {
+    bool allowMissing = false,
+  }) => _serial(materialId, () async {
     await _check();
     final manifest = await documents.readDocument(uid, _current(materialId));
     final digest = sha256.convert(source.bytes).toString();
-    if (manifest == null ||
+    if (manifest == null) return allowMissing;
+    if (!_validPath(materialId, digest, manifest['storagePath']) ||
         !_same(manifest, {
           'schemaVersion': 1,
           'ownerId': uid,
@@ -89,21 +93,48 @@ final class FirebaseLearningSync {
           'documentId': source.documentId,
           'sha256': digest,
           'byteLength': source.bytes.length,
-          'storagePath': _path(materialId),
+          'storagePath': manifest['storagePath']!,
         })) {
       return false;
     }
-    await _verifiedRead(_path(materialId), digest, source.bytes.length);
+    await _verifiedRead(
+      manifest['storagePath'] as String,
+      digest,
+      source.bytes.length,
+    );
     await _check();
     final latest = await documents.readDocument(uid, _current(materialId));
     return latest != null && _same(latest, manifest);
   });
 
-  Future<void> publish(String materialId, String documentId) =>
-      _serial(materialId, () => _publish(materialId, documentId));
+  /// Add a missing selection without changing any competing current manifest.
+  /// The caller verifies the selected remote subtitle set first; local
+  /// reconciliation validates the anchors again before retiring the alias.
+  Future<bool> reconcileMissingCurrent(
+    String materialId,
+    ReconciliationLearning source,
+  ) async {
+    if (await verifyIdenticalCurrent(materialId, source)) return true;
+    return _serial(materialId, () async {
+      await _check();
+      _requireWriter(materialId, source.documentId);
+      if (source.bytes.isEmpty || source.bytes.length > maxLearningBytes) {
+        _invalid();
+      }
+      final currentPath = _current(materialId);
+      if (await documents.readDocument(uid, currentPath) != null) return false;
+      final manifest = _manifest(materialId, source.documentId, source.bytes);
+      await _storeBlob(manifest, source.bytes);
+      await _check();
+      await documents.createDocuments(uid, [
+        (path: currentPath, record: manifest),
+      ]);
+      final after = await documents.readDocument(uid, currentPath);
+      return after != null && _same(after, manifest);
+    });
+  }
 
-  Future<void> _publish(String materialId, String documentId) async {
-    await _check();
+  void _requireWriter(String materialId, String documentId) {
     if (readOnly || repository.ownerId != uid) {
       throw const SyncFailure(
         SyncFailureKind.permissionDenied,
@@ -113,6 +144,44 @@ final class FirebaseLearningSync {
     if (!_segment.hasMatch(materialId) || !_hash.hasMatch(documentId)) {
       _invalid();
     }
+  }
+
+  Map<String, Object> _manifest(
+    String materialId,
+    String documentId,
+    List<int> bytes,
+  ) {
+    final digest = sha256.convert(bytes).toString();
+    return {
+      'schemaVersion': 1,
+      'ownerId': uid,
+      'materialId': materialId,
+      'documentId': documentId,
+      'sha256': digest,
+      'byteLength': bytes.length,
+      'storagePath': _path(materialId, digest),
+    };
+  }
+
+  Future<void> _storeBlob(Map<String, Object> manifest, List<int> bytes) async {
+    final path = manifest['storagePath'] as String;
+    final digest = manifest['sha256'] as String;
+    await _check();
+    await objects.putLearningObject(
+      uid: uid,
+      path: path,
+      bytes: bytes,
+      digest: digest,
+    );
+    await _verifiedRead(path, digest, bytes.length);
+  }
+
+  Future<void> publish(String materialId, String documentId) =>
+      _serial(materialId, () => _publish(materialId, documentId));
+
+  Future<void> _publish(String materialId, String documentId) async {
+    await _check();
+    _requireWriter(materialId, documentId);
     final selected = await repository.current(materialId);
     // Superseded jobs must never overwrite a newer selected revision.
     if (selected == null || selected.revision.documentId != documentId) return;
@@ -143,27 +212,10 @@ final class FirebaseLearningSync {
         parent['status'] != 'cloudReady') {
       _invalid();
     }
-    final digest = sha256.convert(bytes).toString();
-    final path = _path(materialId);
-    final manifest = <String, Object>{
-      'schemaVersion': 1,
-      'ownerId': uid,
-      'materialId': materialId,
-      'documentId': documentId,
-      'sha256': digest,
-      'byteLength': bytes.length,
-      'storagePath': path,
-    };
+    final manifest = _manifest(materialId, documentId, bytes);
     final documentPath = _current(materialId);
     final existing = await documents.readVersionedDocument(uid, documentPath);
-    await _check();
-    await objects.putLearningObject(
-      uid: uid,
-      path: path,
-      bytes: bytes,
-      digest: digest,
-    );
-    await _verifiedRead(path, digest, bytes.length);
+    await _storeBlob(manifest, bytes);
     await _check();
     if (existing == null || !_same(existing.fields, manifest)) {
       await documents.writeVersionedDocument(
@@ -176,7 +228,6 @@ final class FirebaseLearningSync {
     await _check();
     final after = await documents.readDocument(uid, documentPath);
     if (after == null || !_same(after, manifest)) _conflict();
-    await _verifiedRead(path, digest, bytes.length);
     await repository.recordPublishedCurrent(
       materialId,
       documentId,
@@ -189,8 +240,8 @@ final class FirebaseLearningSync {
     'learning_current_changed',
   );
 
-  /// Explicit owner-only deletion. The manifest is removed before the object.
-  /// A missing manifest never falls back to historical cloud revisions.
+  /// Explicit owner-only selection deletion. Retain immutable objects so a
+  /// concurrent publication cannot lose its bytes. No historical fallback.
   Future<void> deleteCurrent(String materialId) =>
       _serial(materialId, () => _deleteCurrent(materialId));
 
@@ -212,7 +263,6 @@ final class FirebaseLearningSync {
     }
     await _check();
     if (await documents.readDocument(uid, path) != null) _conflict();
-    await objects.deleteCurrentLearningObject(uid, materialId);
     await repository.observeCloudCurrentMissing(
       materialId,
       authorized: _authorized,
@@ -253,7 +303,7 @@ final class FirebaseLearningSync {
         size is! int ||
         size <= 0 ||
         size > maxLearningBytes ||
-        manifest['storagePath'] != _path(materialId)) {
+        !_validPath(materialId, digest, manifest['storagePath'])) {
       return (cached: 0, pending: 0, invalid: 1);
     }
     List<int>? verified;
@@ -269,7 +319,11 @@ final class FirebaseLearningSync {
           ? local!
           : matches(saved)
           ? saved!
-          : await _verifiedRead(_path(materialId), digest, size);
+          : await _verifiedRead(
+              manifest['storagePath'] as String,
+              digest,
+              size,
+            );
       await _check();
       final latest = await documents.readDocument(uid, _current(materialId));
       if (latest == null || !_same(latest, manifest)) _conflict();
