@@ -4,6 +4,7 @@ const {buildWordBankSnapshot,validateRecord,chunkId,MAX_PUBLICATION_MS}=require(
 const {domainPaths,validateDomainState,MAX_ATTEMPTS}=require('./sync-v3-domain.cjs');
 const {validateEvent,wordBaselineRef,validateWordBaseline}=require('./sync-v3-retention.cjs');
 const {firestoreDocumentSizeBytes,SNAPSHOT_SAFE_BYTES}=require('./account-snapshot.cjs');
+const {markerPath,buildMarker,validateMarker,matchesManifest,RETIRED_GRACE_MS}=require('./sync-v3-baseline-gc.cjs');
 const MAX_TAIL=200;
 const stable=v=>Array.isArray(v)?v.map(stable):v&&typeof v==='object'?Object.fromEntries(Object.keys(v).sort().map(k=>[k,stable(v[k])])):v;
 const digest=v=>createHash('sha256').update(JSON.stringify(stable(v))).digest('hex');
@@ -57,18 +58,24 @@ async function publishWordBankBaseline({db,FieldValue,uid,now=Date.now,minimumTa
       if(event.operation==='delete'){if(p.record!==null)throw new Error('Invalid deletion.');entries.delete(key);}
       else entries.set(key,validateRecord(uid,p.scope,p.id,p.record));
     }
-    return {state,end,entries:[...entries.values()]};
+    return {state,end,oldManifest:manifest,entries:[...entries.values()]};
   },{readOnly:true});
   if(!capture)return {status:'no_candidates'};
-  const {state,end,entries}=capture;
+  const {state,end,oldManifest,entries}=capture;
   const built=buildBaseline({uid,syncGeneration:state.generation,revision:end,
     words:entries.filter(e=>e.scope==='wordBank').map(e=>({id:e.id,fields:e.record})),
     contexts:entries.filter(e=>e.scope==='wordContexts').map(e=>({id:e.id,fields:e.record}))});
   const manifest=built.manifest,base=paths.state+'/baselines/'+manifest.generation;
+  const buildRef=db.doc(markerPath(paths,manifest.generation));
+  const marker=buildMarker(uid,manifest,started);
+  await buildRef.create(marker);
   for(let i=0;i<built.chunks.length;i+=10){
-    const batch=db.batch();
-    for(const c of built.chunks.slice(i,i+10))batch.create(db.doc(base+'/chunks/'+chunkId(manifest.generation,c.index)),c);
-    await batch.commit();
+    await db.runTransaction(async tx=>{
+      const doc=await tx.get(buildRef),v=validateMarker(doc.data(),uid,manifest.generation);
+      if(v.status!=='STAGING'||!matchesManifest(v,manifest)||now()-started>=MAX_PUBLICATION_MS||now()>=v.dueAtMs)
+        throw new Error('Word baseline staging expired.');
+      for(const c of built.chunks.slice(i,i+10))tx.create(db.doc(base+'/chunks/'+chunkId(manifest.generation,c.index)),c);
+    },{maxAttempts:MAX_ATTEMPTS});
   }
   const verified=[];
   for(let i=0;i<manifest.chunkCount;i+=100){
@@ -77,11 +84,23 @@ async function publishWordBankBaseline({db,FieldValue,uid,now=Date.now,minimumTa
   }
   readEntries(uid,manifest,verified);
   await db.runTransaction(async tx=>{
-    const current=validateDomainState((await tx.get(sr)).data(),'wordBank');
+    const previousRef=db.doc(markerPath(paths,state.baselineId));
+    const [currentDoc,buildDoc,previousDoc]=await Promise.all([tx.get(sr),tx.get(buildRef),tx.get(previousRef)]);
+    const current=validateDomainState(currentDoc.data(),'wordBank'),v=validateMarker(buildDoc.data(),uid,manifest.generation);
+    if(v.status!=='STAGING'||!matchesManifest(v,manifest)||now()>=v.dueAtMs)throw new Error('Baseline build no longer eligible.');
+    if(previousDoc.exists){
+      const previous=validateMarker(previousDoc.data(),uid,state.baselineId);
+      if(previous.status!=='ACTIVE'||!matchesManifest(previous,oldManifest))throw new Error('Old baseline lifecycle mismatch.');
+    }
     if(now()-started>=MAX_PUBLICATION_MS||!current.ready||current.generation!==state.generation||
       current.baselineId!==state.baselineId||current.baselineRevision!==state.baselineRevision||
       current.retentionFloor>end||current.revision<end)throw new Error('Word baseline activation CAS failed.');
     tx.create(db.doc(base),manifest);
+    tx.update(buildRef,{status:'ACTIVE',dueAtMs:FieldValue.delete()});
+    // The initial migration baseline does not require a build marker; register
+    // it at first retirement. Retire old pointer and activate new one atomically.
+    const retired={...buildMarker(uid,oldManifest,started),status:'RETIRED',dueAtMs:now()+RETIRED_GRACE_MS};
+    tx.set(previousRef,retired);
     tx.update(sr,{baselineId:manifest.generation,baselineRevision:end,baselineUpdatedAt:FieldValue.serverTimestamp()});
   },{maxAttempts:MAX_ATTEMPTS});
   return {status:'published',generation:state.generation,baselineRevision:end,entryCount:manifest.entryCount,chunkCount:manifest.chunkCount};

@@ -24,11 +24,15 @@ const {createPublicationInboxWorker,dispatchCatalogSource}=require('./sync-v3-pu
 const {createSourceRecovery}=require('./sync-v3-source-recovery.cjs');
 const {retainDomain}=require('./sync-v3-retention.cjs');
 const {publishWordBankBaseline}=require('./sync-v3-word-bank-baseline.cjs');
+const {collectWordBaselines}=require('./sync-v3-baseline-gc.cjs');
+const {createWriterMaintenance}=require('./sync-writer-maintenance.cjs');
 
 initializeApp();
 
 const deltaWriter = createJournalWriter({ db: getFirestore(), FieldValue });
 const syncProtocolVersion=defineString('ELP_SYNC_PROTOCOL_VERSION',{default:'2'});
+const writerFreeze=defineBoolean('ELP_SYNC_WRITES_FROZEN',{default:false});
+const writerMaintenance=createWriterMaintenance({isFrozen:()=>writerFreeze.value(),HttpsError});
 function usesV3(){
   const version=syncProtocolVersion.value();
   if(version!=='2'&&version!=='3')throw new Error('Unsupported ELP sync protocol.');
@@ -64,7 +68,7 @@ exports.scheduledCatalogRetention = onSchedule({
   region: deltaRegion,
   maxInstances: 1,
   retryCount: 0,
-}, async () => {
+}, writerMaintenance.scheduled(async () => {
   if(!usesV3())return runScheduledRetention({
     db:getFirestore(),FieldValue,mode:retentionMode.value(),wordBankMode:wordBankRetentionMode.value(),uid:retentionOwner.value().trim()
   });
@@ -73,12 +77,14 @@ exports.scheduledCatalogRetention = onSchedule({
   const run=async domain=>{
     const mode=domain==='wordBank'?wordBankRetentionMode.value():retentionMode.value();
     if(domain==='wordBank'&&mode==='apply')await publishWordBankBaseline({...v3Options,uid});
-    return retainDomain({...v3Options,uid,domain,mode});
+    const result=await retainDomain({...v3Options,uid,domain,mode});
+    if(domain==='wordBank')await collectWordBaselines({...v3Options,uid,mode});
+    return result;
   };
   const results=await Promise.allSettled(['catalog','progress','wordBank'].map(run));
   for(const r of results)if(r.status==='rejected')console.error('V3 retention failed.',{code:r.reason?.code??'unknown'});
   return results.map(r=>r.status);
-});
+}));
 exports.projectV3PublicationInbox=onDocumentCreated({
   document:'users/{uid}/publicationProjectionInbox/{inboxId}',region:deltaRegion,retry:false,
 },event=>usesV3()?v3Inbox.process(event.params.uid,event.params.inboxId):null);
@@ -258,17 +264,17 @@ exports.manageExplorerLibrary = onCall({
   region: process.env.ELP_PROGRESS_REGION || 'us-central1',
   timeoutSeconds: 30,
   invoker: 'public',
-}, createExplorerLibraryAdmin({
+}, writerMaintenance.callable(createExplorerLibraryAdmin({
   db: getFirestore(),
   FieldValue,
   HttpsError,
   ownerUid: () => readOnlyOwnerUid.value().trim(),
   useV3: usesV3,
-}));
+})));
 
-exports.manageExplorerFile = onCall({region: process.env.ELP_PROGRESS_REGION || 'us-central1', timeoutSeconds: 300, memory: '512MiB', invoker: 'public'}, createExplorerFileAdmin({db: getFirestore(), bucket: getStorage().bucket(), FieldValue, HttpsError, ownerUid: () => readOnlyOwnerUid.value().trim(), useV3: usesV3}));
+exports.manageExplorerFile = onCall({region: process.env.ELP_PROGRESS_REGION || 'us-central1', timeoutSeconds: 300, memory: '512MiB', invoker: 'public'}, writerMaintenance.callable(createExplorerFileAdmin({db: getFirestore(), bucket: getStorage().bucket(), FieldValue, HttpsError, ownerUid: () => readOnlyOwnerUid.value().trim(), useV3: usesV3})));
 
-exports.manageExplorerStorage = onCall({region: process.env.ELP_PROGRESS_REGION || 'us-central1', timeoutSeconds: 300, memory: '512MiB', invoker: 'public'}, createExplorerStorageAdmin({db: getFirestore(), bucket: getStorage().bucket(), HttpsError, ownerUid: () => readOnlyOwnerUid.value().trim()}));
+exports.manageExplorerStorage = onCall({region: process.env.ELP_PROGRESS_REGION || 'us-central1', timeoutSeconds: 300, memory: '512MiB', invoker: 'public'}, writerMaintenance.callable(createExplorerStorageAdmin({db: getFirestore(), bucket: getStorage().bucket(), HttpsError, ownerUid: () => readOnlyOwnerUid.value().trim()})));
 
 function parse(uid, data) {
   if (!id(uid) || !id(data?.opId) || !data?.payload ||
@@ -322,7 +328,7 @@ exports.syncProgress = onCall({
   region: process.env.ELP_PROGRESS_REGION || 'us-central1',
   timeoutSeconds: 30,
   invoker: 'public',
-}, async (request) => {
+}, writerMaintenance.callable(async (request) => {
   const uid = request.auth?.uid;
   if (!uid) throw new HttpsError('unauthenticated', 'Sign in to sync progress.');
   if (isReadOnlyLogin(request.auth.token)) {
@@ -405,7 +411,7 @@ exports.syncProgress = onCall({
       };
     }
   });
-});
+}));
 
 exports.provisionReadOnlyLogin = onCall({
   region: process.env.ELP_PROGRESS_REGION || 'us-central1',
