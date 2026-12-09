@@ -21,10 +21,18 @@ final class CloudMaterialResultsPage extends ConsumerStatefulWidget {
     required this.criteria,
     required this.sources,
     required this.openPlayer,
-  });
+    this.feedHeader,
+    this.titleQuery = '',
+    this.onClearFilters,
+    this.onBroaden,
+  }) : assert(feedHeader == null || onClearFilters != null);
   final AccountScope scope;
   final CloudMaterialCriteria criteria;
   final Map<String, String> sources;
+  final Widget? feedHeader;
+  final String titleQuery;
+  final VoidCallback? onClearFilters, onBroaden;
+  bool get isFeed => feedHeader != null;
   final void Function(BuildContext, LearningMaterial) openPlayer;
   @override
   ConsumerState<CloudMaterialResultsPage> createState() => _ResultsState();
@@ -39,6 +47,16 @@ class _ResultsState extends ConsumerState<CloudMaterialResultsPage> {
       mounted &&
       sameRetrievalAccount(widget.scope, ref.read(accountScopeProvider)) &&
       !ref.read(localResetGateProvider);
+  @override
+  void didUpdateWidget(covariant CloudMaterialResultsPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.criteria != widget.criteria ||
+        oldWidget.titleQuery != widget.titleQuery) {
+      _selected.clear();
+      _selecting = false;
+    }
+  }
+
   @override
   void dispose() {
     _scroll.dispose();
@@ -88,7 +106,10 @@ class _ResultsState extends ConsumerState<CloudMaterialResultsPage> {
         if (entry.material.ownerId == widget.scope.ownerId)
           entry.material.id: entry.position.positionMs,
     };
-    final matches = results.value ?? const <LearningMaterial>[];
+    final needle = widget.titleQuery.trim().toLowerCase();
+    final matches = (results.value ?? const <LearningMaterial>[])
+        .where((m) => m.title.toLowerCase().contains(needle))
+        .toList();
     bool eligible(LearningMaterial m) =>
         !queued.contains(m.id) &&
         canDownloadCloudMaterial(
@@ -109,6 +130,15 @@ class _ResultsState extends ConsumerState<CloudMaterialResultsPage> {
     final pickable = items.where(eligible).map((m) => m.id).toSet();
     final chosen = _selected.intersection(pickable);
     final hasResults = results.hasValue;
+    final downloadableFilter = FilterChip(
+      label: const Text('可離線下載'),
+      selected: _onlyDownloadable,
+      onSelected: (value) => setState(() {
+        _onlyDownloadable = value;
+        _selected.clear();
+      }),
+    );
+
     return Scaffold(
       appBar: AppBar(
         title: const Text('雲端教材'),
@@ -144,17 +174,38 @@ class _ResultsState extends ConsumerState<CloudMaterialResultsPage> {
           child: CustomScrollView(
             controller: _scroll,
             slivers: [
+              if (widget.feedHeader case final header?)
+                SliverToBoxAdapter(child: header),
               SliverToBoxAdapter(
-                child: EditorialPageHeading(
-                  eyebrow: 'AVAILABLE MATERIALS',
-                  title: hasResults
-                      ? '找到 ${matches.length} 部教材'
-                      : results.hasError
-                      ? '無法讀取教材索引'
-                      : '讀取教材索引中',
-                  subtitle:
-                      '${widget.criteria.channelIds.map((id) => widget.sources[id] ?? id).join('、')} · ${cloudCriteriaLabel(widget.criteria)}',
-                ),
+                child: widget.isFeed
+                    ? Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+                        child: Wrap(
+                          spacing: 12,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            Text(
+                              hasResults
+                                  ? '找到 ${matches.length} 部教材'
+                                  : results.hasError
+                                  ? '無法讀取教材索引'
+                                  : '讀取教材索引中',
+                              style: Theme.of(context).textTheme.titleMedium,
+                            ),
+                            if (hasResults) downloadableFilter,
+                          ],
+                        ),
+                      )
+                    : EditorialPageHeading(
+                        eyebrow: 'AVAILABLE MATERIALS',
+                        title: hasResults
+                            ? '找到 ${matches.length} 部教材'
+                            : results.hasError
+                            ? '無法讀取教材索引'
+                            : '讀取教材索引中',
+                        subtitle:
+                            '${widget.criteria.channelIds.map((id) => widget.sources[id] ?? id).join('、')} · ${cloudCriteriaLabel(widget.criteria)}',
+                      ),
               ),
               SliverToBoxAdapter(
                 child: Padding(
@@ -170,20 +221,13 @@ class _ResultsState extends ConsumerState<CloudMaterialResultsPage> {
                     runSpacing: 4,
                     crossAxisAlignment: WrapCrossAlignment.center,
                     children: [
-                      TextButton.icon(
-                        onPressed: () => Navigator.pop(context),
-                        icon: const Icon(Icons.tune, size: 18),
-                        label: const Text('修改條件'),
-                      ),
-                      if (hasResults)
-                        FilterChip(
-                          label: const Text('可離線下載'),
-                          selected: _onlyDownloadable,
-                          onSelected: (v) => setState(() {
-                            _onlyDownloadable = v;
-                            _selected.clear();
-                          }),
+                      if (!widget.isFeed)
+                        TextButton.icon(
+                          onPressed: () => Navigator.pop(context),
+                          icon: const Icon(Icons.tune, size: 18),
+                          label: const Text('修改條件'),
                         ),
+                      if (hasResults && !widget.isFeed) downloadableFilter,
                       if (offline.isLoading &&
                           matches.any((m) => m.hasOfflineAudio))
                         const Text('正在檢查已快取教材'),
@@ -215,13 +259,18 @@ class _ResultsState extends ConsumerState<CloudMaterialResultsPage> {
                         sync.catalogVerifiedAt != null &&
                         sync.catalogRefreshIssue == null,
                     onRetry: () => ref.invalidate(libraryViewModelProvider),
-                    onModify: () => Navigator.pop(context),
+                    onModify: widget.isFeed
+                        ? widget.onClearFilters!
+                        : () => Navigator.pop(context),
+                    modifyLabel: widget.isFeed ? '清除來源與搜尋' : '調整日期或來源',
                     onBroaden:
                         widget.criteria.startDay == widget.criteria.endDay
-                        ? () => Navigator.pop(
-                            context,
-                            CloudMaterialPeriod.sevenDays,
-                          )
+                        ? (widget.isFeed
+                              ? widget.onBroaden
+                              : () => Navigator.pop(
+                                  context,
+                                  CloudMaterialPeriod.sevenDays,
+                                ))
                         : null,
                     onRefresh: sync.syncing || sync.busy
                         ? null
@@ -346,9 +395,11 @@ final class _EmptyResults extends StatelessWidget {
     required this.onModify,
     this.onBroaden,
     this.onRefresh,
+    this.modifyLabel = '調整日期或來源',
   });
   final bool loading, error, filtered, verified;
   final VoidCallback onRetry, onModify;
+  final String modifyLabel;
   final VoidCallback? onRefresh, onBroaden;
   @override
   Widget build(BuildContext context) => Padding(
@@ -395,7 +446,7 @@ final class _EmptyResults extends StatelessWidget {
               alignment: WrapAlignment.center,
               spacing: 8,
               children: [
-                TextButton(onPressed: onModify, child: const Text('調整日期或來源')),
+                TextButton(onPressed: onModify, child: Text(modifyLabel)),
                 TextButton(onPressed: onRefresh, child: const Text('重新整理')),
               ],
             ),

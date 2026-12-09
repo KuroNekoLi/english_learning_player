@@ -32,7 +32,65 @@ typedef WordBankContextChange = ({
 final class WordBankRepository {
   const WordBankRepository(this._database, {this.ownerId = 'local-default'});
 
-  static String contextIdForPayload(String payload) => _contextId(payload);
+  static String contextIdForPayload(String payload, {String? word}) =>
+      _contextId(payload, word: word);
+
+  static bool validContextId(String word, String payload, String id) =>
+      id.isNotEmpty &&
+      (_contextId(payload, word: word) == id || _contextId(payload) == id);
+
+  /// Migrate only the exact pending legacy row, before retrying publication.
+  /// Existing acknowledged rows and other words/accounts remain untouched.
+  Future<bool> rekeyPendingContext(WordBankContextChange change) =>
+      _database.transaction(() async {
+        final next = _contextId(change.payload, word: change.word);
+        if (next.isEmpty ||
+            next == change.contextId ||
+            _contextId(change.payload) != change.contextId) {
+          return false;
+        }
+        final old = await _database
+            .customSelect(
+              'SELECT created_at_ms FROM dictionary_word_contexts WHERE owner_id=? AND word=? AND context_id=? AND pending=1 AND payload_json=?',
+              variables: [
+                Variable.withString(ownerId),
+                Variable.withString(change.word),
+                Variable.withString(change.contextId),
+                Variable.withString(change.payload),
+              ],
+            )
+            .getSingleOrNull();
+        if (old == null) return false;
+        final existing = await _database
+            .customSelect(
+              'SELECT payload_json FROM dictionary_word_contexts WHERE owner_id=? AND word=? AND context_id=?',
+              variables: [
+                Variable.withString(ownerId),
+                Variable.withString(change.word),
+                Variable.withString(next),
+              ],
+            )
+            .getSingleOrNull();
+        if (existing != null &&
+            existing.read<String>('payload_json') != change.payload) {
+          return false;
+        }
+        await _database.customStatement(
+          'INSERT OR IGNORE INTO dictionary_word_contexts (owner_id,word,context_id,payload_json,pending,created_at_ms) VALUES (?,?,?,?,1,?)',
+          [
+            ownerId,
+            change.word,
+            next,
+            change.payload,
+            old.read<int>('created_at_ms'),
+          ],
+        );
+        await _database.customStatement(
+          'DELETE FROM dictionary_word_contexts WHERE owner_id=? AND word=? AND context_id=? AND pending=1 AND payload_json=?',
+          [ownerId, change.word, change.contextId, change.payload],
+        );
+        return true;
+      });
 
   final LocalDatabase _database;
   final String ownerId;
@@ -287,7 +345,7 @@ final class WordBankRepository {
         var updated = false;
         for (final change in changes) {
           if (normalizeDictionaryWord(change.word) != change.word ||
-              _contextId(change.payload) != change.contextId) {
+              !validContextId(change.word, change.payload, change.contextId)) {
             continue;
           }
           final inserted = await _database.customUpdate(
@@ -461,11 +519,12 @@ final class WordBankRepository {
     final row = await _database
         .customSelect(
           '''SELECT 1 AS found FROM dictionary_word_contexts
-             WHERE owner_id = ? AND word = ? AND context_id = ?''',
+             WHERE owner_id = ? AND word = ? AND context_id IN (?, ?) LIMIT 1''',
           variables: [
             Variable.withString(ownerId),
             Variable.withString(word),
             Variable.withString(_contextIdFor(context)),
+            Variable.withString(_contextIdFor(context, word: word)),
           ],
         )
         .getSingleOrNull();
@@ -480,6 +539,7 @@ final class WordBankRepository {
     var insertedAny = false;
     for (final context in _uniqueContexts(contexts)) {
       if (!context.isPlayableRange || context.english.trim().isEmpty) continue;
+      if (await _contextExists(word, context)) continue;
       final payload = jsonEncode(context.toJson());
       final inserted = await _database.customInsert(
         '''INSERT OR IGNORE INTO dictionary_word_contexts
@@ -488,7 +548,7 @@ final class WordBankRepository {
         variables: [
           Variable.withString(ownerId),
           Variable.withString(word),
-          Variable.withString(_contextIdFor(context)),
+          Variable.withString(_contextIdFor(context, word: word)),
           Variable.withString(payload),
           Variable.withInt(pending ? 1 : 0),
           Variable.withInt(DateTime.now().millisecondsSinceEpoch),
@@ -661,14 +721,21 @@ String _payload(Word word, OriginalWordContext? legacyContext) => jsonEncode({
   if (legacyContext != null) 'original_context': legacyContext.toJson(),
 });
 
-String _contextId(String payload) {
+String _contextId(String payload, {String? word}) {
   final context = OriginalWordContext.tryParse(jsonDecode(payload));
   if (context == null) return '';
-  return _contextIdFor(context);
+  return _contextIdFor(context, word: word);
 }
 
-String _contextIdFor(OriginalWordContext context) =>
-    sha256.convert(utf8.encode(context.dedupeKey)).toString();
+String _contextIdFor(OriginalWordContext context, {String? word}) => sha256
+    .convert(
+      utf8.encode(
+        word == null
+            ? context.dedupeKey
+            : 'word-context-v2\u0000${normalizeDictionaryWord(word)}\u0000${context.dedupeKey}',
+      ),
+    )
+    .toString();
 
 List<OriginalWordContext> _uniqueContexts(
   Iterable<OriginalWordContext> contexts,

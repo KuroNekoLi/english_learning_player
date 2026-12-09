@@ -1,4 +1,7 @@
 import 'package:english_learning_player/core/audio/audio_engine.dart';
+import 'package:english_learning_player/core/db/account_scope.dart';
+import 'package:english_learning_player/core/db/account_database_providers.dart';
+import 'package:english_learning_player/features/player/player_page.dart';
 import 'package:english_learning_player/core/audio/audio_engine_provider.dart';
 import 'package:english_learning_player/core/audio/audio_media_session_provider.dart';
 import 'package:english_learning_player/features/bookmarks/bookmark_dependencies.dart';
@@ -46,6 +49,7 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
+          accountScopeProvider.overrideWithValue(AccountScope('owner-1')),
           audioEngineProvider.overrideWithValue(audio),
           progressRepositoryProvider.overrideWith((ref) async => progress),
           libraryViewModelProvider.overrideWith((ref) async => [material]),
@@ -75,6 +79,26 @@ void main() {
 
     expect(audio.snapshot.positionMs, 42000);
     expect(audio.playCalls, 1);
+    audio.advanceTo(44000);
+    await tester.pumpAndSettle();
+    final seeks = audio.seekCalls;
+    await tester.tap(find.byTooltip('收合播放器'));
+    await tester.pumpAndSettle();
+    expect(find.byType(PlayerPage), findsNothing);
+    expect(audio.snapshot.playing, isTrue);
+    expect(find.text('繼續播放 · 00:44'), findsOneWidget);
+    await tester.tap(find.text('Resume lesson'));
+    await tester.pumpAndSettle();
+    expect(find.byType(PlayerPage), findsOneWidget);
+    expect(audio.snapshot.positionMs, 44000);
+    expect(audio.snapshot.playing, isTrue);
+    expect(audio.playCalls, 1);
+    expect(audio.seekCalls, seeks);
+    await tester.tap(find.byTooltip('收合播放器'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('暫停'));
+    await tester.pumpAndSettle();
+    expect(audio.snapshot.playing, isFalse);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 }

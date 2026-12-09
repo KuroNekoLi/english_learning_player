@@ -48,7 +48,7 @@ function applyCatalogMutation(snapshot, mutation, sequence) {
       const previous = index < 0 ? null : next.materials[index];
       const item = {
         id,
-        displayName: entity.title,
+        displayName: previous?.libraryFields?.materialTitle ? previous.displayName : entity.title,
         sourceFileName: entity.sourceFileName ?? previous?.sourceFileName ?? null,
         assetId: entity.audioAssetId,
         sha256: entity.assetSha256,
@@ -198,6 +198,35 @@ function removeTombstone(snapshot, scope, id) {
   snapshot.tombstones = snapshot.tombstones.filter((entry) => entry.scope !== scope || entry.id !== id);
 }
 
+// Canonical publisher writes these fixed document IDs. Read them inside the
+// same transaction as the snapshot so parent/child trigger order is irrelevant.
+async function materialHydration(tx, db, uid, materialId) {
+  const root = 'users/' + uid;
+  const materialPath = root + '/materials/' + materialId;
+  const specs = [
+    ['library', 'materialTitle_' + materialId, root + '/libraryChanges/materialTitle_' + materialId],
+    ['library', 'materialFolders_' + materialId, root + '/libraryChanges/materialFolders_' + materialId],
+    ['subtitles', materialId + ':en', materialPath + '/subtitleTracks/en'],
+    ['subtitles', materialId + ':zh', materialPath + '/subtitleTracks/zh'],
+    ['learning', materialId + ':current', materialPath + '/learningDocuments/current'],
+    ['library', 'materialDeleted_' + materialId, root + '/libraryChanges/materialDeleted_' + materialId],
+  ];
+  const docs = await Promise.all(specs.map(([, , path]) => tx.get(db.doc(path))));
+  return specs.flatMap(([scope, id], index) => docs[index].exists
+    ? [{ scope, id, operation: 'upsert', entity: docs[index].data() }] : []);
+}
+
+function dependentMaterialId(mutation) {
+  if (mutation.scope === 'subtitles' || mutation.scope === 'learning') {
+    return mutation.entity?.materialId ?? mutation.id.split(':')[0];
+  }
+  if (mutation.scope === 'library' &&
+      ['materialTitle', 'materialFolders'].includes(mutation.entity?.field)) {
+    return mutation.entity.entityId;
+  }
+  return null;
+}
+
 function createCatalogProjector({ db, FieldValue }) {
   return async function project(event, mutation, sourceRef) {
     const uid = event.params?.uid;
@@ -231,24 +260,54 @@ function createCatalogProjector({ db, FieldValue }) {
           entity: sourceDoc.exists ? sourceDoc.data() : mutation.entity,
         }
         : mutation;
-      const sequence = state.catalogRevision + 1;
-      const next = applyCatalogMutation(current, effectiveMutation, sequence);
+      let mutations = [effectiveMutation];
+      // Keep the existing V2 journal wire format: one mutation per contiguous
+      // sequence, all committed together with snapshot/state/receipt.
+      if (sourceRef && effectiveMutation.scope === 'materials' &&
+          effectiveMutation.operation === 'upsert' &&
+          effectiveMutation.entity.status === 'cloudReady') {
+        mutations.push(...await materialHydration(tx, db, uid, effectiveMutation.id));
+      } else if (sourceRef && effectiveMutation.operation === 'upsert') {
+        const parentId = dependentMaterialId(effectiveMutation);
+        if (parentId && !current.materials.some(item => item.id === parentId)) {
+          const parent = await tx.get(db.doc('users/' + uid + '/materials/' + parentId));
+          if (parent.exists && parent.data().status === 'cloudReady') {
+            const hydration = await materialHydration(tx, db, uid, parentId);
+            mutations = [{ scope: 'materials', id: parentId, operation: 'upsert', entity: parent.data() },
+              ...hydration.filter(item => item.scope !== effectiveMutation.scope || item.id !== effectiveMutation.id),
+              effectiveMutation];
+            // Deletion wins over late child triggers; never resurrect a tombstoned material.
+            const deletion = mutations.findIndex(item => item.entity?.field === 'materialDeleted');
+            if (deletion >= 0) mutations.push(...mutations.splice(deletion, 1));
+          }
+        }
+      }
+      // LibraryChange document IDs include the field prefix, but the V2
+      // client wire contract uses the actual entity ID (as Explorer does).
+      mutations = mutations.map(item => item.scope === 'library'
+        ? { ...item, id: item.entity.entityId } : item);
+      let sequence = state.catalogRevision;
+      let next = current;
+      for (const item of mutations) next = applyCatalogMutation(next, item, ++sequence);
       const path = ['users', uid, 'snapshots', 'catalog'];
       assertSnapshotFitsFirestore(path, next);
-      const eventId = `e${String(sequence).padStart(16, '0')}`;
-      const journalRef = db.doc(`users/${uid}/syncV2/catalogEvents/items/${eventId}`);
       tx.set(snapshotRef, next);
       tx.set(stateRef, { ...state, catalogRevision: sequence, updatedAt: FieldValue.serverTimestamp() });
-      tx.create(journalRef, {
-        protocolVersion: 2,
-        epoch: current.epoch,
-        sequence,
-        entityScope: effectiveMutation.scope,
-        entityId: effectiveMutation.id,
-        operation: effectiveMutation.operation,
-        payload: effectiveMutation,
-        createdAt: FieldValue.serverTimestamp(),
-      });
+      for (const [index, item] of mutations.entries()) {
+        const eventSequence = state.catalogRevision + index + 1;
+        const eventId = 'e' + String(eventSequence).padStart(16, '0');
+        const journalRef = db.doc('users/' + uid + '/syncV2/catalogEvents/items/' + eventId);
+        tx.create(journalRef, {
+          protocolVersion: 2,
+          epoch: current.epoch,
+          sequence: eventSequence,
+          entityScope: item.scope,
+          entityId: item.id,
+          operation: item.operation,
+          payload: item,
+          createdAt: FieldValue.serverTimestamp(),
+        });
+      }
       tx.create(receiptRef, { sequence, eventId: event.id });
       return sequence;
     }, { maxAttempts: 20 });

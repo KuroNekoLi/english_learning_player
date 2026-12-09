@@ -6,6 +6,7 @@ import 'package:web/web.dart' as web;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'app/web_library_page.dart';
+import 'app/adaptive_app_shell.dart';
 import 'core/audio/audio_engine_provider.dart';
 import 'core/design_system/editorial_theme.dart';
 import 'core/design_system/editorial_font_licenses.dart';
@@ -90,7 +91,11 @@ final class EnglishLearningWebApp extends ConsumerWidget {
           ref.watch(themePreferenceProvider).asData?.value ?? ThemeMode.system,
       home: SyncLanding(
         uid: uid,
-        library: const WebLibraryPage(),
+        library: AdaptiveAppShell(
+          library: const WebLibraryPage(embedded: true),
+          settings: const WebAccountPage(),
+          signedIn: uid != null,
+        ),
         accountPage: const WebAccountPage(),
       ),
     );

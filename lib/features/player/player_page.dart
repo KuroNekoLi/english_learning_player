@@ -57,6 +57,9 @@ final class _PlayerPageState extends ConsumerState<PlayerPage>
   bool _contextualOpen = false;
   late final SubtitleFollowController _followController;
   bool _immersive = false;
+  bool _focusedReading = false;
+  bool _splitWorkspace = false;
+  int _splitTab = 1;
   int _noteRevision = 0;
   int _transcriptRevision = 0;
   String? _initialCueId;
@@ -70,6 +73,7 @@ final class _PlayerPageState extends ConsumerState<PlayerPage>
     String? documentId,
   }) {
     if (_tab == tab && highlight == null) return;
+    if (tab != 0) _splitWorkspace = false;
     _followController.setSuspended(
       FollowSuspensionReason.learningTab,
       tab != 0,
@@ -128,7 +132,6 @@ final class _PlayerPageState extends ConsumerState<PlayerPage>
     if (state == AppLifecycleState.inactive ||
         state == AppLifecycleState.paused ||
         state == AppLifecycleState.detached) {
-      unawaited(ref.read(playerViewModelProvider.notifier).onLifecycleExit());
       _followController.setPlaying(false);
     }
   }
@@ -144,7 +147,9 @@ final class _PlayerPageState extends ConsumerState<PlayerPage>
   Widget build(BuildContext context) {
     final currentState = ref.watch(playerViewModelProvider);
     final scope = ref.watch(accountScopeProvider);
-    if (scope.ownerId != _routeOwner || scope.cloudUid != _routeCloudUid) {
+    if (scope.ownerId != _routeOwner ||
+        scope.cloudUid != _routeCloudUid ||
+        ref.watch(localResetGateProvider)) {
       return Scaffold(
         appBar: AppBar(title: const Text('教材已關閉')),
         body: const Center(
@@ -211,9 +216,51 @@ final class _PlayerPageState extends ConsumerState<PlayerPage>
         autofocus: true,
         child: Scaffold(
           appBar: AppBar(
+            leading: Navigator.of(context).canPop()
+                ? IconButton(
+                    tooltip: '收合播放器',
+                    onPressed: () => Navigator.of(context).maybePop(),
+                    icon: const Icon(Icons.keyboard_arrow_down),
+                  )
+                : null,
             toolbarHeight: ReadingWorkspaceSpacing.headerHeight,
             titleSpacing: EditorialSpacing.xs,
             actions: [
+              if (MediaQuery.sizeOf(context).width >= EditorialSize.expanded &&
+                  !_immersive) ...[
+                IconButton(
+                  tooltip: _focusedReading ? '寬版閱讀' : '專注閱讀',
+                  onPressed: () => setState(() {
+                    _focusedReading = !_focusedReading;
+                    if (_focusedReading) _splitWorkspace = false;
+                  }),
+                  icon: Icon(
+                    _focusedReading ? Icons.fullscreen : Icons.fullscreen_exit,
+                  ),
+                ),
+                if (MediaQuery.sizeOf(context).width >=
+                        EditorialSize.readerMax &&
+                    canStudy)
+                  IconButton(
+                    tooltip: _splitWorkspace && _tab == 0 ? '單欄學習' : '雙欄學習',
+                    onPressed: () {
+                      if (_splitWorkspace && _tab == 0) {
+                        setState(() => _splitWorkspace = false);
+                      } else {
+                        _selectTab(0);
+                        setState(() {
+                          _focusedReading = false;
+                          _splitWorkspace = true;
+                        });
+                      }
+                    },
+                    icon: Icon(
+                      _splitWorkspace && _tab == 0
+                          ? Icons.view_agenda_outlined
+                          : Icons.view_week_outlined,
+                    ),
+                  ),
+              ],
               if (_immersive)
                 IconButton(
                   tooltip: '退出沉浸閱讀',
@@ -374,6 +421,16 @@ final class _PlayerPageState extends ConsumerState<PlayerPage>
         scope.ownerId == widget.material.ownerId &&
         canBrowseLearningNotes(state, widget.material.id);
     final activeTab = canStudy ? _tab : 0;
+    final width = MediaQuery.sizeOf(context).width;
+    final desktop = width >= EditorialSize.expanded;
+    final split =
+        _splitWorkspace &&
+        width >= EditorialSize.readerMax &&
+        canStudy &&
+        activeTab == 0 &&
+        !_immersive;
+    final contentWidth = desktop ? double.infinity : EditorialSize.readerMax;
+
     final english = state.englishTrack;
     final chinese = state.subtitleTracks
         .where(
@@ -393,15 +450,79 @@ final class _PlayerPageState extends ConsumerState<PlayerPage>
             chinese: chinese,
           )
         : null;
+    Widget notesPanel(int notesTab, bool followCurrent) => Column(
+      children: [
+        if (!state.isReady)
+          const _WorkspaceStatusStrip(
+            label: '目前可閱讀教材，原音控制尚未就緒',
+            loading: false,
+          ),
+        if (state.learningSyncing)
+          const _WorkspaceStatusStrip(label: '正在同步學習教材…'),
+        if (state.learningSyncFailed)
+          _WorkspaceStatusStrip(
+            label: '教材同步暫時失敗，顯示可用的本機教材',
+            loading: false,
+            onRetry: () => unawaited(viewModel.retryLearning()),
+          ),
+        Expanded(
+          child: LearningNotesPage(
+            key: ValueKey(
+              'embedded-notes-${scope.ownerId}-${scope.cloudUid}-${widget.material.id}-$_noteRevision-$notesTab-$followCurrent',
+            ),
+            request: (
+              ownerId: scope.ownerId,
+              cloudUid: scope.cloudUid,
+              materialId: widget.material.id,
+              materialTitle: widget.material.title,
+              documentId: null,
+            ),
+            embedded: true,
+            initialFollowCurrentCue: followCurrent,
+            guardPlayer: true,
+            categories: notesTab == 1
+                ? const [
+                    LearningNotesCategory.vocabulary,
+                    LearningNotesCategory.expression,
+                  ]
+                : const [
+                    LearningNotesCategory.grammar,
+                    LearningNotesCategory.sentenceAnalysis,
+                  ],
+            initialCategory: notesTab == 1
+                ? (_highlight?.kind == LearningItemKind.expression
+                      ? LearningNotesCategory.expression
+                      : LearningNotesCategory.vocabulary)
+                : (_highlight?.kind == LearningItemKind.sentenceAnalysis
+                      ? LearningNotesCategory.sentenceAnalysis
+                      : LearningNotesCategory.grammar),
+            initialCueId: _initialCueId,
+            initialItemId: _highlight?.itemId,
+            initialOccurrenceIndex: _highlight?.occurrenceIndex,
+            initialDocumentId: _documentId,
+            onLocated: () {
+              _transcriptRevision++;
+              if (followCurrent) {
+                setState(() {});
+                _followController.onExplicitPlaybackJump();
+              } else {
+                _selectTab(0);
+              }
+            },
+          ),
+        ),
+      ],
+    );
     return SafeArea(
       child: Center(
         child: ConstrainedBox(
-          constraints: BoxConstraints(maxWidth: EditorialSize.readerMax),
+          constraints: BoxConstraints(maxWidth: contentWidth),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               if (!_immersive || activeTab != 0)
-                Center(
+                Align(
+                  alignment: desktop ? Alignment.centerLeft : Alignment.center,
                   child: ConstrainedBox(
                     constraints: const BoxConstraints(maxWidth: 480),
                     child: LayoutBuilder(
@@ -590,209 +711,216 @@ final class _PlayerPageState extends ConsumerState<PlayerPage>
                   ),
                 ),
               Expanded(
-                child: IndexedStack(
-                  index: activeTab == 0 ? 0 : 1,
-                  sizing: StackFit.expand,
-                  children: [
-                    Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        if (state.timeline != null && state.isLoading)
-                          const _WorkspaceStatusStrip(label: '字幕已就緒 · 正在準備音訊'),
-                        Expanded(
-                          child: state.timeline == null
-                              ? (state.subtitlesPending
-                                    ? _SubtitlePreparationPanel(
-                                        phase: state.subtitlePhase,
-                                        audioReady: state.isReady,
-                                      )
-                                    : state.subtitlePhase ==
-                                          SubtitleLoadPhase.failed
-                                    ? _SubtitlePreparationPanel(
-                                        phase: state.subtitlePhase,
-                                        audioReady: state.isReady,
-                                        onRetry: () => unawaited(
-                                          viewModel.retrySubtitles(),
-                                        ),
-                                      )
-                                    : SubtitleEmptyState(
-                                        onImport: state.isReady
-                                            ? () => _showSubtitleSettings(
-                                                context,
-                                                viewModel,
-                                              )
-                                            : null,
-                                      ))
-                              : Center(
-                                  child: ConstrainedBox(
-                                    constraints: BoxConstraints(
-                                      maxWidth: style.readingWidth,
-                                    ),
-                                    child: Consumer(
-                                      builder: (context, ref, _) {
-                                        final asyncIndex = indexRequest == null
-                                            ? null
-                                            : ref.watch(
-                                                learningPlaybackIndexProvider(
-                                                  indexRequest,
-                                                ),
-                                              );
-                                        // Riverpod keeps the previous value while the
-                                        // provider refreshes. Keep rendering those
-                                        // highlights until the replacement index lands.
-                                        final index = asyncIndex?.value;
-                                        return SubtitleTranscript(
-                                          key: ValueKey(
-                                            '${widget.material.id}:${state.englishTrack!.id}:${state.englishTrack!.revision}:${state.subtitleTracks.length}:$_transcriptRevision',
-                                          ),
-                                          timeline: state.timeline!,
-                                          style: style,
-                                          savedWords: savedWords,
-                                          learningIndex: index,
-                                          transportReady:
-                                              state.isReady &&
-                                              state.learning != null,
-                                          followSuspended:
-                                              _contextualOpen || activeTab != 0,
-                                          followController: _followController,
-                                          onLearningTap:
-                                              index == null ||
-                                                  indexRequest == null
-                                              ? null
-                                              : (cueId, highlight) {
-                                                  final lineIndex = state
-                                                      .timeline!
-                                                      .indexOf(cueId);
-                                                  if (lineIndex == null) return;
-                                                  final text = state
-                                                      .timeline!
-                                                      .lines[lineIndex]
-                                                      .english
-                                                      .replaceAll(
-                                                        RegExp(r'\s+'),
-                                                        ' ',
-                                                      )
-                                                      .trim();
-                                                  final items = index
-                                                      .itemsForCue(cueId, text);
-                                                  unawaited(
-                                                    _openContextual(
-                                                      indexRequest,
-                                                      index,
-                                                      cueId,
-                                                      items,
-                                                      selected: highlight,
-                                                    ),
-                                                  );
-                                                },
-                                          onLearningCueTap:
-                                              index == null ||
-                                                  indexRequest == null
-                                              ? null
-                                              : (cueId, items) => unawaited(
-                                                  _openContextual(
-                                                    indexRequest,
-                                                    index,
-                                                    cueId,
-                                                    items,
-                                                  ),
-                                                ),
-                                          materialId: widget.material.id,
-                                          materialTitle: widget.material.title,
-                                          visibility:
-                                              state
-                                                  .learning
-                                                  ?.subtitleVisibility ??
-                                              state.normalVisibility,
-                                          intensive:
-                                              state.learning?.mode ==
-                                              LearningMode.intensive,
-                                          activeCueId:
-                                              state.learning?.currentCue?.id,
-                                          playing:
-                                              state.playback?.playing == true,
-                                          isCurrentCueBookmarked:
-                                              state.isCurrentCueBookmarked,
-                                          onPlayCue: viewModel.playCue,
-                                          onTogglePlayback:
-                                              viewModel.togglePlayback,
-                                          bookmarkReady:
-                                              state.bookmarkPhase !=
-                                              BookmarkLoadPhase.loading,
-                                          onBookmark: viewModel.toggleBookmark,
-                                        );
-                                      },
-                                    ),
+                child: Padding(
+                  padding: EdgeInsets.symmetric(
+                    horizontal: desktop ? EditorialSpacing.lg : 0,
+                  ),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Expanded(
+                        flex: 7,
+                        child: IndexedStack(
+                          index: activeTab == 0 ? 0 : 1,
+                          sizing: StackFit.expand,
+                          children: [
+                            Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                if (state.timeline != null && state.isLoading)
+                                  const _WorkspaceStatusStrip(
+                                    label: '字幕已就緒 · 正在準備音訊',
                                   ),
+                                Expanded(
+                                  child: state.timeline == null
+                                      ? (state.subtitlesPending
+                                            ? _SubtitlePreparationPanel(
+                                                phase: state.subtitlePhase,
+                                                audioReady: state.isReady,
+                                              )
+                                            : state.subtitlePhase ==
+                                                  SubtitleLoadPhase.failed
+                                            ? _SubtitlePreparationPanel(
+                                                phase: state.subtitlePhase,
+                                                audioReady: state.isReady,
+                                                onRetry: () => unawaited(
+                                                  viewModel.retrySubtitles(),
+                                                ),
+                                              )
+                                            : SubtitleEmptyState(
+                                                onImport: state.isReady
+                                                    ? () =>
+                                                          _showSubtitleSettings(
+                                                            context,
+                                                            viewModel,
+                                                          )
+                                                    : null,
+                                              ))
+                                      : Center(
+                                          child: ConstrainedBox(
+                                            constraints: BoxConstraints(
+                                              maxWidth:
+                                                  desktop && !_focusedReading
+                                                  ? double.infinity
+                                                  : style.readingWidth,
+                                            ),
+                                            child: Consumer(
+                                              builder: (context, ref, _) {
+                                                final asyncIndex =
+                                                    indexRequest == null
+                                                    ? null
+                                                    : ref.watch(
+                                                        learningPlaybackIndexProvider(
+                                                          indexRequest,
+                                                        ),
+                                                      );
+                                                // Riverpod keeps the previous value while the
+                                                // provider refreshes. Keep rendering those
+                                                // highlights until the replacement index lands.
+                                                final index = asyncIndex?.value;
+                                                return SubtitleTranscript(
+                                                  key: ValueKey(
+                                                    '${widget.material.id}:${state.englishTrack!.id}:${state.englishTrack!.revision}:${state.subtitleTracks.length}:$_transcriptRevision',
+                                                  ),
+                                                  timeline: state.timeline!,
+                                                  style: style,
+                                                  savedWords: savedWords,
+                                                  learningIndex: index,
+                                                  transportReady:
+                                                      state.isReady &&
+                                                      state.learning != null,
+                                                  followSuspended:
+                                                      _contextualOpen ||
+                                                      activeTab != 0,
+                                                  followController:
+                                                      _followController,
+                                                  onLearningTap:
+                                                      index == null ||
+                                                          indexRequest == null
+                                                      ? null
+                                                      : (cueId, highlight) {
+                                                          final lineIndex =
+                                                              state.timeline!
+                                                                  .indexOf(
+                                                                    cueId,
+                                                                  );
+                                                          if (lineIndex ==
+                                                              null) {
+                                                            return;
+                                                          }
+                                                          final text = state
+                                                              .timeline!
+                                                              .lines[lineIndex]
+                                                              .english
+                                                              .replaceAll(
+                                                                RegExp(r'\s+'),
+                                                                ' ',
+                                                              )
+                                                              .trim();
+                                                          final items = index
+                                                              .itemsForCue(
+                                                                cueId,
+                                                                text,
+                                                              );
+                                                          unawaited(
+                                                            _openContextual(
+                                                              indexRequest,
+                                                              index,
+                                                              cueId,
+                                                              items,
+                                                              selected:
+                                                                  highlight,
+                                                            ),
+                                                          );
+                                                        },
+                                                  onLearningCueTap:
+                                                      index == null ||
+                                                          indexRequest == null
+                                                      ? null
+                                                      : (cueId, items) =>
+                                                            unawaited(
+                                                              _openContextual(
+                                                                indexRequest,
+                                                                index,
+                                                                cueId,
+                                                                items,
+                                                              ),
+                                                            ),
+                                                  materialId:
+                                                      widget.material.id,
+                                                  materialTitle:
+                                                      widget.material.title,
+                                                  visibility:
+                                                      state
+                                                          .learning
+                                                          ?.subtitleVisibility ??
+                                                      state.normalVisibility,
+                                                  intensive:
+                                                      state.learning?.mode ==
+                                                      LearningMode.intensive,
+                                                  activeCueId: state
+                                                      .learning
+                                                      ?.currentCue
+                                                      ?.id,
+                                                  playing:
+                                                      state.playback?.playing ==
+                                                      true,
+                                                  isCurrentCueBookmarked: state
+                                                      .isCurrentCueBookmarked,
+                                                  onPlayCue: viewModel.playCue,
+                                                  onTogglePlayback:
+                                                      viewModel.togglePlayback,
+                                                  bookmarkReady:
+                                                      state.bookmarkPhase !=
+                                                      BookmarkLoadPhase.loading,
+                                                  onBookmark:
+                                                      viewModel.toggleBookmark,
+                                                );
+                                              },
+                                            ),
+                                          ),
+                                        ),
                                 ),
+                              ],
+                            ),
+                            if (activeTab != 0)
+                              notesPanel(activeTab, false)
+                            else
+                              const SizedBox.shrink(),
+                          ],
+                        ),
+                      ),
+                      if (split) ...[
+                        const SizedBox(width: EditorialSpacing.md),
+                        const VerticalDivider(width: 1),
+                        const SizedBox(width: EditorialSpacing.md),
+                        Expanded(
+                          flex: 3,
+                          child: Column(
+                            key: const ValueKey('workspaceSplitPanel'),
+                            children: [
+                              Wrap(
+                                spacing: EditorialSpacing.sm,
+                                children: [
+                                  for (final (id, label) in [
+                                    (1, '本句單字片語'),
+                                    (2, '本句文法解析'),
+                                  ])
+                                    ChoiceChip(
+                                      label: Text(label),
+                                      selected: _splitTab == id,
+                                      onSelected: (_) =>
+                                          setState(() => _splitTab = id),
+                                    ),
+                                ],
+                              ),
+                              Expanded(child: notesPanel(_splitTab, true)),
+                            ],
+                          ),
                         ),
                       ],
-                    ),
-                    if (activeTab != 0)
-                      Column(
-                        children: [
-                          if (!state.isReady)
-                            const _WorkspaceStatusStrip(
-                              label: '目前可閱讀教材，原音控制尚未就緒',
-                              loading: false,
-                            ),
-                          if (state.learningSyncing)
-                            const _WorkspaceStatusStrip(label: '正在同步學習教材…'),
-                          if (state.learningSyncFailed)
-                            _WorkspaceStatusStrip(
-                              label: '教材同步暫時失敗，顯示可用的本機教材',
-                              loading: false,
-                              onRetry: () =>
-                                  unawaited(viewModel.retryLearning()),
-                            ),
-                          Expanded(
-                            child: LearningNotesPage(
-                              key: ValueKey(
-                                'embedded-notes-${scope.ownerId}-${scope.cloudUid}-${widget.material.id}-$_noteRevision',
-                              ),
-                              request: (
-                                ownerId: scope.ownerId,
-                                cloudUid: scope.cloudUid,
-                                materialId: widget.material.id,
-                                materialTitle: widget.material.title,
-                                documentId: null,
-                              ),
-                              embedded: true,
-                              guardPlayer: true,
-                              categories: activeTab == 1
-                                  ? const [
-                                      LearningNotesCategory.vocabulary,
-                                      LearningNotesCategory.expression,
-                                    ]
-                                  : const [
-                                      LearningNotesCategory.grammar,
-                                      LearningNotesCategory.sentenceAnalysis,
-                                    ],
-                              initialCategory: activeTab == 1
-                                  ? (_highlight?.kind ==
-                                            LearningItemKind.expression
-                                        ? LearningNotesCategory.expression
-                                        : LearningNotesCategory.vocabulary)
-                                  : (_highlight?.kind ==
-                                            LearningItemKind.sentenceAnalysis
-                                        ? LearningNotesCategory.sentenceAnalysis
-                                        : LearningNotesCategory.grammar),
-                              initialCueId: _initialCueId,
-                              initialItemId: _highlight?.itemId,
-                              initialOccurrenceIndex:
-                                  _highlight?.occurrenceIndex,
-                              initialDocumentId: _documentId,
-                              onLocated: () {
-                                _transcriptRevision++;
-                                _selectTab(0);
-                              },
-                            ),
-                          ),
-                        ],
-                      )
-                    else
-                      const SizedBox.shrink(),
-                  ],
+                    ],
+                  ),
                 ),
               ),
               if (state.status == PlayerLoadStatus.error)

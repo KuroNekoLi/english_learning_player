@@ -28,6 +28,19 @@ final class CloudMaterialCriteria {
   }
   final Set<String> channelIds;
   final DateTime startDay, endDay;
+  // Stable family keys prevent repeat verification on unrelated UI rebuilds.
+  @override
+  bool operator ==(Object other) =>
+      other is CloudMaterialCriteria &&
+      startDay == other.startDay &&
+      endDay == other.endDay &&
+      channelIds.length == other.channelIds.length &&
+      channelIds.containsAll(other.channelIds);
+
+  @override
+  int get hashCode =>
+      Object.hash(startDay, endDay, Object.hashAllUnordered(channelIds));
+
   static CloudMaterialCriteria relative(
     Set<String> channels,
     CloudMaterialPeriod period,

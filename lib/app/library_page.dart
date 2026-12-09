@@ -30,7 +30,8 @@ import 'cloud_material_retrieval_route.dart';
 import '../features/library/widgets/cloud_material_retrieval_page.dart';
 
 class LibraryPage extends ConsumerStatefulWidget {
-  const LibraryPage({super.key});
+  const LibraryPage({super.key, this.embedded = false});
+  final bool embedded;
 
   @override
   ConsumerState<LibraryPage> createState() => _LibraryPageState();
@@ -200,7 +201,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
               )
             : const Text('教材庫'),
         actions: [
-          const OpenWordBankButton(),
+          if (!widget.embedded) const OpenWordBankButton(),
           IconButton(
             tooltip: '播放紀錄',
             onPressed: () => Navigator.of(context).push(
@@ -238,11 +239,12 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
             gridMode: _gridMode,
             onGridModeChanged: (value) => setState(() => _gridMode = value),
           ),
-          IconButton(
-            tooltip: '設定與來源管理',
-            onPressed: _openSourceManagement,
-            icon: const Icon(Icons.settings_outlined),
-          ),
+          if (!widget.embedded)
+            IconButton(
+              tooltip: '設定與來源管理',
+              onPressed: _openSourceManagement,
+              icon: const Icon(Icons.settings_outlined),
+            ),
         ],
       ),
       body: LayoutBuilder(
@@ -266,10 +268,11 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                         eyebrow: "LISTENING LIBRARY",
                         title: "我的教材",
                       ),
-                      CloudMaterialLibraryEntry(
-                        onOpen: () =>
-                            openCloudMaterialRetrieval(context, account),
-                      ),
+                      if (!widget.embedded)
+                        CloudMaterialLibraryEntry(
+                          onOpen: () =>
+                              openCloudMaterialRetrieval(context, account),
+                        ),
                     ],
                   ),
                   materials: visibleMaterials,
@@ -317,7 +320,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
               ),
             ],
           );
-          if (constraints.maxWidth < 900) return body;
+          if (widget.embedded || constraints.maxWidth < 900) return body;
           return Row(
             children: [
               SizedBox(
@@ -385,7 +388,9 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
           );
         },
       ),
-      bottomNavigationBar: const RecentPlaybackMiniPlayer(),
+      bottomNavigationBar: widget.embedded
+          ? null
+          : const RecentPlaybackMiniPlayer(),
     );
   }
 }

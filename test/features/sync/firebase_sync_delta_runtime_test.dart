@@ -22,6 +22,8 @@ import 'package:english_learning_player/features/progress/data/sqlite_progress_r
 import 'package:english_learning_player/features/progress/services/progress_sync_coordinator.dart';
 import 'package:english_learning_player/features/progress/domain/progress_models.dart';
 import 'package:english_learning_player/features/sync/data/firebase_material_transport.dart';
+import 'package:english_learning_player/features/sync/data/firebase_documents.dart';
+import 'package:english_learning_player/features/sync/data/sync_diagnostics.dart';
 import 'package:english_learning_player/features/sync/data/firebase_subtitle_sync.dart';
 import 'package:english_learning_player/features/sync/data/firebase_sync_state_transport.dart';
 import 'package:english_learning_player/features/sync/data/firebase_sync_v2_catalog_transport.dart';
@@ -166,6 +168,80 @@ void main() {
       expect(http.requests.single.$2.queryParameters['pageSize'], '1');
     },
   );
+
+  test('word context collision repairs exact pending legacy row and resumes after transient failure', () async {
+    final bank = WordBankRepository(database, ownerId: localUid);
+    const context = OriginalWordContext(
+      materialId: 'lesson',
+      materialTitle: 'Lesson',
+      startMs: 100,
+      endMs: 900,
+      english: 'We refine and review.',
+      translations: ['我們精進與複習。'],
+    );
+    final payload = jsonEncode(context.toJson());
+    final legacy = WordBankRepository.contextIdForPayload(payload);
+    final newId = WordBankRepository.contextIdForPayload(
+      payload,
+      word: 'review',
+    );
+    expect(newId, isNot(legacy));
+    expect(
+      newId,
+      isNot(WordBankRepository.contextIdForPayload(payload, word: 'refine')),
+    );
+    final remote = {
+      'schemaVersion': 1,
+      'ownerId': ownerUid,
+      'word': 'refine',
+      'contextId': legacy,
+      'payload': payload,
+    };
+    http.contextRecords[legacy] = remote;
+    await database.customStatement(
+      'INSERT INTO dictionary_word_contexts (owner_id,word,context_id,payload_json,pending,created_at_ms) VALUES (?,?,?,?,?,?)',
+      [localUid, 'review', legacy, payload, 1, 100],
+    );
+    FirebaseWordBankSync sync() => FirebaseWordBankSync(
+      uid: ownerUid,
+      documents: runtime.transport.documents,
+      local: bank,
+      consent: runtime.consent,
+      readOnly: false,
+    );
+    http.failContextWrite = true;
+    await expectLater(
+      sync().run(refresh: false),
+      throwsA(
+        isA<SyncFailure>().having((e) => e.code, 'code', 'firebase_http_503'),
+      ),
+    );
+    expect(http.contextRecords[legacy], remote);
+    expect(http.contextRecords.containsKey(newId), isFalse);
+    expect((await bank.pendingContexts()).single.contextId, newId);
+    expect((await bank.pendingContexts()).single.payload, payload);
+    http.failContextWrite = false;
+    expect(await sync().run(refresh: false), isTrue);
+    expect(await bank.pendingContexts(), isEmpty);
+    expect(http.contextRecords[legacy], remote);
+    expect(http.contextRecords[newId]?['word'], 'review');
+    expect(http.contextRecords[newId]?['payload'], payload);
+    expect(
+      await bank.mergeContexts([
+        (word: 'refine', contextId: legacy, payload: payload),
+        (word: 'review', contextId: newId, payload: payload),
+      ]),
+      isTrue,
+    );
+    expect(
+      (await bank.acknowledgedIdentities()).contexts,
+      containsAll([legacy, newId]),
+    );
+    expect(
+      safeSyncCode('word_context_id_collision'),
+      'word_context_id_collision',
+    );
+  });
 
   test(
     'V2 word bank bootstrap, idle, delta, retry and pending protection',
@@ -979,6 +1055,9 @@ final class _EmptyHttp extends FirebaseHttp {
   Map<String, Object?>? wordBankSnapshotManifest;
   List<Map<String, Object?>> wordBankSnapshotChunks = [];
   bool failWordBankChunk = false;
+  final contextRecords = <String, Map<String, Object?>>{};
+  bool failContextWrite = false;
+
   bool _materialEventReturned = false;
   int requestBytes = 0;
   int responseBytes = 0;
@@ -1071,6 +1150,25 @@ final class _EmptyHttp extends FirebaseHttp {
         return _response(_materialEventPage());
       }
       return _response('[]');
+    }
+    if (uri.path.contains('/wordContexts/')) {
+      final id = uri.pathSegments.last;
+      if (method == 'GET') {
+        final existing = contextRecords[id];
+        return existing == null
+            ? _response('', statusCode: 404)
+            : _response(jsonEncode({'fields': _structuredFields(existing)}));
+      }
+      if (method == 'PATCH') {
+        if (failContextWrite) return _response('', statusCode: 503);
+        if (contextRecords.containsKey(id)) {
+          return _response('', statusCode: 409);
+        }
+        contextRecords[id] = FirebaseDocuments.decodeStructuredFields(
+          jsonDecode(utf8.decode(bytes!))['fields'] as Map<String, dynamic>,
+        );
+        return _response('{}');
+      }
     }
     if (method == 'GET' &&
         uri.path.endsWith('/users/cloud-owner/syncV2/state')) {

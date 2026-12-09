@@ -291,6 +291,83 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  testWidgets(
+    'desktop workspace width, split notes and resize keep current session',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1600, 900);
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      if (const bool.fromEnvironment('ELP_WP35_WORKSPACE_CAPTURE')) {
+        await tester.runAsync(() async {
+          for (final entry in {
+            'Inter': 'assets/fonts/Inter.ttf',
+            'Source Serif 4': 'assets/fonts/SourceSerif4.ttf',
+            'Noto Sans TC': 'assets/fonts/NotoSansTC.ttf',
+            'MaterialIcons': 'fonts/MaterialIcons-Regular.otf',
+          }.entries) {
+            await (FontLoader(
+              entry.key,
+            )..addFont(rootBundle.load(entry.value))).load();
+          }
+        });
+      }
+      await loadLearningFixture(tester);
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(PlayerPage)),
+      );
+      final vm = container.read(playerViewModelProvider.notifier);
+      await vm.seekTo(1800);
+      await tester.pumpAndSettle();
+      final transcript = find.byKey(const ValueKey('subtitleTranscriptList'));
+      expect(tester.getSize(transcript).width, greaterThan(1500));
+      if (const bool.fromEnvironment('ELP_WP35_WORKSPACE_CAPTURE')) {
+        await expectLater(
+          find.byType(PlayerPage),
+          matchesGoldenFile('/tmp/elp-wp35-phase4-wide.png'),
+        );
+      }
+      await tester.tap(find.byTooltip('專注閱讀'));
+      await tester.pumpAndSettle();
+      expect(tester.getSize(transcript).width, lessThanOrEqualTo(900));
+      await tester.tap(find.byTooltip('寬版閱讀'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('雙欄學習'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('workspaceSplitPanel')), findsOneWidget);
+      expect(find.text('跟隨目前播放字幕'), findsOneWidget);
+      expect(tester.getSize(transcript).width, greaterThan(1000));
+      expect(find.text('come under fire'), findsWidgets);
+      if (const bool.fromEnvironment('ELP_WP35_WORKSPACE_CAPTURE')) {
+        await expectLater(
+          find.byType(PlayerPage),
+          matchesGoldenFile('/tmp/elp-wp35-phase4-split.png'),
+        );
+      }
+      await tester.tap(find.text('本句文法解析'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('workspaceSplitPanel')), findsOneWidget);
+      expect(find.text('will + verb'), findsWidgets);
+      if (const bool.fromEnvironment('ELP_WP35_WORKSPACE_CAPTURE')) {
+        await expectLater(
+          find.byType(PlayerPage),
+          matchesGoldenFile('/tmp/elp-wp35-phase4-grammar.png'),
+        );
+      }
+      expect(audio.snapshot.positionMs, 1800);
+      final seekCalls = audio.seekCalls;
+      tester.view.physicalSize = const Size(1024, 768);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('workspaceSplitPanel')), findsNothing);
+      tester.view.physicalSize = const Size(1600, 900);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('workspaceSplitPanel')), findsOneWidget);
+      expect(audio.seekCalls, seekCalls);
+      expect(audio.snapshot.positionMs, 1800);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   testWidgets('follow control restores visible cue without seeking audio', (
     tester,
   ) async {

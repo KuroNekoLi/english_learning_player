@@ -19,6 +19,8 @@ import 'core/media_cache/media_cache_playback_gateway.dart';
 import 'core/media_cache/native_cache_playback_gateway.dart';
 import 'features/sync/sync_preference.dart';
 import 'app/library_page.dart';
+import 'app/adaptive_app_shell.dart';
+import 'features/library/widgets/source_management_page.dart';
 import 'core/db/account_scope.dart';
 import 'core/db/account_database_providers.dart';
 import 'features/auth/firebase_session_controller.dart';
@@ -172,7 +174,11 @@ class EnglishLearningPlayer extends ConsumerWidget {
           ref.watch(themePreferenceProvider).asData?.value ?? ThemeMode.system,
       home: SyncLanding(
         uid: uid,
-        library: const LibraryPage(),
+        library: AdaptiveAppShell(
+          library: const LibraryPage(embedded: true),
+          settings: const SourceManagementPage(),
+          signedIn: uid != null,
+        ),
         accountPage: const FirebaseSyncPanel(),
       ),
     );

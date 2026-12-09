@@ -1,0 +1,86 @@
+[
+  {
+    "file": "screenshots/mobile-feed.png",
+    "label": "手機｜首頁與底部導覽",
+    "logical_size": "390 × 844",
+    "sha256": "2dbeb9106c4bc07fb141b4ef13fed5fc75f8c7d4b8b62883e950b340080f813e"
+  },
+  {
+    "file": "screenshots/desktop-feed.png",
+    "label": "桌面｜展開側欄與 Mini Player",
+    "logical_size": "1280 × 800",
+    "sha256": "bc69faf18eb47751430330e96e143c26fbfad05753e6565d7abbc7ec6d1c117a"
+  },
+  {
+    "file": "screenshots/mobile-mini.png",
+    "label": "手機｜單字庫與 Mini Player",
+    "logical_size": "390 × 844",
+    "sha256": "55f8d9de0bc02985a8d3200da69cd6c357176d22e70345ede81c357a32b4c88a"
+  },
+  {
+    "file": "screenshots/mobile-player.png",
+    "label": "手機｜沉浸式學習工作區",
+    "logical_size": "390 × 844",
+    "sha256": "da5069be51f2fda315144aa2e3f7a5430aeda6ea83a2d3fc558aa1203b427432"
+  },
+  {
+    "file": "screenshots/tablet-dark-offline.png",
+    "label": "中尺寸｜深色與索引失敗保留資料",
+    "logical_size": "800 × 900",
+    "sha256": "1ff867276b4de8a77c75fe1f82f168f1f2acf4ce52c623d63945ae166571daf2"
+  },
+  {
+    "file": "screenshots/mobile-large-text.png",
+    "label": "窄螢幕｜200% 文字縮放",
+    "logical_size": "320 × 720",
+    "sha256": "8376cd10573e8b5cd62e03b9e38bbf1bd2111dec841d3e9036d2ac29825ad93a"
+  },
+  {
+    "file": "screenshots/desktop-player-wide.png",
+    "label": "桌面｜寬版逐句字幕",
+    "logical_size": "1600 × 900",
+    "sha256": "baef434a1208f0eb5d3ddb07d0bf9f662623faaa7792c7949d73ee46be7f4d6a"
+  },
+  {
+    "file": "screenshots/desktop-player-split.png",
+    "label": "桌面｜雙欄字幕與單字",
+    "logical_size": "1600 × 900",
+    "sha256": "b5d20119e57bf419d33d931232aef9152dd29fa75087ede2a8c76d46b17051ff"
+  },
+  {
+    "file": "screenshots/desktop-player-grammar.png",
+    "label": "桌面｜雙欄同步文法解析",
+    "logical_size": "1600 × 900",
+    "sha256": "09707201b098afc45de2ea509556a6340a9b3eee35bc024ecd8789ae5ffb22a7"
+  },
+  {
+    "file": "screenshots/phase3-desktop-feed.png",
+    "label": "Phase 3｜正式桌面雲端列表",
+    "logical_size": "1280 × 800",
+    "sha256": "03cdd5f0ca3fc5fb1d9adc48331e76902c620b934155b39a993ee5b0693a99f7"
+  },
+  {
+    "file": "screenshots/phase3-mobile-feed.png",
+    "label": "Phase 3｜正式手機列表與續播",
+    "logical_size": "390 × 844",
+    "sha256": "72d0fc75142c0405583eee0959202396bd03f21abffc8a059a6a5456a8cb4835"
+  },
+  {
+    "file": "screenshots/phase4-wide.png",
+    "label": "Phase 4｜正式寬版播放器",
+    "logical_size": "1600 × 900",
+    "sha256": "3abce6a5061ea22f33c2d9ddce399fd5219127a15a5593538aa90fddbe795c1e"
+  },
+  {
+    "file": "screenshots/phase4-split.png",
+    "label": "Phase 4｜正式雙欄字幕與片語",
+    "logical_size": "1600 × 900",
+    "sha256": "10350f651ccda8899d0d213afb9177df57706017f17bc608d2e09b680f6130a9"
+  },
+  {
+    "file": "screenshots/phase4-grammar.png",
+    "label": "Phase 4｜正式雙欄文法解析",
+    "logical_size": "1600 × 900",
+    "sha256": "07f44623c1ddda92534002666736607a0f3f7fa08ee2807c75814b5f159a8064"
+  }
+]

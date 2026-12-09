@@ -26,7 +26,8 @@ import 'cloud_material_retrieval_route.dart';
 import '../features/library/widgets/cloud_material_retrieval_page.dart';
 
 final class WebLibraryPage extends ConsumerStatefulWidget {
-  const WebLibraryPage({super.key});
+  const WebLibraryPage({super.key, this.embedded = false});
+  final bool embedded;
 
   @override
   ConsumerState<WebLibraryPage> createState() => _WebLibraryPageState();
@@ -91,7 +92,7 @@ final class _WebLibraryPageState extends ConsumerState<WebLibraryPage> {
       appBar: AppBar(
         title: const Text('教材庫'),
         actions: [
-          const OpenWordBankButton(),
+          if (!widget.embedded) const OpenWordBankButton(),
           IconButton(
             tooltip: '我的收藏',
             icon: const Icon(Icons.bookmark_border),
@@ -113,13 +114,14 @@ final class _WebLibraryPageState extends ConsumerState<WebLibraryPage> {
             onChanged: (value) => setState(() => _groupBySubtitles = value),
           ),
           LibraryActionsMenu(onImportMedia: _importing ? null : _importMedia),
-          IconButton(
-            tooltip: '帳號與同步',
-            onPressed: () => Navigator.of(context).push(
-              MaterialPageRoute<void>(builder: (_) => const WebAccountPage()),
+          if (!widget.embedded)
+            IconButton(
+              tooltip: '帳號與同步',
+              onPressed: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(builder: (_) => const WebAccountPage()),
+              ),
+              icon: const Icon(Icons.account_circle_outlined),
             ),
-            icon: const Icon(Icons.account_circle_outlined),
-          ),
         ],
       ),
       body: Column(
@@ -144,10 +146,11 @@ final class _WebLibraryPageState extends ConsumerState<WebLibraryPage> {
                         eyebrow: "LISTENING LIBRARY",
                         title: "我的教材",
                       ),
-                      CloudMaterialLibraryEntry(
-                        onOpen: () =>
-                            openCloudMaterialRetrieval(context, account),
-                      ),
+                      if (!widget.embedded)
+                        CloudMaterialLibraryEntry(
+                          onOpen: () =>
+                              openCloudMaterialRetrieval(context, account),
+                        ),
                     ],
                   ),
                   materials: materials
@@ -192,7 +195,9 @@ final class _WebLibraryPageState extends ConsumerState<WebLibraryPage> {
           ),
         ],
       ),
-      bottomNavigationBar: const RecentPlaybackMiniPlayer(),
+      bottomNavigationBar: widget.embedded
+          ? null
+          : const RecentPlaybackMiniPlayer(),
     );
   }
 }

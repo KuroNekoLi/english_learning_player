@@ -9,6 +9,50 @@ import 'package:flutter_test/flutter_test.dart';
 
 void main() {
   test(
+    'same original cue saved for different words has distinct cloud identity',
+    () async {
+      final db = LocalDatabase(NativeDatabase.memory());
+      addTearDown(db.close);
+      final bank = WordBankRepository(db);
+      const context = OriginalWordContext(
+        materialId: 'm',
+        materialTitle: 'Lesson',
+        startMs: 10,
+        endMs: 20,
+        english: 'Refine and review.',
+        translations: [],
+      );
+      await bank.save(_refine, context: context);
+      await bank.save(
+        const Word(
+          word: 'review',
+          pronunciations: WordPronunciations(),
+          entries: [],
+        ),
+        context: context,
+      );
+      final rows = await bank.pendingContexts();
+      expect(rows, hasLength(2));
+      expect(rows.map((r) => r.contextId).toSet(), hasLength(2));
+      for (final row in rows) {
+        expect(
+          WordBankRepository.validContextId(
+            row.word,
+            row.payload,
+            row.contextId,
+          ),
+          isTrue,
+        );
+        expect(
+          row.contextId,
+          WordBankRepository.contextIdForPayload(row.payload, word: row.word),
+        );
+      }
+      expect(await bank.attachContext('refine', context), isFalse);
+    },
+  );
+
+  test(
     'upgrading v11 preserves saved words without replaying old removals',
     () async {
       final directory = await Directory.systemTemp.createTemp('word-bank-v11');

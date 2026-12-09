@@ -1,6 +1,8 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart' show kDebugMode;
+import 'package:flutter/widgets.dart'
+    show AppLifecycleListener, AppLifecycleState;
 
 import '../../core/diagnostics/playback_diagnostics.dart';
 
@@ -88,6 +90,19 @@ final class PlayerViewModel extends Notifier<PlayerViewState> {
         unawaited(closeForAccountChange());
       }
     });
+    final lifecycle = AppLifecycleListener(
+      onStateChange: (lifecycleState) {
+        if (!_disposed &&
+            !_closingAccount &&
+            state.material != null &&
+            (lifecycleState == AppLifecycleState.inactive ||
+                lifecycleState == AppLifecycleState.paused ||
+                lifecycleState == AppLifecycleState.detached)) {
+          unawaited(onLifecycleExit().catchError((Object _) {}));
+        }
+      },
+    );
+    ref.onDispose(lifecycle.dispose);
     ref.onDispose(() => unawaited(_disposeResources()));
     return const PlayerViewState();
   }
@@ -98,10 +113,19 @@ final class PlayerViewModel extends Notifier<PlayerViewState> {
     bool autoplay = false,
   }) async {
     _ensureUsable();
+    if (_closingAccount || ref.read(localResetGateProvider)) return;
+    final scope = ref.read(accountScopeProvider);
+    if ((state.isReady || state.isLoading) &&
+        state.material?.id == material.id &&
+        state.material?.ownerId == material.ownerId &&
+        initialCueId == null) {
+      if (state.isReady && autoplay && state.playback?.playing != true) {
+        await togglePlayback();
+      }
+      return;
+    }
     ref.read(playbackPrewarmProvider)?.cancel();
     cancelContextualPause();
-    if (_closingAccount) return;
-    final scope = ref.read(accountScopeProvider);
     await _learningClip.stop(resumePlaying: false);
     if (_closingAccount ||
         _disposed ||
@@ -112,6 +136,7 @@ final class PlayerViewModel extends Notifier<PlayerViewState> {
     }
     if (state.isReady &&
         state.material?.id == material.id &&
+        state.material?.ownerId == material.ownerId &&
         initialCueId == null) {
       if (autoplay && state.playback?.playing != true) {
         await _runAudioCommand(_audioEngine.play);
@@ -193,6 +218,18 @@ final class PlayerViewModel extends Notifier<PlayerViewState> {
               (_) => null,
               onError: (Object error, StackTrace stack) => error,
             );
+        // A late progress result never seeks the live session. A genuine
+        // account/consent revocation, however, must unload it.
+        unawaited(
+          remoteProgress
+              .then<void>((error) async {
+                if (_isResumeAuthorizationFailure(error) &&
+                    _isCurrent(generation)) {
+                  await _revokeStartup(material, generation);
+                }
+              })
+              .catchError((Object _) {}),
+        );
         final source = await traceStartupStage(
           trace,
           'audio_source_open',

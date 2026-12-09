@@ -176,6 +176,10 @@ void main() {
           ),
           materialPlaybackLoaderProvider.overrideWith((ref) async => loader),
           playerSourceOpenBudgetProvider.overrideWithValue(sourceBudget),
+          // Test the optional bounded wait without changing production zero-wait.
+          playerRemoteResumeBudgetProvider.overrideWithValue(
+            const Duration(seconds: 1),
+          ),
           savedDictionaryWordsProvider.overrideWith((ref) async => []),
           learningPlaybackIndexProvider.overrideWith((ref, key) async => null),
           learningNotesProvider.overrideWith(

@@ -46,54 +46,59 @@ void main() {
     expect(find.text('目前沒有教材'), findsOneWidget);
   });
 
-  testWidgets(
-    'library cloud entry opens criteria and results without network',
-    (tester) async {
-      final date = taipeiCalendarDay(DateTime.now())
-          .subtract(const Duration(hours: 8));
-      final cloud = LearningMaterial(
-        id: 'cloud-news',
-        ownerId: 'local-default',
-        title: 'Cloud news fixture',
-        audioAssetId: 'cloud-news',
-        status: MaterialStatus.cloudReady,
-        createdAt: date,
-        publishedAt: date,
-        sourceChannelId: bbcNewsChannelId,
-        sourceChannelName: 'BBC News',
-        hasOfflineAudio: false,
-      );
-      await tester.pumpWidget(
-        ProviderScope(
-          overrides: [
-            libraryFolderRepositoryProvider.overrideWith(
-              (ref) async => FakeLibraryFolderRepository(),
-            ),
-            materialRepositoryProvider.overrideWith(
-              (ref) async => _FakeMaterialRepository([cloud]),
-            ),
-            playbackHistoryProvider.overrideWith((ref) async => []),
-            firebaseSyncRuntimeProvider.overrideWith((ref) async => null),
-          ],
-          child: const EnglishLearningPlayer(),
-        ),
-      );
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('取得雲端教材'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('查詢可用教材'));
-      await tester.pumpAndSettle();
-      expect(find.text('找到 1 部教材'), findsOneWidget);
-      expect(find.text('Cloud news fixture'), findsOneWidget);
-      await tester.pageBack();
-      await tester.pumpAndSettle();
-      expect(find.text('查詢可用教材'), findsOneWidget);
-      await tester.pageBack();
-      await tester.pumpAndSettle();
-      expect(find.text('取得雲端教材'), findsOneWidget);
-      expect(tester.takeException(), isNull);
-    },
-  );
+  testWidgets('shell cloud destination shows today directly without network', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 844);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    final date = taipeiCalendarDay(DateTime.now())
+        .subtract(const Duration(hours: 8));
+    final cloud = LearningMaterial(
+      id: 'cloud-news',
+      ownerId: 'local-default',
+      title: 'Cloud news fixture',
+      audioAssetId: 'cloud-news',
+      status: MaterialStatus.cloudReady,
+      createdAt: date,
+      publishedAt: date,
+      sourceChannelId: bbcNewsChannelId,
+      sourceChannelName: 'BBC News',
+      hasOfflineAudio: false,
+    );
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          libraryFolderRepositoryProvider.overrideWith(
+            (ref) async => FakeLibraryFolderRepository(),
+          ),
+          materialRepositoryProvider.overrideWith(
+            (ref) async => _FakeMaterialRepository([cloud]),
+          ),
+          playbackHistoryProvider.overrideWith((ref) async => []),
+          firebaseSyncRuntimeProvider.overrideWith((ref) async => null),
+        ],
+        child: const EnglishLearningPlayer(),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('雲端教材'));
+    await tester.pumpAndSettle();
+    expect(find.text('查詢可用教材'), findsNothing);
+    expect(find.text('找到 1 部教材'), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.text('Cloud news fixture'),
+      180,
+      scrollable: find.byType(Scrollable).first,
+    );
+    expect(find.text('Cloud news fixture'), findsOneWidget);
+    expect(find.text('修改條件'), findsNothing);
+    await tester.tap(find.widgetWithText(NavigationDestination, '教材庫'));
+    await tester.pumpAndSettle();
+    expect(find.text('我的教材'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets('local repository data reaches the library view', (tester) async {
     await tester.pumpWidget(

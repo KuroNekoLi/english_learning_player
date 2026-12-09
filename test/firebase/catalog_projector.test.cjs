@@ -181,3 +181,104 @@ test('publication metadata persists in snapshot across metadata-less updates', (
   snapshot = applyCatalogMutation(snapshot,{scope:'materials',id:'lesson',operation:'upsert',entity:material('lesson')},2);
   for (const [key,value] of Object.entries(fields)) assert.equal(snapshot.materials[0][key],value);
 });
+
+
+test('out-of-order child trigger hydrates parent and all canonical children atomically', async () => {
+  const {db, documents} = harness();
+  const root = 'users/owner';
+  const id = 'lesson-race';
+  const path = root + '/materials/' + id;
+  const folder = {field:'materialFolders',entityId:id,value:'["law"]',revision:1,opId:'folder-op'};
+  const learning = {materialId:id,documentId:'learning-doc',sha256:'c'.repeat(64),byteLength:200};
+  const track = languageTag => ({materialId:id,languageTag,sha256:'b'.repeat(64),byteLength:400,revision:1,offsetMs:0,cueProjection:'bilingual'});
+  documents.set(path, material(id));
+  documents.set(root+'/libraryChanges/materialFolders_'+id, folder);
+  documents.set(path+'/learningDocuments/current', learning);
+  documents.set(path+'/subtitleTracks/en', track('en'));
+  documents.set(path+'/subtitleTracks/zh', track('zh-TW'));
+  const project = createCatalogProjector({db,FieldValue});
+  const event = {id:'learning-first',params:{uid:'owner'}};
+  const mutation = {scope:'learning',id:id+':current',operation:'upsert',entity:learning};
+  assert.equal(await project(event,mutation,db.doc(path+'/learningDocuments/current')),5);
+  assert.equal(await project(event,mutation,db.doc(path+'/learningDocuments/current')),5);
+  const snapshot = documents.get(root+'/snapshots/catalog');
+  assert.deepEqual(snapshot.materials[0].folderIds,['law']);
+  assert.deepEqual(snapshot.materials[0].subtitleTracks.map(t=>t.languageTag),['en','zh-TW']);
+  assert.equal(snapshot.materials[0].learningManifest.documentId,'learning-doc');
+  assert.equal(snapshot.highWater,5);
+  assert.equal(documents.get(root+'/syncV2/state').catalogRevision,5);
+  const journal = [...documents].filter(([k])=>k.includes('/catalogEvents/items/')).map(([,v])=>v);
+  assert.deepEqual(journal.map(j=>j.sequence),[1,2,3,4,5]);
+  assert.equal(journal[0].entityScope,'materials');
+  assert.equal(journal.find(j=>j.entityScope==='library').entityId,id);
+  let replay = baseSnapshot();
+  for (const j of journal) replay=applyCatalogMutation(replay,j.payload,j.sequence);
+  assert.deepEqual(replay,snapshot);
+});
+
+test('late parent event repairs already-receipted child events and preserves title', async () => {
+  const {db, documents} = harness();
+  const root='users/owner', id='lesson-late', path=root+'/materials/'+id;
+  const learning={materialId:id,documentId:'doc',sha256:'c'.repeat(64),byteLength:200};
+  const title={field:'materialTitle',entityId:id,value:'Custom title',revision:1,opId:'title-op'};
+  documents.set(path+'/learningDocuments/current',learning);
+  documents.set(root+'/libraryChanges/materialTitle_'+id,title);
+  const project=createCatalogProjector({db,FieldValue});
+  await project({id:'early',params:{uid:'owner'}},{scope:'learning',id:id+':current',operation:'upsert',entity:learning},db.doc(path+'/learningDocuments/current'));
+  documents.set(path,material(id));
+  const parent={scope:'materials',id,operation:'upsert',entity:material(id)};
+  await project({id:'parent',params:{uid:'owner'}},parent,db.doc(path));
+  await project({id:'parent-again',params:{uid:'owner'}},parent,db.doc(path));
+  const item=documents.get(root+'/snapshots/catalog').materials[0];
+  assert.equal(item.learningManifest.documentId,'doc');
+  assert.equal(item.displayName,'Custom title');
+});
+
+
+test('real Firestore transaction converges under concurrent parent and dependent triggers', {
+  skip: !process.env.FIRESTORE_EMULATOR_HOST, timeout: 60000,
+}, async () => {
+  assert.match(process.env.FIRESTORE_EMULATOR_HOST, /^(127[.]0[.]0[.]1|localhost):[0-9]+$/);
+  const {Firestore,FieldValue:fv}=require('../../firebase-functions/node_modules/@google-cloud/firestore');
+  const {randomUUID}=require('node:crypto');
+  const db=new Firestore({projectId:'demo-english-learning-player'});
+  const uid='race-'+randomUUID(), root='users/'+uid, id='lesson-race', path=root+'/materials/'+id;
+  const base=baseSnapshot();
+  base.folders.push({id:'law',name:'Law',parentId:null});
+  const parent={...material(id),ownerId:uid};
+  const folder={field:'materialFolders',entityId:id,value:'["law"]',revision:1,opId:'folder-op',ownerId:uid};
+  const learning={materialId:id,documentId:'doc',sha256:'c'.repeat(64),byteLength:200,ownerId:uid};
+  const track=languageTag=>({materialId:id,languageTag,sha256:'b'.repeat(64),byteLength:400,revision:1,offsetMs:0,cueProjection:'bilingual',ownerId:uid});
+  const inputs=[
+    ['learning',id+':current',path+'/learningDocuments/current',learning],
+    ['library','materialFolders_'+id,root+'/libraryChanges/materialFolders_'+id,folder],
+    ['subtitles',id+':zh',path+'/subtitleTracks/zh',track('zh-TW')],
+    ['materials',id,path,parent],
+    ['subtitles',id+':en',path+'/subtitleTracks/en',track('en')],
+  ];
+  try {
+    const batch=db.batch();
+    batch.set(db.doc(root+'/snapshots/catalog'),base);
+    batch.set(db.doc(root+'/syncV2/state'),{epoch:base.epoch,catalogRevision:0,catalogReady:true});
+    for(const [, ,source,entity] of inputs) batch.set(db.doc(source),entity);
+    await batch.commit();
+    const project=createCatalogProjector({db,FieldValue:fv});
+    const call=([scope,entityId,source,entity],i)=>project({id:'event-'+i,params:{uid}},{scope,id:entityId,operation:'upsert',entity},db.doc(source));
+    const results=await Promise.all(inputs.map(call));
+    assert.equal(await call(inputs[0],0),results[0]);
+    const actual=(await db.doc(root+'/snapshots/catalog').get()).data();
+    const state=(await db.doc(root+'/syncV2/state').get()).data();
+    assert.equal(actual.highWater,state.catalogRevision);
+    assert.deepEqual(actual.materials[0].folderIds,['law']);
+    assert.deepEqual(actual.materials[0].subtitleTracks.map(t=>t.languageTag),['en','zh-TW']);
+    assert.equal(actual.materials[0].learningManifest.documentId,'doc');
+    const journal=await db.collection(root+'/syncV2/catalogEvents/items').orderBy('sequence').get();
+    let replay=base;
+    for (const [i,doc] of journal.docs.entries()) {
+      const event=doc.data();
+      assert.equal(event.sequence,i+1);
+      replay=applyCatalogMutation(replay,event.payload,event.sequence);
+    }
+    assert.deepEqual(replay,actual);
+  } finally {await db.terminate();}
+});

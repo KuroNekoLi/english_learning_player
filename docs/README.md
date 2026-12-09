@@ -98,3 +98,5 @@
 - [WP-32.6.10 Advanced Streaming & Buffer Optimization](agent/wp-32.6.10-advanced-streaming/README.md)：精確續播索引、Chunk／續播 Benchmark、預取觀測與待驗項目。
 
 - [WP-33 Incremental Cloud Sync](agent/wp-33-incremental-cloud-sync/README.md)：全量/增量同步 Runtime、快照、進度同步與驗收交棒；進行中。
+
+- [WP-35 自適應導覽互動原型](agent/wp-35-adaptive-app-shell/README.md)：Phase 1 渲染證據、互動驗收與正式接入契約。

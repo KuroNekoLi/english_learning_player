@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/design_system/editorial_typography.dart';
+import '../../../core/db/account_database_providers.dart';
 import '../../../core/design_system/editorial_tokens.dart';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -16,20 +17,36 @@ final class RecentPlaybackMiniPlayer extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final scope = ref.watch(accountScopeProvider);
+    if (ref.watch(localResetGateProvider)) return const SizedBox.shrink();
     final player = ref.watch(playerViewModelProvider);
     final recent = ref.watch(recentPlaybackProvider).asData?.value;
-    final activeMaterial = player.isReady ? player.material : null;
+    final activeMaterial =
+        (player.isReady ||
+                player.isLoading ||
+                player.status == PlayerLoadStatus.error) &&
+            player.material?.ownerId == scope.ownerId
+        ? player.material
+        : null;
     final material = activeMaterial ?? recent?.material;
-    if (material == null) return const SizedBox.shrink();
+    if (material == null || material.ownerId != scope.ownerId) {
+      return const SizedBox.shrink();
+    }
 
     final active = activeMaterial?.id == material.id;
     final positionMs = active
-        ? player.playback?.positionMs ?? recent?.positionMs ?? 0
+        ? player.playback?.positionMs ??
+              (recent?.material.id == material.id
+                  ? recent?.positionMs
+                  : null) ??
+              0
         : recent?.positionMs ?? 0;
     final durationMs = active
         ? player.playback?.durationMs
         : material.durationMs;
     final playing = active && player.playback?.playing == true;
+    final preparing = active && player.isLoading;
+    final failed = active && player.status == PlayerLoadStatus.error;
     final progress = durationMs != null && durationMs > 0
         ? (positionMs / durationMs).clamp(0.0, 1.0)
         : null;
@@ -70,29 +87,45 @@ final class RecentPlaybackMiniPlayer extends ConsumerWidget {
                             ),
                           ),
                           Text(
-                            '繼續播放 · ${_time(positionMs)}',
+                            preparing
+                                ? '正在準備音訊'
+                                : failed
+                                ? '音訊載入失敗 · 點擊重試'
+                                : '繼續播放 · ${_time(positionMs)}',
                             style: Theme.of(context).textTheme.bodySmall,
                           ),
                         ],
                       ),
                     ),
                     IconButton.filled(
-                      tooltip: playing ? '暫停' : '播放',
+                      tooltip: preparing
+                          ? '正在準備音訊'
+                          : failed
+                          ? '重試音訊'
+                          : playing
+                          ? '暫停'
+                          : '播放',
                       style: IconButton.styleFrom(
                         backgroundColor: editorial.primary,
                         foregroundColor: editorial.onPrimary,
                       ),
-                      onPressed: () {
-                        if (active) {
-                          ref
-                              .read(playerViewModelProvider.notifier)
-                              .togglePlayback();
-                        } else {
-                          _open(context, material, autoplay: true);
-                        }
-                      },
+                      onPressed: preparing
+                          ? null
+                          : () {
+                              if (active && player.isReady) {
+                                ref
+                                    .read(playerViewModelProvider.notifier)
+                                    .togglePlayback();
+                              } else {
+                                _open(context, material, autoplay: true);
+                              }
+                            },
                       icon: Icon(
-                        playing ? Icons.pause : Icons.play_arrow,
+                        failed
+                            ? Icons.refresh
+                            : playing
+                            ? Icons.pause
+                            : Icons.play_arrow,
                         color: editorial.onPrimary,
                       ),
                     ),

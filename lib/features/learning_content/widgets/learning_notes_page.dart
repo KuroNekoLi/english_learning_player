@@ -51,6 +51,7 @@ final class LearningNotesPage extends ConsumerStatefulWidget {
     super.key,
     required this.request,
     this.initialCueId,
+    this.initialFollowCurrentCue = false,
     this.guardPlayer = false,
     this.initialCategory = LearningNotesCategory.vocabulary,
     this.initialItemId,
@@ -67,6 +68,7 @@ final class LearningNotesPage extends ConsumerStatefulWidget {
   });
   final LearningNotesRequest request;
   final String? initialCueId;
+  final bool initialFollowCurrentCue;
   final bool guardPlayer;
   final LearningNotesCategory initialCategory;
   final String? initialItemId, initialDocumentId;
@@ -87,6 +89,7 @@ final class LearningNotesPage extends ConsumerStatefulWidget {
 
 final class _LearningNotesPageState extends ConsumerState<LearningNotesPage> {
   late LearningNotesCategory _category = widget.initialCategory;
+  bool _categoryManuallySelected = false;
   late String? _focusedItem = widget.initialItemId;
   late int? _focusedOccurrence = widget.initialOccurrenceIndex;
   LearningHighlight? get _contextualSelection => widget.contextualHighlights
@@ -95,7 +98,7 @@ final class _LearningNotesPageState extends ConsumerState<LearningNotesPage> {
             h.itemId == _focusedItem && h.occurrenceIndex == _focusedOccurrence,
       )
       .firstOrNull;
-  bool _followCurrentCue = false;
+  late bool _followCurrentCue = widget.initialFollowCurrentCue;
   bool _showEmbeddedFilters = false;
   String? _expandedItem, _expandedDocument, _deepItem, _deepDocument;
   void _closeDeep() {
@@ -467,7 +470,17 @@ final class _LearningNotesPageState extends ConsumerState<LearningNotesPage> {
       );
     }
 
-    final allNotes = filtered(_category);
+    final visibleCategory =
+        widget.initialFollowCurrentCue &&
+            _followCurrentCue &&
+            !_categoryManuallySelected &&
+            filtered(_category).isEmpty
+        ? widget.categories
+                  .where((category) => filtered(category).isNotEmpty)
+                  .firstOrNull ??
+              _category
+        : _category;
+    final allNotes = filtered(visibleCategory);
     final focusedId =
         data.documentId == widget.initialDocumentId && data.isCurrent
         ? _focusedItem
@@ -487,7 +500,7 @@ final class _LearningNotesPageState extends ConsumerState<LearningNotesPage> {
     int count(LearningNotesCategory category) => filtered(category).length;
     final deep = _deepDocument == data.documentId
         ? data.notes
-              .where((n) => n.id == _deepItem && n.category == _category)
+              .where((n) => n.id == _deepItem && n.category == visibleCategory)
               .firstOrNull
         : null;
     final list = Center(
@@ -497,7 +510,7 @@ final class _LearningNotesPageState extends ConsumerState<LearningNotesPage> {
         ),
         child: ListView.builder(
           key: ValueKey(
-            'learning-notes-${data.documentId}-${_category.name}-$cueFilter-${_level.name}-${_studyFilter.name}-$focusedOnly',
+            'learning-notes-${data.documentId}-${visibleCategory.name}-$cueFilter-${_level.name}-${_studyFilter.name}-$focusedOnly',
           ),
           padding: const EdgeInsets.only(bottom: EditorialSpacing.xxl),
           itemCount: 1 + notes.length,
@@ -579,6 +592,7 @@ final class _LearningNotesPageState extends ConsumerState<LearningNotesPage> {
                             context,
                             count,
                             actions,
+                            selectedCategory: visibleCategory,
                             hasCategories:
                                 data.availability != null &&
                                 data.availability !=
@@ -590,6 +604,7 @@ final class _LearningNotesPageState extends ConsumerState<LearningNotesPage> {
                             context,
                             count,
                             const [],
+                            selectedCategory: visibleCategory,
                             hasCategories: true,
                           ),
                         if (showFilters &&
@@ -835,6 +850,7 @@ final class _LearningNotesPageState extends ConsumerState<LearningNotesPage> {
     int Function(LearningNotesCategory) count,
     List<Widget> actions, {
     required bool hasCategories,
+    required LearningNotesCategory selectedCategory,
   }) {
     final colors = EditorialColors.of(context);
     return Padding(
@@ -848,10 +864,11 @@ final class _LearningNotesPageState extends ConsumerState<LearningNotesPage> {
           if (hasCategories)
             for (final category in widget.categories)
               Semantics(
-                selected: _category == category,
+                selected: selectedCategory == category,
                 child: TextButton(
                   onPressed: () => setState(() {
                     _category = category;
+                    _categoryManuallySelected = true;
                     _focusedItem = null;
                   }),
                   style: TextButton.styleFrom(
@@ -859,10 +876,10 @@ final class _LearningNotesPageState extends ConsumerState<LearningNotesPage> {
                       horizontal: 10,
                       vertical: 4,
                     ),
-                    backgroundColor: _category == category
+                    backgroundColor: selectedCategory == category
                         ? colors.activeSubtitle
                         : Colors.transparent,
-                    foregroundColor: _category == category
+                    foregroundColor: selectedCategory == category
                         ? colors.primary
                         : colors.textSecondary,
                     shape: RoundedRectangleBorder(

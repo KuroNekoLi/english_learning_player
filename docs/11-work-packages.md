@@ -85,3 +85,11 @@
 - WP-08 的雲端暫用 FakeAuth/Emulator；WP-09 的競態在 Stage 3 再做真實跨裝置交錯測試。
 - WP-11 Native Adapter 與 WP-12 ImportReconciler 要有 fake gateway，不能以 iCloud GUI 操作當唯一測試。
 - 不以程式碼行數或 token 使用量當完成標準，只看行為與驗證證據。
+
+## WP-35 — Adaptive App Shell & Navigation Redesign
+- 相依：WP-21、WP-22、WP-32.6、WP-33、WP-34。
+- Phase 1：隔離互動原型、跨尺寸與明暗設計驗收；已完成工具驗證，待使用者確認。見 [交棒與截圖](agent/wp-35-adaptive-app-shell/README.md)。
+- Phase 2：正式 Native/Web Shell 接入完成（34 Flutter 測試通過、Chrome 本機未登入驗收）；Phase 3 已接續。
+- Phase 3：正式雲端直接列表、即時篩選、續播與離線下載整合（39 Flutter 測試通過、Chrome 本機未登入驗收）。
+- Phase 4：正式持續播放與桌面工作區、單字庫原句 ID 碰撞修復（119 Flutter 測試通過）；待正式帳號驗收。
+- Phase 5：實際帳號與裝置驗收、發布；不得重寫底層同步或資料契約。

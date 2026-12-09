@@ -476,6 +476,7 @@ final class FirebaseWordBankSync {
     var current = await documents.readDocument(uid, path);
     if (current != null) {
       if (!await _canKeepExistingContext(current, change)) {
+        if (await _repairLegacyCollision(current, change)) return true;
         throw const SyncFailure(
           SyncFailureKind.invalidData,
           'word_context_id_collision',
@@ -496,6 +497,9 @@ final class FirebaseWordBankSync {
       }
       current = await documents.readDocument(uid, path);
       if (current == null || !await _canKeepExistingContext(current, change)) {
+        if (current != null && await _repairLegacyCollision(current, change)) {
+          return true;
+        }
         throw const SyncFailure(
           SyncFailureKind.invalidData,
           'word_context_id_collision',
@@ -504,6 +508,41 @@ final class FirebaseWordBankSync {
     }
     await _checkConsent();
     await local.acknowledgeContext(change);
+    return true;
+  }
+
+  Future<bool> _repairLegacyCollision(
+    Map<String, Object> remote,
+    WordBankContextChange change,
+  ) async {
+    // A legacy context hash omitted the word. Only migrate a verified
+    // same-cue collision belonging to another word, never arbitrary data.
+    final WordBankContextChange existing;
+    try {
+      existing = _decodeContext(remote);
+    } on FormatException {
+      return false;
+    } on TypeError {
+      return false;
+    }
+    if (existing.word == change.word ||
+        existing.contextId != change.contextId ||
+        WordBankRepository.contextIdForPayload(change.payload) !=
+            change.contextId ||
+        WordBankRepository.contextIdForPayload(existing.payload) !=
+            change.contextId) {
+      return false;
+    }
+    await _checkConsent();
+    if (!await local.rekeyPendingContext(change)) return false;
+    await _publishContext((
+      word: change.word,
+      contextId: WordBankRepository.contextIdForPayload(
+        change.payload,
+        word: change.word,
+      ),
+      payload: change.payload,
+    ));
     return true;
   }
 
@@ -620,7 +659,7 @@ final class FirebaseWordBankSync {
         }
         when owner == uid &&
             normalizeDictionaryWord(word) == word &&
-            WordBankRepository.contextIdForPayload(payload) == contextId) {
+            WordBankRepository.validContextId(word, payload, contextId)) {
       return (word: word, contextId: contextId, payload: payload);
     }
     throw const FormatException('Invalid word bank context record');
