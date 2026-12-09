@@ -4,7 +4,7 @@ const { getAuth } = require('firebase-admin/auth');
 const { getFirestore, FieldValue } = require('firebase-admin/firestore');
 const { getStorage } = require('firebase-admin/storage');
 const { onCall, HttpsError } = require('firebase-functions/v2/https');
-const { onDocumentWritten } = require('firebase-functions/v2/firestore');
+const { onDocumentWritten, onDocumentCreated } = require('firebase-functions/v2/firestore');
 const { onSchedule } = require('firebase-functions/v2/scheduler');
 const { runScheduledRetention } = require('./sync-retention-schedule.cjs');
 const { defineBoolean, defineString } = require('firebase-functions/params');
@@ -17,10 +17,33 @@ const { createProgressSnapshotProjector } = require('./progress-snapshot.cjs');
 const { createExplorerLibraryAdmin } = require('./explorer-library-admin.cjs');
 const { createExplorerFileAdmin } = require('./explorer-file-admin.cjs');
 const { createExplorerStorageAdmin } = require('./explorer-storage-admin.cjs');
+const {createV3CatalogProjector,sourceTarget}=require('./sync-v3-catalog.cjs');
+const {createV3ProgressProjector}=require('./sync-v3-progress.cjs');
+const {createV3WordBankProjector}=require('./sync-v3-word-bank.cjs');
+const {createPublicationInboxWorker,dispatchCatalogSource}=require('./sync-v3-publication-inbox.cjs');
+const {createSourceRecovery}=require('./sync-v3-source-recovery.cjs');
+const {retainDomain}=require('./sync-v3-retention.cjs');
+const {publishWordBankBaseline}=require('./sync-v3-word-bank-baseline.cjs');
 
 initializeApp();
 
 const deltaWriter = createJournalWriter({ db: getFirestore(), FieldValue });
+const syncProtocolVersion=defineString('ELP_SYNC_PROTOCOL_VERSION',{default:'2'});
+function usesV3(){
+  const version=syncProtocolVersion.value();
+  if(version!=='2'&&version!=='3')throw new Error('Unsupported ELP sync protocol.');
+  return version==='3';
+}
+const v3Options={db:getFirestore(),FieldValue};
+const v3Catalog=createV3CatalogProjector(v3Options);
+const v3Progress=createV3ProgressProjector(v3Options);
+const v3WordBank=createV3WordBankProjector(v3Options);
+const v3Inbox=createPublicationInboxWorker({...v3Options,projectCatalog:v3Catalog});
+const v3Recovery=createSourceRecovery({...v3Options,operations:{
+  catalog:({uid,eventId,task,sourceRecoveryToken})=>v3Catalog({uid,eventId,targets:task.targets,sourceRecoveryToken}),
+  progress:({uid,eventId,task,sourceRecoveryToken})=>v3Progress({id:eventId,params:{uid,materialId:task.id}},sourceRecoveryToken),
+  wordBank:({uid,eventId,task,sourceRecoveryToken})=>v3WordBank({id:eventId,params:{uid,word:task.id,contextId:task.id}},task.scope,sourceRecoveryToken),
+}});
 const catalogProjector = createCatalogProjector({ db: getFirestore(), FieldValue });
 const accountSnapshotEnabled = defineBoolean('ELP_ACCOUNT_SNAPSHOT_ENABLED', { default: false });
 const progressSnapshotProjector = createProgressSnapshotProjector({ db: getFirestore(), FieldValue });
@@ -30,7 +53,7 @@ const deltaRegion = process.env.ELP_PROGRESS_REGION || 'us-central1';
 // Word bank/context triggers also publish V2 and must not use this gate.
 const legacyCatalogJournalEnabled = defineBoolean('ELP_LEGACY_CATALOG_JOURNAL_ENABLED', { default: true });
 function legacyJournal(event, scope, id, materialId) {
-  return legacyCatalogJournalEnabled.value() ? deltaWriter(event, scope, id, materialId) : null;
+  return !usesV3() && legacyCatalogJournalEnabled.value() ? deltaWriter(event, scope, id, materialId) : null;
 }
 const retentionMode = defineString('ELP_SYNC_RETENTION_MODE', { default: 'off' });
 const wordBankRetentionMode = defineString('ELP_WORD_BANK_RETENTION_MODE', { default: 'off' });
@@ -41,13 +64,35 @@ exports.scheduledCatalogRetention = onSchedule({
   region: deltaRegion,
   maxInstances: 1,
   retryCount: 0,
-}, () => runScheduledRetention({
-  db: getFirestore(),
-  FieldValue,
-  mode: retentionMode.value(),
-  wordBankMode: wordBankRetentionMode.value(),
-  uid: retentionOwner.value().trim(),
-}));
+}, async () => {
+  if(!usesV3())return runScheduledRetention({
+    db:getFirestore(),FieldValue,mode:retentionMode.value(),wordBankMode:wordBankRetentionMode.value(),uid:retentionOwner.value().trim()
+  });
+  const uid=retentionOwner.value().trim();
+  if(!uid)throw new Error('V3 retention owner required.');
+  const run=async domain=>{
+    const mode=domain==='wordBank'?wordBankRetentionMode.value():retentionMode.value();
+    if(domain==='wordBank'&&mode==='apply')await publishWordBankBaseline({...v3Options,uid});
+    return retainDomain({...v3Options,uid,domain,mode});
+  };
+  const results=await Promise.allSettled(['catalog','progress','wordBank'].map(run));
+  for(const r of results)if(r.status==='rejected')console.error('V3 retention failed.',{code:r.reason?.code??'unknown'});
+  return results.map(r=>r.status);
+});
+exports.projectV3PublicationInbox=onDocumentCreated({
+  document:'users/{uid}/publicationProjectionInbox/{inboxId}',region:deltaRegion,retry:false,
+},event=>usesV3()?v3Inbox.process(event.params.uid,event.params.inboxId):null);
+exports.recoverV3PublicationInbox=onSchedule({
+  schedule:'every 5 minutes',region:deltaRegion,maxInstances:1,retryCount:0,
+},async()=>{
+  if(!usesV3())return null;
+  const uid=retentionOwner.value().trim();
+  if(!uid)throw new Error('V3 recovery owner required.');
+  const jobs=[v3Inbox.recoverDue(uid),...['catalog','progress','wordBank'].map(domain=>v3Recovery.recoverDue(uid,domain))];
+  const results=await Promise.allSettled(jobs);
+  for(const r of results)if(r.status==='rejected')console.error('V3 recovery failed.',{code:r.reason?.code??'unknown'});
+  return results.map(r=>r.status);
+});
 
 const catalogTriggerOptions = {
   region: deltaRegion,
@@ -71,6 +116,17 @@ function catalogMutation(event, scope, id) {
 
 async function projectCatalogWhenEnabled(event, scope, id) {
   try {
+    if(usesV3()){
+      const {uid,materialId,language,documentId}=event.params;
+      if(scope==='subtitles'&&!['en','zh'].includes(language))return null;
+      const relativePath={
+        materials:'materials/'+id,subtitles:'materials/'+materialId+'/subtitleTracks/'+language,
+        learning:'materials/'+materialId+'/learningDocuments/'+documentId,
+        standaloneSubtitles:'standaloneSubtitleFiles/'+id,library:'libraryChanges/'+id,
+      }[scope];
+      return dispatchCatalogSource({db:getFirestore(),uid,event,relativePath,
+        projectCatalog:({eventId,targets})=>v3Recovery.run(uid,'catalog',eventId,{targets})});
+    }
     const enabled = accountSnapshotEnabled.value();
     if (!enabled) return null;
     const { uid, materialId, language, documentId } = event.params;
@@ -144,13 +200,13 @@ exports.journalProgressChange = onDocumentWritten({
 }, (event) => legacyJournal(event, 'progress', event.params.materialId, event.params.materialId));
 exports.projectProgressSparseSnapshot = onDocumentWritten({
   document: 'users/{uid}/progress/{materialId}', region: deltaRegion, retry: true,
-}, (event) => progressSnapshotEnabled.value() ? progressSnapshotProjector(event) : null);
+}, (event) => usesV3()?v3Recovery.run(event.params.uid,'progress',event.id,{id:event.params.materialId}):progressSnapshotEnabled.value()?progressSnapshotProjector(event):null);
 exports.journalWordBankChange = onDocumentWritten({
   document: 'users/{uid}/wordBank/{word}', region: deltaRegion, retry: true,
-}, (event) => deltaWriter(event, 'wordBank', event.params.word));
+}, (event) => usesV3()?v3Recovery.run(event.params.uid,'wordBank',event.id,{scope:'wordBank',id:event.params.word}):deltaWriter(event,'wordBank',event.params.word));
 exports.journalWordContextChange = onDocumentWritten({
   document: 'users/{uid}/wordContexts/{contextId}', region: deltaRegion, retry: true,
-}, (event) => deltaWriter(event, 'wordContexts', event.params.contextId));
+}, (event) => usesV3()?v3Recovery.run(event.params.uid,'wordBank',event.id,{scope:'wordContexts',id:event.params.contextId}):deltaWriter(event,'wordContexts',event.params.contextId));
 
 exports.openMaterialPlayback = onCall({
   region: process.env.ELP_PROGRESS_REGION || 'us-central1',
@@ -207,9 +263,10 @@ exports.manageExplorerLibrary = onCall({
   FieldValue,
   HttpsError,
   ownerUid: () => readOnlyOwnerUid.value().trim(),
+  useV3: usesV3,
 }));
 
-exports.manageExplorerFile = onCall({region: process.env.ELP_PROGRESS_REGION || 'us-central1', timeoutSeconds: 300, memory: '512MiB', invoker: 'public'}, createExplorerFileAdmin({db: getFirestore(), bucket: getStorage().bucket(), FieldValue, HttpsError, ownerUid: () => readOnlyOwnerUid.value().trim()}));
+exports.manageExplorerFile = onCall({region: process.env.ELP_PROGRESS_REGION || 'us-central1', timeoutSeconds: 300, memory: '512MiB', invoker: 'public'}, createExplorerFileAdmin({db: getFirestore(), bucket: getStorage().bucket(), FieldValue, HttpsError, ownerUid: () => readOnlyOwnerUid.value().trim(), useV3: usesV3}));
 
 exports.manageExplorerStorage = onCall({region: process.env.ELP_PROGRESS_REGION || 'us-central1', timeoutSeconds: 300, memory: '512MiB', invoker: 'public'}, createExplorerStorageAdmin({db: getFirestore(), bucket: getStorage().bucket(), HttpsError, ownerUid: () => readOnlyOwnerUid.value().trim()}));
 

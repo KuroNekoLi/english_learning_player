@@ -81,7 +81,8 @@ async function runDomainProjection({db,FieldValue,uid,domain,eventId,operation,l
       if(!integer(revision))throw new Error('Revision overflow.');
       for(const e of events){
         if(!e||!scopes.includes(e.entityScope)||typeof e.entityId!=='string'||!e.entityId||e.entityId.includes('/')||
-          !['upsert','delete'].includes(e.operation)||!e.payload||typeof e.payload!=='object')throw new Error('Invalid event plan.');
+          !['upsert','delete'].includes(e.operation)||!e.payload||typeof e.payload!=='object'||
+          firestoreDocumentSizeBytes(paths.event(state.generation,revision).split('/'),e)>SNAPSHOT_SAFE_BYTES)throw new Error('Invalid event plan.');
       }
       const set=(path,data)=>{metrics.document_write_attempts++;tx.set(db.doc(path),data);};
       const create=(path,data)=>{metrics.document_write_attempts++;tx.create(db.doc(path),data);};

@@ -795,3 +795,44 @@ test('Word Bank V2 baseline and journal are owner/reader only and server-write o
     await assertFails(getDoc(doc(other, path)));
   }
 });
+
+
+test('V3 published domains are owner/reader only; internal queues are server-only', async () => {
+  const published=[
+    'users/alice/syncV3/manifest',
+    'users/alice/syncV3/catalogState',
+    'users/alice/syncV3/progressState',
+    'users/alice/syncV3/wordBankState',
+    'users/alice/syncV3/catalogState/snapshots/g1-p00',
+    'users/alice/syncV3/progressState/snapshots/g1',
+    'users/alice/syncV3/catalogState/events/g1-e0000000000000001',
+    'users/alice/syncV3/progressState/events/g1-e0000000000000001',
+    'users/alice/syncV3/wordBankState/events/g1-e0000000000000001',
+    'users/alice/syncV3/wordBankState/baselines/base',
+    'users/alice/syncV3/wordBankState/baselines/base/chunks/chunk',
+  ];
+  const internal=[
+    'users/alice/syncV3/catalogState/receipts/receipt',
+    'users/alice/syncV3/wordBankState/projectionKeys/key',
+    'users/alice/publicationProjectionInbox/inbox',
+    'users/alice/publicationProjectionRoutes/route',
+  ];
+  await environment.withSecurityRulesDisabled(async context=>{
+    for(const path of [...published,...internal])await setDoc(doc(context.firestore(),path),{protocolVersion:3});
+  });
+  const owner=environment.authenticatedContext('alice').firestore();
+  const reader=environment.authenticatedContext('v3-reader',{elpReadOnlyOwnerUid:'alice'}).firestore();
+  const other=environment.authenticatedContext('mallory').firestore();
+  const guest=environment.unauthenticatedContext().firestore();
+  for(const path of published){
+    for(const db of [owner,reader]){
+      await assertSucceeds(getDoc(doc(db,path)));
+      await assertFails(setDoc(doc(db,path),{protocolVersion:2}));
+    }
+    for(const db of [other,guest])await assertFails(getDoc(doc(db,path)));
+  }
+  for(const path of internal)for(const db of [owner,reader,other,guest]){
+    await assertFails(getDoc(doc(db,path)));
+    await assertFails(setDoc(doc(db,path),{protocolVersion:3}));
+  }
+});

@@ -3,11 +3,12 @@
 const { randomUUID } = require('node:crypto');
 const { applyCatalogMutation } = require('./catalog-projector.cjs');
 const { assertSnapshotFitsFirestore } = require('./account-snapshot.cjs');
+const {readExplorerCatalogV3,commitExplorerCatalogV3}=require('./sync-v3-explorer.cjs');
 
 const ID = /^[A-Za-z0-9_-]{1,128}$/;
 const FIELDS = new Set(['folderName', 'folderParent', 'folderDeleted', 'materialTitle', 'materialFolders', 'materialDeleted']);
 
-function createExplorerLibraryAdmin({ db, FieldValue, HttpsError, ownerUid }) {
+function createExplorerLibraryAdmin({ db, FieldValue, HttpsError, ownerUid, useV3=()=>false }) {
   return async function manageExplorerLibrary(request) {
     const allowedOwnerUid = typeof ownerUid === 'function' ? ownerUid() : ownerUid;
     if (!request.auth || request.auth.uid !== allowedOwnerUid ||
@@ -15,7 +16,7 @@ function createExplorerLibraryAdmin({ db, FieldValue, HttpsError, ownerUid }) {
         request.auth.token?.elpReadOnlyOwnerUid) {
       throw new HttpsError('permission-denied', '需要以教材擁有者的 Google 帳戶登入。');
     }
-    const { action, id, value, parentId, expectedRevision } = request.data || {};
+    const { action, id, value, parentId, expectedRevision, expectedGeneration } = request.data || {};
     if (!['createFolder', 'renameFolder', 'moveFolder', 'deleteFolder', 'renameMaterial', 'moveMaterial', 'deleteMaterial', 'deleteFolderTree'].includes(action)) {
       throw new HttpsError('invalid-argument', '不支援這項管理操作。');
     }
@@ -51,14 +52,20 @@ function createExplorerLibraryAdmin({ db, FieldValue, HttpsError, ownerUid }) {
       if (!FIELDS.has(op.field) || !ID.test(op.entityId)) throw new HttpsError('invalid-argument', '項目資料無效。');
     }
 
+    const v3=useV3();
     try {
       return await db.runTransaction(async (tx) => {
+        const view=v3?await readExplorerCatalogV3({db,tx,uid}):null;
+        let catalog,state;
+        if(view){catalog=structuredClone(view.catalog);state={epoch:view.state.generation,catalogRevision:view.state.revision,catalogReady:true};}
+        else {
         const [snapshotDoc, stateDoc] = await Promise.all([tx.get(snapshotRef), tx.get(stateRef)]);
         if (!snapshotDoc.exists || !stateDoc.exists || stateDoc.data().catalogReady !== true) {
           throw new HttpsError('failed-precondition', 'Catalog 尚未完成同步，無法安全修改。');
         }
-        let catalog = snapshotDoc.data();
-        const state = stateDoc.data();
+        catalog = snapshotDoc.data();
+        state = stateDoc.data();
+        }
         if (catalog.epoch !== state.epoch || catalog.highWater !== state.catalogRevision) {
           throw new HttpsError('aborted', 'Catalog 與同步游標不一致，請重新整理後再試。');
         }
@@ -79,7 +86,7 @@ function createExplorerLibraryAdmin({ db, FieldValue, HttpsError, ownerUid }) {
           if(!root || cursor!==root.id) throw new HttpsError('failed-precondition','目的地必須位於英文學習根目錄下。');
         }
         const physical = ['deleteMaterial', 'deleteFolderTree'].includes(action);
-        if (physical && expectedRevision !== catalog.highWater) {
+        if (physical && (expectedRevision !== catalog.highWater || (v3 && expectedGeneration !== state.epoch))) {
           throw new HttpsError('aborted', '目錄已更新，請重新確認刪除範圍。');
         }
         const ops = [...operations];
@@ -156,6 +163,11 @@ function createExplorerLibraryAdmin({ db, FieldValue, HttpsError, ownerUid }) {
           writes.push({ changeRef, change, eventRef, operationReceiptRef, event: { protocolVersion: 2, epoch: catalog.epoch, sequence,
             entityScope: 'library', entityId: op.entityId, operation: 'upsert', payload: { scope: 'library', id: op.entityId, operation: 'upsert', entity: change } } });
         }
+        if(view){
+          const revision=await commitExplorerCatalogV3({db,tx,FieldValue,uid,view,
+            writes:[...writes.map(w=>[w.changeRef,w.change]),...[...deletes.values()].map(ref=>[ref,null])]});
+          return {ok:true,id:newId,generation:view.state.generation,revision,physicallyDeletedDocuments:deletes.size};
+        }
         assertSnapshotFitsFirestore(['users', uid, 'snapshots', 'catalog'], catalog);
         writes.forEach(write => {
           tx.set(write.changeRef, write.change);
@@ -166,7 +178,7 @@ function createExplorerLibraryAdmin({ db, FieldValue, HttpsError, ownerUid }) {
         tx.set(snapshotRef, catalog);
         tx.set(stateRef, { ...state, catalogRevision: catalog.highWater, updatedAt: FieldValue.serverTimestamp() });
         return { ok: true, id: newId, revision: catalog.highWater, physicallyDeletedDocuments: deletes.size };
-      }, { maxAttempts: 10 });
+      }, { maxAttempts: v3?3:10 });
     } catch (error) {
       if (error instanceof HttpsError) throw error;
       console.error('Explorer library operation failed.', { action, code: error.code || 'unknown' });

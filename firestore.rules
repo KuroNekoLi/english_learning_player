@@ -42,6 +42,29 @@ service cloud.firestore {
       allow write: if false;
     }
 
+    // Published V3 projections are read-only; receipt/inbox/route data remains server-only.
+    match /users/{uid}/syncV3/{stateId} {
+      allow get: if canReadOwner(uid)
+        && stateId in ['manifest', 'catalogState', 'progressState', 'wordBankState'];
+      allow list, write: if false;
+    }
+    match /users/{uid}/syncV3/{stateId}/snapshots/{snapshotId} {
+      allow get: if canReadOwner(uid) && stateId in ['catalogState', 'progressState'];
+      allow list, write: if false;
+    }
+    match /users/{uid}/syncV3/{stateId}/events/{eventId} {
+      allow read: if canReadOwner(uid) && stateId in ['catalogState', 'progressState', 'wordBankState'];
+      allow write: if false;
+    }
+    match /users/{uid}/syncV3/wordBankState/baselines/{baselineId} {
+      allow get: if canReadOwner(uid);
+      allow list, write: if false;
+    }
+    match /users/{uid}/syncV3/wordBankState/baselines/{baselineId}/chunks/{chunkId} {
+      allow get: if canReadOwner(uid);
+      allow list, write: if false;
+    }
+
     function validAsset(uid, assetId) {
       let data = request.resource.data;
       return data.keys().hasOnly([

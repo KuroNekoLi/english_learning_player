@@ -2,6 +2,7 @@
 const { createHash, randomUUID } = require('node:crypto');
 const { applyCatalogMutation } = require('./catalog-projector.cjs');
 const { assertSnapshotFitsFirestore } = require('./account-snapshot.cjs');
+const {readExplorerCatalogV3,commitExplorerCatalogV3}=require('./sync-v3-explorer.cjs');
 const schema = require('./explorer-learning-v1.schema.json');
 const id = v => typeof v === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(v);
 const hash = v => createHash('sha256').update(v).digest('hex');
@@ -44,7 +45,7 @@ function validateText(kind, bytes) {
     }
   }
 }
-function createExplorerFileAdmin({db,bucket,FieldValue,HttpsError,ownerUid}) {
+function createExplorerFileAdmin({db,bucket,FieldValue,HttpsError,ownerUid,useV3=()=>false}) {
   return async request => {
     const uid = request.auth?.uid;
     if (!id(uid) || uid !== ownerUid() || request.auth.token?.firebase?.sign_in_provider !== 'google.com' || request.auth.token?.elpReadOnlyOwnerUid) throw new HttpsError('permission-denied','需要教材擁有者登入');
@@ -83,9 +84,16 @@ function createExplorerFileAdmin({db,bucket,FieldValue,HttpsError,ownerUid}) {
       catch(e) { if (Number(e.code)!==412) throw e; const [existing]=await file.download(); if(hash(existing)!==sha) fail('data-loss','既有檔案雜湊不一致'); }
     }
     const snapshotRef=db.doc(root+'snapshots/catalog'), stateRef=db.doc(root+'syncV2/state');
+    const v3=useV3();
     return db.runTransaction(async tx => {
-      const [snapshotDoc,stateDoc,materialDoc,tombstone] = await Promise.all([tx.get(snapshotRef),tx.get(stateRef),tx.get(materialRef),tx.get(db.doc(root+'libraryChanges/materialDeleted_'+d.materialId))]);
-      let catalog=snapshotDoc.data(); const state=stateDoc.data();
+      const view=v3?await readExplorerCatalogV3({db,tx,uid}):null;
+      const [materialDoc,tombstone]=await Promise.all([tx.get(materialRef),tx.get(db.doc(root+'libraryChanges/materialDeleted_'+d.materialId))]);
+      let catalog,state;
+      if(view){catalog=structuredClone(view.catalog);state={catalogReady:true,epoch:view.state.generation,catalogRevision:view.state.revision};}
+      else {
+        const [snapshotDoc,stateDoc]=await Promise.all([tx.get(snapshotRef),tx.get(stateRef)]);
+        catalog=snapshotDoc.data();state=stateDoc.data();
+      }
       if (!catalog || !state?.catalogReady || catalog.epoch!==state.epoch || catalog.highWater!==state.catalogRevision) fail('aborted','Catalog 尚未就緒');
       if (tombstone.exists) fail('failed-precondition','教材已刪除');
       const mutations=[], writes=[];
@@ -107,6 +115,10 @@ function createExplorerFileAdmin({db,bucket,FieldValue,HttpsError,ownerUid}) {
         writes.push([ref,remove?null:manifest]);
         mutations.push({scope:subtitle?'subtitles':'learning',id:d.materialId+':'+(subtitle?d.language:'current'),operation:remove?'delete':'upsert',entity:manifest});
       }
+      if(view){
+        const revision=await commitExplorerCatalogV3({db,tx,FieldValue,uid,view,writes});
+        return {ok:true,generation:view.state.generation,revision,materialId:d.materialId,sha256:sha||d.sha256||null};
+      }
       for(const m of mutations) {
         const sequence=catalog.highWater+1;
         catalog=applyCatalogMutation(catalog,m,sequence);
@@ -118,7 +130,7 @@ function createExplorerFileAdmin({db,bucket,FieldValue,HttpsError,ownerUid}) {
       tx.set(snapshotRef,catalog);
       tx.set(stateRef,{...state,catalogRevision:catalog.highWater,updatedAt:FieldValue.serverTimestamp()});
       return {ok:true,revision:catalog.highWater,materialId:d.materialId,sha256:sha||d.sha256||null};
-    },{maxAttempts:10});
+    },{maxAttempts:v3?3:10});
   };
 }
 module.exports={createExplorerFileAdmin,validateText,canonicalLearning};
