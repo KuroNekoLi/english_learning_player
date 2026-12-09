@@ -363,6 +363,9 @@ final class FirebaseSyncRuntime {
           revision: revision,
         );
       } on SyncFailure catch (error) {
+        if (error.code == 'invalid_sync_v2_catalog_event') {
+          return recoverSnapshot('snapshot_invalid_event_recovery');
+        }
         if (error.code != 'sync_v2_sequence_gap') rethrow;
         return recoverSnapshot('snapshot_sequence_recovery');
       }
@@ -370,15 +373,23 @@ final class FirebaseSyncRuntime {
         return recoverSnapshot('snapshot_sequence_recovery');
       }
       for (final event in events) {
+        if (event.sequence > remote.catalogRevision) break;
         if (event.epoch != remote.epoch || event.sequence != revision + 1) {
           return recoverSnapshot('snapshot_sequence_recovery');
         }
-        final material = await repository.applySyncV2CatalogEvent(
-          projectId: transport.documents.endpoint.project,
-          event: event,
-          nowMs: DateTime.now().millisecondsSinceEpoch,
-        );
-        if (material != null) changed.add(material);
+        try {
+          final material = await repository.applySyncV2CatalogEvent(
+            projectId: transport.documents.endpoint.project,
+            event: event,
+            nowMs: DateTime.now().millisecondsSinceEpoch,
+          );
+          if (material != null) changed.add(material);
+        } on SyncFailure catch (error) {
+          // Do not skip an invalid event or acknowledge its cursor. Recover
+          // once from the independently validated authoritative snapshot.
+          if (error.kind != SyncFailureKind.invalidData) rethrow;
+          return recoverSnapshot('snapshot_invalid_payload_recovery');
+        }
         revision = event.sequence;
         metrics.journalEvents++;
         metrics.cursorAcknowledgements++;

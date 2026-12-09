@@ -397,7 +397,7 @@ final class FirebaseSyncViewModel extends Notifier<FirebaseSyncViewState> {
           if (_currentPass(owner, pass)) {
             state = state.copyWith(
               catalogRefreshIssue: error is SyncFailure
-                  ? _failureMessage(error)
+                  ? '${_failureMessage(error)}（${safeSyncCode(error.code)}）'
                   : '教材索引更新失敗，已保留本機資料。',
             );
           }
@@ -444,7 +444,7 @@ final class FirebaseSyncViewModel extends Notifier<FirebaseSyncViewState> {
       if (_currentPass(owner, pass)) {
         state = state.copyWith(
           catalogRefreshIssue: error is SyncFailure
-              ? _failureMessage(error)
+              ? '${_failureMessage(error)}（${safeSyncCode(error.code)}）'
               : '教材索引更新失敗，已保留本機資料。',
         );
       }

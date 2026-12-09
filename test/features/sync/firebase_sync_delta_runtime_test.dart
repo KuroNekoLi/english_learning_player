@@ -547,6 +547,39 @@ void main() {
     );
     expect((await v2Store.read())?.catalogRevision, 22);
 
+    // Invalid historical envelopes and payloads must recover once from
+    // a current validated snapshot, not silently skip or advance the cursor.
+    snapshotTransport.epoch = 3;
+    http.syncStateCatalogRevision = 23;
+    snapshotTransport.revision = 23;
+    http.includeV2CatalogEvent = true;
+    http.v2EventSequence = 23;
+    http.invalidV2Envelope = true;
+    await v2Runtime.refresh();
+    expect((await v2Store.read())?.catalogRevision, 23);
+    http.invalidV2Envelope = false;
+    http.invalidV2Payload = true;
+    http.v2EventSequence = 24;
+    http.syncStateCatalogRevision = 24;
+    snapshotTransport.revision = 23;
+    await expectLater(
+      v2Runtime.refresh(),
+      throwsA(
+        isA<SyncFailure>().having(
+          (e) => e.code,
+          'code',
+          'sync_v2_snapshot_stale',
+        ),
+      ),
+    );
+    expect((await v2Store.read())?.catalogRevision, 23);
+    snapshotTransport.revision = 24;
+    await v2Runtime.refresh();
+    expect((await v2Store.read())?.catalogRevision, 24);
+    http.invalidV2Payload = false;
+    http.includeV2CatalogEvent = false;
+    snapshotTransport.epoch = 4;
+
     // A new epoch must bootstrap without losing an offline progress write.
     await progressRepository.recordCheckpoint(
       stream: (
@@ -930,6 +963,8 @@ final class _EmptyHttp extends FirebaseHttp {
   bool includeMaterialEvent = false;
   bool invalidMaterialDocument = false;
   bool includeV2CatalogEvent = false;
+  bool invalidV2Envelope = false;
+  bool invalidV2Payload = false;
   int v2EventSequence = 18;
   int syncStateEpoch = 3;
   int syncStateCatalogRevision = 17;
@@ -969,7 +1004,13 @@ final class _EmptyHttp extends FirebaseHttp {
     requestBytes += bytes?.length ?? 0;
     if (method == 'POST' && uri.path.endsWith('/catalogEvents:runQuery')) {
       return _response(
-        includeV2CatalogEvent ? _v2CatalogEvent(v2EventSequence) : '[]',
+        includeV2CatalogEvent
+            ? _v2CatalogEvent(
+                v2EventSequence,
+                invalidEnvelope: invalidV2Envelope,
+                invalidPayload: invalidV2Payload,
+              )
+            : '[]',
       );
     }
     if (method == 'POST' && uri.path.endsWith('/wordBankEvents:runQuery')) {
@@ -1139,7 +1180,11 @@ final class _SnapshotTransport implements AccountSnapshotTransport {
   }
 }
 
-String _v2CatalogEvent(int sequence) {
+String _v2CatalogEvent(
+  int sequence, {
+  bool invalidEnvelope = false,
+  bool invalidPayload = false,
+}) {
   final hash = 'a' * 64;
   final mutation = <String, Object?>{
     'scope': 'materials',
@@ -1148,7 +1193,7 @@ String _v2CatalogEvent(int sequence) {
     'entity': <String, Object?>{
       'schemaVersion': 1,
       'ownerId': 'cloud-owner',
-      'status': 'cloudReady',
+      'status': invalidPayload ? 'invalid' : 'cloudReady',
       'materialId': 'snapshot-material',
       'title': 'Updated from payload',
       'audioAssetId': 'snapshot-asset',
@@ -1166,7 +1211,7 @@ String _v2CatalogEvent(int sequence) {
         'name':
             'projects/demo-delta-runtime-test/databases/(default)/documents/users/cloud-owner/syncV2/catalogEvents/items/e${sequence.toString().padLeft(16, '0')}',
         'fields': _structuredFields({
-          'protocolVersion': 2,
+          'protocolVersion': invalidEnvelope ? 99 : 2,
           'epoch': 3,
           'sequence': sequence,
           'entityScope': 'materials',

@@ -27,6 +27,13 @@ String safeSyncCode(String? code) {
   if (RegExp(r'^firebase_http_[1-5][0-9]{2}$').hasMatch(code)) return code;
   return const {
         'network_unavailable',
+        'sync_v2_sequence_gap',
+        'sync_v2_snapshot_stale',
+        'invalid_sync_state',
+        'invalid_account_snapshot',
+        'invalid_catalog',
+        'invalid_sync_v2_catalog_payload',
+        'invalid_sync_v2_catalog_event',
         'network_timeout',
         'unauthenticated',
         'account_changed',
