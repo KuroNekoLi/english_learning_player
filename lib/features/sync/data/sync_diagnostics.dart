@@ -27,6 +27,7 @@ String safeSyncCode(String? code) {
   if (RegExp(r'^firebase_http_[1-5][0-9]{2}$').hasMatch(code)) return code;
   return const {
         'network_unavailable',
+        'firestore_read_budget_exhausted',
         'word_context_id_collision',
         'word_bank_write_conflict',
         'invalid_word_bank_event_id',

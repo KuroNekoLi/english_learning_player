@@ -97,7 +97,11 @@ final class PlayerSessionResources {
       playing: snapshot.playing,
       reason: reason,
     );
-    _flushPriorityCheckpoint(debounce: reason == 'seek');
+    if (reason == 'seek' && snapshot.playing) {
+      _flushPeriodicProgressSync();
+    } else {
+      _flushPriorityCheckpoint(debounce: reason == 'seek');
+    }
   }
 
   Future<void> onLifecycleExit(PlaybackSnapshot snapshot) async {

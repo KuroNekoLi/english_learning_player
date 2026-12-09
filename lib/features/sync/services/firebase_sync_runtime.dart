@@ -1,10 +1,12 @@
 import 'package:flutter/foundation.dart';
+import 'package:crypto/crypto.dart';
 
 import '../data/sync_diagnostics.dart';
 
 import 'package:uuid/uuid.dart';
 
 import '../../../core/firebase/firebase_sync_log.dart';
+import '../../../core/firebase/firebase_read_budget.dart';
 import '../../../core/sync/sync_contracts.dart';
 import '../../../core/sync/sync_delta_event.dart';
 import '../../../core/media_cache/remote_playback_descriptor.dart';
@@ -140,17 +142,85 @@ final class FirebaseSyncRuntime {
     return true;
   }
 
+  /// Local catalog manifests are the revision authority for playback
+  /// hydration. Missing or unverified evidence falls back to the cloud.
+  Future<bool> _hasVerifiedPlaybackSidecar(String id, String scope) async {
+    final store = syncV2Store;
+    if (store == null) return false;
+    final before = await store.read();
+    if (before == null) return false;
+    final manifests = await repository.playbackManifests(id, scope);
+    if (manifests.isEmpty) return false;
+    bool matchesBytes(List<int> bytes, Map<String, Object?> manifest) =>
+        bytes.length == manifest['byteLength'] &&
+        sha256.convert(bytes).toString() == manifest['sha256'];
+    if (scope == 'subtitles') {
+      final tracks = await repository.listSubtitleTracks(id);
+      for (final manifest in manifests) {
+        final language = manifest['languageTag'];
+        if (language is! String ||
+            !tracks.any(
+              (track) =>
+                  track.isSelected &&
+                  track.languageTag.toLowerCase() == language.toLowerCase() &&
+                  track.offsetMs == (manifest['offsetMs'] ?? 0) &&
+                  track.usesBilingualProjection ==
+                      (manifest['cueProjection'] == 'bilingual') &&
+                  matchesBytes(track.originalBytes, manifest),
+            )) {
+          return false;
+        }
+      }
+      // Obsolete downloaded selections must still enter reconciliation.
+      if (tracks.any(
+        (track) =>
+            track.isSelected &&
+            track.isDownloadedReplica &&
+            !manifests.any(
+              (manifest) =>
+                  manifest['languageTag'] == track.languageTag &&
+                  matchesBytes(track.originalBytes, manifest),
+            ),
+      )) {
+        return false;
+      }
+    } else {
+      final service = learning;
+      if (service == null || manifests.length != 1) return false;
+      final manifest = manifests.single;
+      final documentId = manifest['documentId'];
+      if (documentId is! String) return false;
+      final current = await service.repository.current(id);
+      if (current == null ||
+          !current.canLocate ||
+          current.revision.documentId != documentId) {
+        return false;
+      }
+      final bytes = await service.repository.exportRevision(id, documentId);
+      if (bytes == null || !matchesBytes(bytes, manifest)) return false;
+    }
+    final after = await store.read();
+    return after != null &&
+        before.epoch == after.epoch &&
+        before.catalogRevision == after.catalogRevision &&
+        await _canPrepare(id);
+  }
+
   Future<void> preparePlaybackSubtitles(
     String id, {
     required void Function() onDownload,
+    bool force = false,
   }) async {
-    if (await _canPrepare(id)) {
+    if (await _canPrepare(id) &&
+        (force || !await _hasVerifiedPlaybackSidecar(id, 'subtitles'))) {
       await _downloadSubtitles(id, onDownload: onDownload);
     }
   }
 
-  Future<void> preparePlaybackLearning(String id) async {
-    if (await _canPrepare(id) && !await _downloadLearning(id)) {
+  Future<void> preparePlaybackLearning(String id, {bool force = false}) async {
+    if (await _canPrepare(id) &&
+        (force || !await _hasVerifiedPlaybackSidecar(id, 'learning')) &&
+        !await _downloadLearning(id)) {
       throw const SyncFailure(
         SyncFailureKind.transient,
         'learning_sync_unavailable',
@@ -218,11 +288,14 @@ final class FirebaseSyncRuntime {
     void Function(int done, int total)? onHydration,
     String triggerSource = 'automatic',
     bool allowReconciliation = true,
-  }) => _catalogPass ??= _runCatalogPass(
-    onCatalog: onCatalog,
-    onHydration: onHydration,
-    triggerSource: triggerSource,
-    allowReconciliation: allowReconciliation,
+  }) => _catalogPass ??= FirebaseReadBudget.run(
+    triggerSource,
+    () => _runCatalogPass(
+      onCatalog: onCatalog,
+      onHydration: onHydration,
+      triggerSource: triggerSource,
+      allowReconciliation: allowReconciliation,
+    ),
   );
 
   Future<List<CloudMaterialMetadata>> _runCatalogPass({
@@ -350,6 +423,11 @@ final class FirebaseSyncRuntime {
       return _readProjectedV2Catalog();
     }
 
+    // A validated snapshot is cheaper than replaying hundreds of events.
+    // Never advance the cursor without importing the authoritative snapshot.
+    if (remote.catalogRevision - local.catalogRevision > 500) {
+      return recoverSnapshot('snapshot_read_budget');
+    }
     metrics.mode = 'delta_payload';
     metrics.cursorBefore = '${local.epoch}:${local.catalogRevision}';
     var revision = local.catalogRevision;
@@ -361,6 +439,7 @@ final class FirebaseSyncRuntime {
         events = await syncV2CatalogTransport!.listAfter(
           uid,
           revision: revision,
+          throughRevision: remote.catalogRevision,
         );
       } on SyncFailure catch (error) {
         if (error.code == 'invalid_sync_v2_catalog_event') {
@@ -468,12 +547,16 @@ final class FirebaseSyncRuntime {
           initializedAtMs: _clock().millisecondsSinceEpoch,
         );
       }
-      while (revision < remote.wordBankRevision) {
+      // Word-bank snapshots may be older than the journal. Bound work per
+      // pass and resume from the durable cursor, rather than dropping events.
+      var remainingPages = 4;
+      while (revision < remote.wordBankRevision && remainingPages-- > 0) {
         final List<SyncV2CatalogEvent> page;
         try {
           page = await journal.listAfter(
             uid,
             revision: revision,
+            throughRevision: remote.wordBankRevision,
             wordBank: true,
             limit: 25,
           );
@@ -1067,8 +1150,8 @@ final class FirebaseSyncRuntime {
         // background pass reaches this lesson's subtitles and resume position.
         await Future.wait([
           () async {
-            await _downloadSubtitles(materialId);
-            await _downloadLearning(materialId);
+            await preparePlaybackSubtitles(materialId, onDownload: () {});
+            await preparePlaybackLearning(materialId);
           }(),
           _downloadProgress(materialId),
         ]);

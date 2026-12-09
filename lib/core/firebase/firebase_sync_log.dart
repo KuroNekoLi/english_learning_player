@@ -4,6 +4,8 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:uuid/uuid.dart';
 
+import 'firebase_read_budget.dart';
+
 /// Debug-only, privacy-preserving tracing for Firebase synchronization.
 final class FirebaseSyncLog {
   FirebaseSyncLog._();
@@ -116,6 +118,15 @@ final class FirebaseSyncLog {
               : "ok"}',
         );
         stats.log(id, trigger);
+        final budget = FirebaseReadBudget.current;
+        if (budget != null) {
+          debugPrint(
+            'ELP_SYNC_READ_BUDGET run=$id trigger=$trigger '
+            'reservedReads=${budget.reservedReads} maxReads=${budget.maxReservedReads} '
+            'requests=${budget.requests} maxRequests=${budget.maxRequests} '
+            'exhausted=${budget.exhausted}',
+          );
+        }
       }
     }
   }
@@ -127,6 +138,7 @@ final class FirebaseSyncLog {
     int? length,
     Stream<List<int>>? body,
   }) {
+    FirebaseReadBudget.current?.reserve(method, uri, bytes);
     final category = _category(uri, bytes);
     final verb = method.toUpperCase();
     _stats?.request(category, verb, bytes?.length ?? length);

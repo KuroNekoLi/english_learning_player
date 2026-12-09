@@ -13,6 +13,7 @@ final class FirebaseSyncV2CatalogTransport {
   Future<List<SyncV2CatalogEvent>> listAfter(
     String uid, {
     required int revision,
+    required int throughRevision,
     int limit = 500,
     bool wordBank = false,
   }) async {
@@ -22,6 +23,7 @@ final class FirebaseSyncV2CatalogTransport {
         session.cloudUid != uid ||
         caller == null ||
         revision < 0 ||
+        throughRevision <= revision ||
         limit < 1 ||
         limit > 1000) {
       throw const SyncFailure(
@@ -50,10 +52,24 @@ final class FirebaseSyncV2CatalogTransport {
             {'collectionId': 'items'},
           ],
           'where': {
-            'fieldFilter': {
-              'field': {'fieldPath': 'sequence'},
-              'op': 'GREATER_THAN',
-              'value': {'integerValue': '$revision'},
+            'compositeFilter': {
+              'op': 'AND',
+              'filters': [
+                {
+                  'fieldFilter': {
+                    'field': {'fieldPath': 'sequence'},
+                    'op': 'GREATER_THAN',
+                    'value': {'integerValue': '$revision'},
+                  },
+                },
+                {
+                  'fieldFilter': {
+                    'field': {'fieldPath': 'sequence'},
+                    'op': 'LESS_THAN_OR_EQUAL',
+                    'value': {'integerValue': '$throughRevision'},
+                  },
+                },
+              ],
             },
           },
           'orderBy': const [
@@ -104,6 +120,7 @@ final class FirebaseSyncV2CatalogTransport {
           epoch < 1 ||
           sequence is! int ||
           sequence <= revision ||
+          sequence > throughRevision ||
           scope is! String ||
           !(wordBank
               ? const {'wordBank', 'wordContexts'}.contains(scope)

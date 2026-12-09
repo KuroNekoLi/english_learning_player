@@ -40,6 +40,7 @@ final class _SyncLandingState extends ConsumerState<SyncLanding>
   SyncPreferenceKey? _key;
   bool _asking = false;
   bool _running = false;
+  bool _networkWasOffline = false;
   String _triggerSource = 'startup';
 
   @override
@@ -122,8 +123,13 @@ final class _SyncLandingState extends ConsumerState<SyncLanding>
   void _networkChanged(List<ConnectivityResult> results) {
     if (results.isEmpty ||
         results.every((result) => result == ConnectivityResult.none)) {
+      _networkWasOffline = true;
       return;
     }
+    // Connectivity may report several online interfaces during a single
+    // transition. Only a real offline-to-online transition resets backoff.
+    if (!_networkWasOffline) return;
+    _networkWasOffline = false;
     _idlePolls = 0;
     _nextCatalog = null;
     _triggerSource = 'network_restored';

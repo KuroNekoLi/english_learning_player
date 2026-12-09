@@ -113,8 +113,17 @@ service cloud.firestore {
       return exists(/databases/$(database)/documents/users/$(uid)/materialIdentities/$(sha))
         || exists(/databases/$(database)/documents/users/$(uid)/syncV2/materialIdentityPolicy);
     }
-    function identityMatchesAfter(uid, materialId, sha) {
-      return getAfter(/databases/$(database)/documents/users/$(uid)/materialIdentities/$(sha)).data.materialId == materialId;
+    function validIdentityAfter(uid, materialId, sha) {
+      let identityPath = /databases/$(database)/documents/users/$(uid)/materialIdentities/$(sha);
+      // The common atomic publication path does not need a policy lookup.
+      // Keep the legacy policy check only when no post-commit identity exists.
+      return existsAfter(identityPath)
+        ? getAfter(identityPath).data.materialId == materialId
+        : !materialIdentityRequired(uid, sha);
+    }
+    function identityParentMatchesAfter(uid, materialId, sha) {
+      let parent = getAfter(/databases/$(database)/documents/users/$(uid)/materials/$(materialId)).data;
+      return parent.assetSha256 == sha && parent.ownerId == uid;
     }
     match /users/{uid}/materialIdentities/{sha} {
       allow get: if canReadOwner(uid);
@@ -128,8 +137,7 @@ service cloud.firestore {
         && request.resource.data.sha256 == sha
         && request.resource.data.materialId is string
         && request.resource.data.materialId.matches('^[A-Za-z0-9_-]{1,128}$')
-        && getAfter(/databases/$(database)/documents/users/$(uid)/materials/$(request.resource.data.materialId)).data.assetSha256 == sha
-        && getAfter(/databases/$(database)/documents/users/$(uid)/materials/$(request.resource.data.materialId)).data.ownerId == uid
+        && identityParentMatchesAfter(uid, request.resource.data.materialId, sha)
         && !exists(/databases/$(database)/documents/users/$(uid)/libraryChanges/$('materialDeleted_' + request.resource.data.materialId));
       allow update, delete: if false;
     }
@@ -143,10 +151,7 @@ service cloud.firestore {
       allow create: if canWriteOwner(uid) && validMaterial(uid, materialId)
         && !existsAfter(/databases/$(database)/documents/users/$(uid)/libraryChanges/$('materialDeleted_' + materialId))
         && exists(/databases/$(database)/documents/users/$(uid)/mediaAssets/$(request.resource.data.audioAssetId))
-        && (!materialIdentityRequired(uid, request.resource.data.assetSha256)
-          || identityMatchesAfter(uid, materialId, request.resource.data.assetSha256))
-        && (!existsAfter(/databases/$(database)/documents/users/$(uid)/materialIdentities/$(request.resource.data.assetSha256))
-          || identityMatchesAfter(uid, materialId, request.resource.data.assetSha256));
+        && validIdentityAfter(uid, materialId, request.resource.data.assetSha256);
       allow update: if canWriteOwner(uid) && validMaterial(uid, materialId)
         && request.resource.data == resource.data;
       allow delete: if false;

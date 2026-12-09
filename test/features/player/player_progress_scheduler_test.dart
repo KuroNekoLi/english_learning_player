@@ -55,6 +55,15 @@ void main() {
       await pumpEventQueue();
       expect(periodicUploads, 2);
 
+      // Frequent seek while playing persists immediately but must not bypass
+      // the cloud cadence with a forced commit.
+      for (var i = 0; i < 10; i++) {
+        await audio.seekTo(Duration(milliseconds: 121000 + i * 1000));
+        await resources.savePosition(audio.snapshot);
+        await pumpEventQueue();
+      }
+      expect(priorityUploads, 0);
+      expect(periodicUploads, 12);
       await audio.pause();
       await resources.savePosition(audio.snapshot, reason: 'pause');
       await pumpEventQueue();
@@ -66,7 +75,7 @@ void main() {
       audio.advanceTo(150000);
       await pumpEventQueue();
       expect(repository.checkpoints, hasLength(localBeforePreview));
-      expect(periodicUploads, 2);
+      expect(periodicUploads, 12);
 
       await resources.close(CheckpointState.paused);
       await audio.dispose();

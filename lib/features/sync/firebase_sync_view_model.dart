@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/db/account_database_providers.dart';
 import '../../core/firebase/firebase_sync_log.dart';
+import '../../core/firebase/firebase_read_budget.dart';
 import '../../core/sync/sync_contracts.dart';
 import '../dictionary/dictionary_dependencies.dart';
 import '../library/library_view_model.dart';
@@ -108,12 +109,14 @@ final class FirebaseSyncViewModel extends Notifier<FirebaseSyncViewState> {
   FirebaseSyncViewState build() {
     ref.watch(accountScopeProvider);
     _retryAfter = null;
+    _readCircuit.resetForAccount();
     _automaticRetryCount = 0;
     _activePass = null;
     return const FirebaseSyncViewState();
   }
 
   DateTime? _retryAfter;
+  final _readCircuit = FirebaseReadCircuit();
   int _automaticRetryCount = 0;
   final Random _retryJitter = Random.secure();
   Object? _activePass;
@@ -193,11 +196,14 @@ final class FirebaseSyncViewModel extends Notifier<FirebaseSyncViewState> {
   Future<void> syncAutomatically({
     required bool refreshCatalog,
     String triggerSource = 'automatic',
-  }) => FirebaseSyncLog.run(
+  }) => FirebaseReadBudget.run(
     triggerSource,
-    () => _syncAutomatically(
-      refreshCatalog: refreshCatalog,
-      triggerSource: triggerSource,
+    () => FirebaseSyncLog.run(
+      triggerSource,
+      () => _syncAutomatically(
+        refreshCatalog: refreshCatalog,
+        triggerSource: triggerSource,
+      ),
     ),
   );
 
@@ -208,7 +214,8 @@ final class FirebaseSyncViewModel extends Notifier<FirebaseSyncViewState> {
     if (ref.read(localResetGateProvider) ||
         state.busy ||
         _activePass != null ||
-        (_retryAfter?.isAfter(DateTime.now()) ?? false)) {
+        (_retryAfter?.isAfter(DateTime.now()) ?? false) ||
+        _readCircuit.isOpen(DateTime.now())) {
       return;
     }
     final owner = ref.read(accountScopeProvider).ownerId;
@@ -299,7 +306,8 @@ final class FirebaseSyncViewModel extends Notifier<FirebaseSyncViewState> {
           return;
         }
       }
-      notifyNetworkAvailable();
+      // A successful queue-only pass is not proof that the catalog endpoint
+      // recovered. Preserve its failure count until a catalog refresh succeeds.
       if (!refreshCatalog) return;
       await _observeQueue(current, owner, pass);
       if (!_currentPass(owner, pass)) return;
@@ -311,6 +319,10 @@ final class FirebaseSyncViewModel extends Notifier<FirebaseSyncViewState> {
         triggerSource: triggerSource,
         allowReconciliation: true,
       );
+      if (_currentPass(owner, pass) &&
+          !(FirebaseReadBudget.current?.exhausted ?? false)) {
+        notifyNetworkAvailable();
+      }
       if (!await _canPresent(current) ||
           !_currentPass(owner, pass) ||
           state.busy) {
@@ -348,8 +360,28 @@ final class FirebaseSyncViewModel extends Notifier<FirebaseSyncViewState> {
         );
       }
     } finally {
+      _recordReadBudgetTrip(owner, pass);
       await _finishPass(runtime, owner, pass);
     }
+  }
+
+  void _recordReadBudgetTrip(String owner, Object pass) {
+    if (!_currentPass(owner, pass) ||
+        !(FirebaseReadBudget.current?.exhausted ?? false)) {
+      return;
+    }
+    _readCircuit.recordExhaustion(DateTime.now());
+    _recordIssue(
+      owner,
+      pass,
+      const SyncFailure(
+        SyncFailureKind.transient,
+        FirebaseReadBudget.exhaustedCode,
+      ),
+    );
+    state = state.copyWith(
+      status: 'Firestore \u8b80\u53d6\u5df2\u9054\u672c\u8f2a\u4e0a\u9650\uff0c\u81ea\u52d5\u540c\u6b65\u66ab\u505c 15 \u5206\u9418\u3002',
+    );
   }
 
   Future<List<CloudMaterialMetadata>> _refreshCatalog(
@@ -407,7 +439,10 @@ final class FirebaseSyncViewModel extends Notifier<FirebaseSyncViewState> {
 
   /// Explicit local-library refresh: reuse the existing serialized catalog pass.
   /// No separate discovery, media upload, or pending offline-download loop.
-  Future<void> refreshCatalogForRetrieval() async {
+  Future<void> refreshCatalogForRetrieval() =>
+      FirebaseReadBudget.run('manual_retrieval', _refreshCatalogForRetrieval);
+
+  Future<void> _refreshCatalogForRetrieval() async {
     if (ref.read(localResetGateProvider) || state.busy || _activePass != null) {
       return;
     }
@@ -449,6 +484,7 @@ final class FirebaseSyncViewModel extends Notifier<FirebaseSyncViewState> {
         );
       }
     } finally {
+      _recordReadBudgetTrip(owner, pass);
       await _finishPass(runtime, owner, pass);
     }
   }
@@ -472,7 +508,10 @@ final class FirebaseSyncViewModel extends Notifier<FirebaseSyncViewState> {
 
   void clearDownloadProgress() => state = state.copyWith(downloadProgress: {});
 
-  Future<void> sync() => FirebaseSyncLog.run('manual', _sync);
+  Future<void> sync() => FirebaseReadBudget.run(
+    'manual',
+    () => FirebaseSyncLog.run('manual', _sync),
+  );
 
   Future<void> _sync() async {
     if (ref.read(localResetGateProvider) || state.busy || _activePass != null) {
@@ -610,6 +649,7 @@ final class FirebaseSyncViewModel extends Notifier<FirebaseSyncViewState> {
         }
       });
     } finally {
+      _recordReadBudgetTrip(owner, pass);
       await _finishPass(runtime, owner, pass);
     }
   }

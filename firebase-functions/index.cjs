@@ -26,6 +26,12 @@ const accountSnapshotEnabled = defineBoolean('ELP_ACCOUNT_SNAPSHOT_ENABLED', { d
 const progressSnapshotProjector = createProgressSnapshotProjector({ db: getFirestore(), FieldValue });
 const progressSnapshotEnabled = defineBoolean('ELP_PROGRESS_SNAPSHOT_ENABLED', { default: true });
 const deltaRegion = process.env.ELP_PROGRESS_REGION || 'us-central1';
+// Keep a reversible cutover gate until every active client is on Snapshot V2.
+// Word bank/context triggers also publish V2 and must not use this gate.
+const legacyCatalogJournalEnabled = defineBoolean('ELP_LEGACY_CATALOG_JOURNAL_ENABLED', { default: true });
+function legacyJournal(event, scope, id, materialId) {
+  return legacyCatalogJournalEnabled.value() ? deltaWriter(event, scope, id, materialId) : null;
+}
 const retentionMode = defineString('ELP_SYNC_RETENTION_MODE', { default: 'off' });
 const wordBankRetentionMode = defineString('ELP_WORD_BANK_RETENTION_MODE', { default: 'off' });
 const retentionOwner = defineString('ELP_SYNC_RETENTION_OWNER_UID', { default: '' });
@@ -98,21 +104,21 @@ async function projectCatalogWhenEnabled(event, scope, id) {
 
 exports.journalMaterialChange = onDocumentWritten({
   document: 'users/{uid}/materials/{materialId}', region: deltaRegion, retry: true,
-}, (event) => deltaWriter(event, 'materials', event.params.materialId, event.params.materialId));
+}, (event) => legacyJournal(event, 'materials', event.params.materialId, event.params.materialId));
 exports.projectCatalogMaterialChange = onDocumentWritten({
   ...catalogTriggerOptions,
   document: 'users/{uid}/materials/{materialId}',
 }, (event) => projectCatalogWhenEnabled(event, 'materials', event.params.materialId));
 exports.journalSubtitleChange = onDocumentWritten({
   document: 'users/{uid}/materials/{materialId}/subtitleTracks/{language}', region: deltaRegion, retry: true,
-}, (event) => deltaWriter(event, 'subtitles', `${event.params.materialId}:${event.params.language}`, event.params.materialId));
+}, (event) => legacyJournal(event, 'subtitles', `${event.params.materialId}:${event.params.language}`, event.params.materialId));
 exports.projectCatalogSubtitleChange = onDocumentWritten({
   ...catalogTriggerOptions,
   document: 'users/{uid}/materials/{materialId}/subtitleTracks/{language}',
 }, (event) => projectCatalogWhenEnabled(event, 'subtitles', `${event.params.materialId}:${event.params.language}`));
 exports.journalLearningChange = onDocumentWritten({
   document: 'users/{uid}/materials/{materialId}/learningDocuments/{documentId}', region: deltaRegion, retry: true,
-}, (event) => deltaWriter(event, 'learning', `${event.params.materialId}:${event.params.documentId}`, event.params.materialId));
+}, (event) => legacyJournal(event, 'learning', `${event.params.materialId}:${event.params.documentId}`, event.params.materialId));
 exports.projectCatalogLearningChange = onDocumentWritten({
   ...catalogTriggerOptions,
   document: 'users/{uid}/materials/{materialId}/learningDocuments/{documentId}',
@@ -121,21 +127,21 @@ exports.projectCatalogLearningChange = onDocumentWritten({
   : null);
 exports.journalStandaloneSubtitleChange = onDocumentWritten({
   document: 'users/{uid}/standaloneSubtitleFiles/{fileId}', region: deltaRegion, retry: true,
-}, (event) => deltaWriter(event, 'standaloneSubtitles', event.params.fileId));
+}, (event) => legacyJournal(event, 'standaloneSubtitles', event.params.fileId));
 exports.projectCatalogStandaloneSubtitleChange = onDocumentWritten({
   ...catalogTriggerOptions,
   document: 'users/{uid}/standaloneSubtitleFiles/{fileId}',
 }, (event) => projectCatalogWhenEnabled(event, 'standaloneSubtitles', event.params.fileId));
 exports.journalLibraryChange = onDocumentWritten({
   document: 'users/{uid}/libraryChanges/{changeId}', region: deltaRegion, retry: true,
-}, (event) => deltaWriter(event, 'library', event.params.changeId));
+}, (event) => legacyJournal(event, 'library', event.params.changeId));
 exports.projectCatalogLibraryChange = onDocumentWritten({
   ...catalogTriggerOptions,
   document: 'users/{uid}/libraryChanges/{changeId}',
 }, (event) => projectCatalogWhenEnabled(event, 'library', event.params.changeId));
 exports.journalProgressChange = onDocumentWritten({
   document: 'users/{uid}/progress/{materialId}', region: deltaRegion, retry: true,
-}, (event) => deltaWriter(event, 'progress', event.params.materialId, event.params.materialId));
+}, (event) => legacyJournal(event, 'progress', event.params.materialId, event.params.materialId));
 exports.projectProgressSparseSnapshot = onDocumentWritten({
   document: 'users/{uid}/progress/{materialId}', region: deltaRegion, retry: true,
 }, (event) => progressSnapshotEnabled.value() ? progressSnapshotProjector(event) : null);

@@ -2,6 +2,11 @@
   "indexes": [],
   "fieldOverrides": [
     {
+      "collectionGroup": "items",
+      "fieldPath": "payload",
+      "indexes": []
+    },
+    {
       "collectionGroup": "wordBankChunks",
       "fieldPath": "entries",
       "indexes": []

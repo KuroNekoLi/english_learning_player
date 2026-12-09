@@ -5,7 +5,7 @@ final class ProgressSyncPolicy {
 
   static const localCheckpointInterval = Duration(seconds: 15);
   static const cloudCheckpointInterval = Duration(seconds: 120);
-  static const prioritySeekDebounce = Duration(milliseconds: 300);
+  static const prioritySeekDebounce = Duration(seconds: 5);
 
   static bool localCheckpointDue(
     DateTime? last,

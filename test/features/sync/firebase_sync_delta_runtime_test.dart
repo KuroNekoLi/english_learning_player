@@ -2,6 +2,14 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:drift/native.dart';
+import 'package:crypto/crypto.dart';
+import 'package:english_learning_player/features/learning_content/data/sqlite_learning_content_repository.dart';
+import 'package:english_learning_player/features/sync/data/firebase_learning_sync.dart';
+
+import '../learning_content/learning_repository_test.dart' show seed, original;
+
+import 'package:english_learning_player/features/subtitles/domain/srt_parser.dart';
+import 'package:english_learning_player/features/subtitles/domain/subtitle_models.dart';
 import 'package:english_learning_player/core/db/account_scope.dart';
 import 'package:english_learning_player/core/db/local_database.dart';
 import 'package:english_learning_player/core/files/media_store.dart';
@@ -461,8 +469,193 @@ void main() {
         ),
         isTrue,
       );
+
+      // A backlog is consumed in bounded pages with a durable cursor.
+      http.wordBankEvents = [
+        for (var seq = 111; seq <= 235; seq++)
+          event(seq, record(seq, removed: true)),
+      ];
+      http.syncStateWordBankRevision = 235;
+      http.resetCounters();
+      await v2.refresh();
+      expect((await store.read())!.wordBankRevision, 210);
+      expect(
+        http.requests.where(
+          (request) => request.$2.path.endsWith('/wordBankEvents:runQuery'),
+        ),
+        hasLength(4),
+      );
+      http.resetCounters();
+      await v2.refresh();
+      expect((await store.read())!.wordBankRevision, 235);
+      expect(
+        http.requests.where(
+          (request) => request.$2.path.endsWith('/wordBankEvents:runQuery'),
+        ),
+        hasLength(1),
+      );
+      expect(await bank.pending(), hasLength(1));
     },
   );
+
+  test('playback reuses verified local subtitle manifest; changed or forced fetch reads cloud', () async {
+    final account = AccountScope(localUid, cloudUid: ownerUid);
+    final store = SqliteSyncV2Store(
+      database: database,
+      scope: account,
+      projectId: project,
+    );
+    final repository = runtime.repository;
+    await repository.applyAccountSnapshot(
+      projectId: project,
+      snapshot: await _SnapshotTransport().fetch(ownerUid),
+      initializedAtMs: 1,
+    );
+    final bytes = utf8.encode('1\n00:00:00,000 --> 00:00:01,000\nHello\n');
+    final manifest = <String, Object?>{
+      'languageTag': 'en',
+      'sha256': sha256.convert(bytes).toString(),
+      'byteLength': bytes.length,
+      'revision': 1,
+      'offsetMs': 0,
+      'cueProjection': 'original',
+    };
+    await database.customStatement(
+      'INSERT INTO sync_v2_manifest_catalog (owner_id, scope, entity_id, payload_json) VALUES (?, ?, ?, ?)',
+      [localUid, 'subtitles', 'snapshot-material:en', jsonEncode(manifest)],
+    );
+    await repository.saveDownloadedSubtitleTrack(
+      SubtitleTrack(
+        id: '2a9f4d41-f8e1-5f62-8c4a-9ab54a331206',
+        ownerId: localUid,
+        materialId: 'snapshot-material',
+        languageTag: 'en',
+        sourceName: 'cloud-en.srt',
+        originalBytes: bytes,
+        revision: 1,
+        offsetMs: 0,
+        selectionMode: SubtitleSelectionMode.automatic,
+        isSelected: true,
+        cues: const SrtParser().parse(bytes).cues,
+      ),
+    );
+    final playback = FirebaseSyncRuntime(
+      uid: ownerUid,
+      scopeId: localUid,
+      syncV2Store: store,
+      hasDueMedia: (_) async => false,
+      transport: runtime.transport,
+      downloader: runtime.downloader,
+      consent: runtime.consent,
+      repository: repository,
+      subtitles: FirebaseSubtitleSync(
+        uid: ownerUid,
+        localOwnerUid: localUid,
+        documents: runtime.transport.documents,
+        objects: runtime.transport.objects,
+        repository: repository,
+        consent: runtime.consent,
+      ),
+      progress: runtime.progress,
+      progressTransport: null,
+      progressCoordinator: null,
+    );
+    http.resetCounters();
+    for (var i = 0; i < 10; i++) {
+      await playback.preparePlaybackSubtitles(
+        'snapshot-material',
+        onDownload: () {},
+      );
+    }
+    expect(http.requests, isEmpty);
+    await playback.preparePlaybackSubtitles(
+      'snapshot-material',
+      onDownload: () {},
+      force: true,
+    );
+    expect(http.requests, hasLength(1));
+    http.resetCounters();
+    manifest['sha256'] = 'b' * 64;
+    await database.customStatement(
+      'UPDATE sync_v2_manifest_catalog SET payload_json = ? WHERE owner_id = ? AND scope = ? AND entity_id = ?',
+      [jsonEncode(manifest), localUid, 'subtitles', 'snapshot-material:en'],
+    );
+    await playback.preparePlaybackSubtitles(
+      'snapshot-material',
+      onDownload: () {},
+    );
+    expect(http.requests, hasLength(1));
+  });
+
+  test('playback reuses verified selected learning revision', () async {
+    final account = AccountScope(localUid, cloudUid: ownerUid);
+    final store = SqliteSyncV2Store(
+      database: database,
+      scope: account,
+      projectId: project,
+    );
+    final repository = runtime.repository;
+    await repository.applyAccountSnapshot(
+      projectId: project,
+      snapshot: await _SnapshotTransport().fetch(ownerUid),
+      initializedAtMs: 1,
+    );
+    await seed(database, account, 'snapshot-material');
+    final writer = SqliteLearningContentRepository(
+      scope: AccountScope(localUid),
+      database: database,
+    );
+    final rev = await writer.publish('snapshot-material', original());
+    final bytes = (await writer.exportRevision(
+      'snapshot-material',
+      rev.documentId,
+    ))!;
+    await database.customStatement(
+      'INSERT INTO sync_v2_manifest_catalog (owner_id, scope, entity_id, payload_json) VALUES (?, ?, ?, ?)',
+      [
+        localUid,
+        'learning',
+        'snapshot-material',
+        jsonEncode({
+          'documentId': rev.documentId,
+          'sha256': sha256.convert(bytes).toString(),
+          'byteLength': bytes.length,
+        }),
+      ],
+    );
+    final reader = SqliteLearningContentRepository(
+      scope: account,
+      database: database,
+    );
+    expect((await reader.current('snapshot-material'))?.canLocate, true);
+    final playback = FirebaseSyncRuntime(
+      uid: ownerUid,
+      scopeId: localUid,
+      syncV2Store: store,
+      hasDueMedia: (_) async => false,
+      transport: runtime.transport,
+      downloader: runtime.downloader,
+      consent: runtime.consent,
+      repository: repository,
+      subtitles: runtime.subtitles,
+      learning: FirebaseLearningSync(
+        uid: ownerUid,
+        documents: runtime.transport.documents,
+        objects: runtime.transport.objects,
+        repository: reader,
+        consent: runtime.consent,
+        readOnly: true,
+      ),
+      progress: runtime.progress,
+      progressTransport: null,
+      progressCoordinator: null,
+    );
+    http.resetCounters();
+    for (var i = 0; i < 10; i++) {
+      await playback.preparePlaybackLearning('snapshot-material');
+    }
+    expect(http.requests, isEmpty);
+  });
 
   test('snapshot bootstrap avoids legacy reads and ten idle polls each issue one Sync State GET', () async {
     final account = AccountScope(localUid, cloudUid: ownerUid);
@@ -689,6 +882,21 @@ void main() {
                 .getSingle())
             .read<int>('count');
     expect(queuedAfter, queuedBefore);
+
+    // A long-offline device uses the validated snapshot instead of replaying
+    // a large catalog journal. No runQuery or per-material GET is necessary.
+    http.resetCounters();
+    http.syncStateCatalogRevision = 1024;
+    snapshotTransport.revision = 1024;
+    await v2Runtime.refresh(triggerSource: 'automatic');
+    expect((await v2Store.read())?.catalogRevision, 1024);
+    expect(
+      http.requests.any(
+        (request) => request.$2.path.endsWith('/catalogEvents:runQuery'),
+      ),
+      isFalse,
+    );
+    expect(http.requests.length, lessThanOrEqualTo(3));
   });
 
   test('automatic progress uploads are throttled to 120 seconds and priority flush bypasses the delay', () async {
@@ -1082,6 +1290,14 @@ final class _EmptyHttp extends FirebaseHttp {
     requests.add((method, uri));
     requestBytes += bytes?.length ?? 0;
     if (method == 'POST' && uri.path.endsWith('/catalogEvents:runQuery')) {
+      final query = jsonDecode(utf8.decode(bytes!))['structuredQuery'];
+      final filters = query['where']['compositeFilter']['filters'] as List;
+      expect(filters[0]['fieldFilter']['op'], 'GREATER_THAN');
+      expect(filters[1]['fieldFilter']['op'], 'LESS_THAN_OR_EQUAL');
+      expect(
+        int.parse(filters[1]['fieldFilter']['value']['integerValue'] as String),
+        syncStateCatalogRevision,
+      );
       return _response(
         includeV2CatalogEvent
             ? _v2CatalogEvent(
@@ -1095,19 +1311,31 @@ final class _EmptyHttp extends FirebaseHttp {
     if (method == 'POST' && uri.path.endsWith('/wordBankEvents:runQuery')) {
       if (failWordBankDelta) return _response('', statusCode: 503);
       final query = jsonDecode(utf8.decode(bytes!))['structuredQuery'];
+      final filters = query['where']['compositeFilter']['filters'] as List;
       final revision = int.parse(
-        query['where']['fieldFilter']['value']['integerValue'] as String,
+        filters[0]['fieldFilter']['value']['integerValue'] as String,
       );
+      final throughRevision = int.parse(
+        filters[1]['fieldFilter']['value']['integerValue'] as String,
+      );
+      expect(filters[0]['fieldFilter']['op'], 'GREATER_THAN');
+      expect(filters[1]['fieldFilter']['op'], 'LESS_THAN_OR_EQUAL');
       return _response(
         jsonEncode([
-          for (final event in wordBankEvents)
-            if ((event['sequence'] as int) > revision)
-              {
-                'document': {
-                  'name': '${uri.path}/e${event['sequence']}',
-                  'fields': _structuredFields(event),
-                },
+          for (final event
+              in wordBankEvents
+                  .where(
+                    (event) =>
+                        (event['sequence'] as int) > revision &&
+                        (event['sequence'] as int) <= throughRevision,
+                  )
+                  .take(query['limit'] as int))
+            {
+              'document': {
+                'name': '${uri.path}/e${event['sequence']}',
+                'fields': _structuredFields(event),
               },
+            },
         ]),
       );
     }
@@ -1215,7 +1443,9 @@ final class _EmptyHttp extends FirebaseHttp {
         }),
       );
     }
-    if (method == 'GET' && uri.path.endsWith('/users/cloud-owner/materials')) {
+    if (method == 'GET' &&
+        (uri.path.endsWith('/users/cloud-owner/materials') ||
+            uri.path.endsWith('/materials/snapshot-material/subtitleTracks'))) {
       return _response('{"documents":[]}');
     }
     if (uri.path.endsWith('/materials/material-1')) {

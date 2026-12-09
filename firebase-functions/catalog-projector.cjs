@@ -200,7 +200,7 @@ function removeTombstone(snapshot, scope, id) {
 
 // Canonical publisher writes these fixed document IDs. Read them inside the
 // same transaction as the snapshot so parent/child trigger order is irrelevant.
-async function materialHydration(tx, db, uid, materialId) {
+async function materialHydration(tx, db, uid, materialId, knownSourceRef, knownSourceDoc) {
   const root = 'users/' + uid;
   const materialPath = root + '/materials/' + materialId;
   const specs = [
@@ -211,9 +211,33 @@ async function materialHydration(tx, db, uid, materialId) {
     ['learning', materialId + ':current', materialPath + '/learningDocuments/current'],
     ['library', 'materialDeleted_' + materialId, root + '/libraryChanges/materialDeleted_' + materialId],
   ];
-  const docs = await Promise.all(specs.map(([, , path]) => tx.get(db.doc(path))));
+  const docs = await Promise.all(specs.map(([, , path]) =>
+    path === knownSourceRef?.path && knownSourceDoc
+      ? knownSourceDoc : tx.get(db.doc(path))));
   return specs.flatMap(([scope, id], index) => docs[index].exists
     ? [{ scope, id, operation: 'upsert', entity: docs[index].data() }] : []);
+}
+
+function isExactLibraryReplay(snapshot, mutation) {
+  const change = mutation.entity;
+  if (mutation.scope !== 'library' || mutation.operation !== 'upsert' || !change) return false;
+  const { field, entityId, revision, opId, value } = change;
+  if (!['folderName', 'folderParent', 'materialTitle', 'materialFolders'].includes(field) ||
+      !Number.isSafeInteger(revision) || revision <= 0 || typeof opId !== 'string' ||
+      typeof value !== 'string') return false;
+  const target = snapshot[FIELDS[field]].find(item => item.id === entityId);
+  const version = target?.libraryFields?.[field];
+  if (!version || version.revision !== revision || version.opId !== opId) return false;
+  if (field === 'folderName') return target.name === value;
+  if (field === 'folderParent') return target.parentId === (value || null);
+  if (field === 'materialTitle') return target.displayName === value;
+  try {
+    const ids = JSON.parse(value);
+    return Array.isArray(ids) && ids.every(id => typeof id === 'string') &&
+      JSON.stringify(target.folderIds) === JSON.stringify([...new Set(ids)].sort());
+  } catch {
+    return false;
+  }
 }
 
 function dependentMaterialId(mutation) {
@@ -238,11 +262,14 @@ function createCatalogProjector({ db, FieldValue }) {
     const stateRef = db.doc(`users/${uid}/syncV2/state`);
     const receiptRef = db.doc(`users/${uid}/syncV2/catalogReceipts/items/${receiptId}`);
     return db.runTransaction(async (tx) => {
-      const [receipt, snapshotDoc, stateDoc, sourceDoc] = await Promise.all([
-        tx.get(receiptRef), tx.get(snapshotRef), tx.get(stateRef),
+      // A replay needs only the immutable receipt, not the hot account
+      // snapshot, sync state or current source document.
+      const receipt = await tx.get(receiptRef);
+      if (receipt.exists) return receipt.data().sequence;
+      const [snapshotDoc, stateDoc, sourceDoc] = await Promise.all([
+        tx.get(snapshotRef), tx.get(stateRef),
         ...(sourceRef ? [tx.get(sourceRef)] : []),
       ]);
-      if (receipt.exists) return receipt.data().sequence;
       if (!snapshotDoc.exists || !stateDoc.exists || stateDoc.data().catalogReady !== true) {
         const error = new Error('Catalog snapshot requires completed backfill.');
         error.code = 'catalog_snapshot_not_ready';
@@ -272,7 +299,7 @@ function createCatalogProjector({ db, FieldValue }) {
         if (parentId && !current.materials.some(item => item.id === parentId)) {
           const parent = await tx.get(db.doc('users/' + uid + '/materials/' + parentId));
           if (parent.exists && parent.data().status === 'cloudReady') {
-            const hydration = await materialHydration(tx, db, uid, parentId);
+            const hydration = await materialHydration(tx, db, uid, parentId, sourceRef, sourceDoc);
             mutations = [{ scope: 'materials', id: parentId, operation: 'upsert', entity: parent.data() },
               ...hydration.filter(item => item.scope !== effectiveMutation.scope || item.id !== effectiveMutation.id),
               effectiveMutation];
@@ -288,12 +315,24 @@ function createCatalogProjector({ db, FieldValue }) {
         ? { ...item, id: item.entity.entityId } : item);
       let sequence = state.catalogRevision;
       let next = current;
-      for (const item of mutations) next = applyCatalogMutation(next, item, ++sequence);
+      const emitted = [];
+      for (const item of mutations) {
+        // Only suppress exact, non-deleting library field replays. The
+        // snapshot stores these field versions and values losslessly.
+        // Other scopes retain their raw payloads and deletion semantics.
+        if (isExactLibraryReplay(next, item)) continue;
+        next = applyCatalogMutation(next, item, ++sequence);
+        emitted.push(item);
+      }
+      if (emitted.length === 0) {
+        tx.create(receiptRef, { sequence, eventId: event.id });
+        return sequence;
+      }
       const path = ['users', uid, 'snapshots', 'catalog'];
       assertSnapshotFitsFirestore(path, next);
       tx.set(snapshotRef, next);
       tx.set(stateRef, { ...state, catalogRevision: sequence, updatedAt: FieldValue.serverTimestamp() });
-      for (const [index, item] of mutations.entries()) {
+      for (const [index, item] of emitted.entries()) {
         const eventSequence = state.catalogRevision + index + 1;
         const eventId = 'e' + String(eventSequence).padStart(16, '0');
         const journalRef = db.doc('users/' + uid + '/syncV2/catalogEvents/items/' + eventId);

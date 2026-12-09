@@ -91,10 +91,7 @@ final firebaseSyncRuntimeProvider = FutureProvider<FirebaseSyncRuntime?>((
         );
   final outbox = SqliteSyncOutbox(scope: account, db: db);
   final importGate = ref.read(materialImportGateProvider);
-  final useSnapshotSync = const bool.fromEnvironment(
-    'ELP_ACCOUNT_SNAPSHOT_SYNC_ENABLED',
-    defaultValue: true,
-  );
+
   final subtitles = FirebaseSubtitleSync(
     uid: account.cloudUid,
     localOwnerUid: account.ownerId,
@@ -136,35 +133,24 @@ final firebaseSyncRuntimeProvider = FutureProvider<FirebaseSyncRuntime?>((
     isReadOnly: session.isReadOnly,
     diagnostics: SyncDiagnosticsStore(account, db),
     deltaStore: SqliteSyncDeltaStore(db),
-    accountSnapshotTransport: useSnapshotSync
-        ? FirestoreAccountSnapshotTransport(
-            documents: transport.documents,
-            session: identity,
-          )
-        : null,
-    syncStateTransport: useSnapshotSync
-        ? FirebaseSyncStateTransport(transport.documents)
-        : null,
-    syncV2Store: useSnapshotSync
-        ? SqliteSyncV2Store(
-            database: db,
-            scope: account,
-            projectId: endpoint.project,
-          )
-        : null,
-    syncV2CatalogTransport: useSnapshotSync
-        ? FirebaseSyncV2CatalogTransport(transport.documents)
-        : null,
-    progressSnapshotTransport: useSnapshotSync
-        ? FirebaseProgressSnapshotTransport(
-            documents: transport.documents,
-            session: identity,
-          )
-        : null,
-    useIncrementalSync: const bool.fromEnvironment(
-      'ELP_SYNC_DELTA_ENABLED',
-      defaultValue: true,
+    // Production uses only the snapshot + revision protocol. Missing remote
+    // readiness must fail closed rather than re-enter legacy collection scans.
+    accountSnapshotTransport: FirestoreAccountSnapshotTransport(
+      documents: transport.documents,
+      session: identity,
     ),
+    syncStateTransport: FirebaseSyncStateTransport(transport.documents),
+    syncV2Store: SqliteSyncV2Store(
+      database: db,
+      scope: account,
+      projectId: endpoint.project,
+    ),
+    syncV2CatalogTransport: FirebaseSyncV2CatalogTransport(transport.documents),
+    progressSnapshotTransport: FirebaseProgressSnapshotTransport(
+      documents: transport.documents,
+      session: identity,
+    ),
+    useIncrementalSync: false,
     hasDueMedia: (now) async =>
         await outbox.hasDueMedia(now) || await library.hasDue(now),
     library: library,

@@ -36,6 +36,7 @@ function material(id, extra = {}) {
 
 function harness(snapshot = baseSnapshot()) {
   let transactionOptions;
+  const reads = [];
   const documents = new Map([
     ['users/owner/snapshots/catalog', snapshot],
     ['users/owner/syncV2/state', { epoch: snapshot.epoch, catalogRevision: snapshot.highWater, catalogReady: true }],
@@ -47,6 +48,7 @@ function harness(snapshot = baseSnapshot()) {
       const pending = [];
       const tx = {
         async get(ref) {
+          reads.push(ref.path);
           const data = documents.get(ref.path);
           return { exists: data !== undefined, data: () => data };
         },
@@ -61,7 +63,7 @@ function harness(snapshot = baseSnapshot()) {
       return value;
     },
   };
-  return { db, documents, getTransactionOptions: () => transactionOptions };
+  return { db, documents, reads, getTransactionOptions: () => transactionOptions };
 }
 
 test('catalog projector allows additional retries for hot account snapshots', async () => {
@@ -281,4 +283,56 @@ test('real Firestore transaction converges under concurrent parent and dependent
     }
     assert.deepEqual(replay,actual);
   } finally {await db.terminate();}
+});
+
+
+test('same event replay reads only its immutable receipt', async () => {
+  const { db, documents, reads } = harness();
+  const project = createCatalogProjector({ db, FieldValue });
+  const path = 'users/owner/materials/replay';
+  const entity = material('replay');
+  documents.set(path, entity);
+  const event = { id: 'receipt-fast-path', params: { uid: 'owner' } };
+  const mutation = { scope: 'materials', id: 'replay', operation: 'upsert', entity };
+  await project(event, mutation, db.doc(path));
+  reads.length = 0;
+  assert.equal(await project(event, mutation, db.doc(path)), 1);
+  assert.equal(reads.length, 1);
+  assert.match(reads[0], /catalogReceipts\/items\//);
+});
+
+test('exact non-deleting library replay creates receipt without advancing catalog', async () => {
+  const { db, documents } = harness();
+  const project = createCatalogProjector({ db, FieldValue });
+  const materialMutation = { scope: 'materials', id: 'm', operation: 'upsert', entity: material('m') };
+  await project({ id: 'material', params: { uid: 'owner' } }, materialMutation);
+  const entity = { field: 'materialTitle', entityId: 'm', value: 'New title', revision: 1, opId: 'title-op' };
+  const change = { scope: 'library', id: 'm', operation: 'upsert', entity };
+  assert.equal(await project({ id: 'title-1', params: { uid: 'owner' } }, change), 2);
+  const before = documents.get('users/owner/snapshots/catalog');
+  assert.equal(await project({ id: 'title-2', params: { uid: 'owner' } }, change), 2);
+  assert.equal(documents.get('users/owner/snapshots/catalog'), before);
+  assert.equal(documents.get('users/owner/syncV2/state').catalogRevision, 2);
+  assert.equal([...documents.keys()].filter(path => path.includes('/catalogEvents/items/')).length, 2);
+  assert.equal([...documents.keys()].filter(path => path.includes('/catalogReceipts/items/')).length, 3);
+  assert.equal(await project({ id: 'title-3', params: { uid: 'owner' } },
+    { ...change, entity: { ...entity, value: 'Later title', revision: 2, opId: 'title-op-2' } }), 3);
+  assert.equal(documents.get('users/owner/snapshots/catalog').materials[0].displayName, 'Later title');
+  assert.equal(await project({ id: 'delete-1', params: { uid: 'owner' } },
+    { ...change, entity: { ...entity, field: 'materialDeleted', value: '1', revision: 3, opId: 'delete-op' } }), 4);
+  assert.equal(documents.get('users/owner/snapshots/catalog').materials.length, 0);
+});
+
+test('child-first hydration reuses the already-read source document', async () => {
+  const { db, documents, reads } = harness();
+  const root = 'users/owner/materials/m';
+  const path = root + '/learningDocuments/current';
+  const learning = { materialId: 'm', documentId: 'doc', sha256: 'c'.repeat(64), byteLength: 200 };
+  documents.set(root, material('m'));
+  documents.set(path, learning);
+  const project = createCatalogProjector({ db, FieldValue });
+  assert.equal(await project({ id: 'child-first', params: { uid: 'owner' } },
+    { scope: 'learning', id: 'm:current', operation: 'upsert', entity: learning }, db.doc(path)), 2);
+  assert.equal(reads.filter(read => read === path).length, 1);
+  assert.equal(documents.get('users/owner/snapshots/catalog').materials[0].learningManifest.documentId, 'doc');
 });

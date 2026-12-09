@@ -602,6 +602,40 @@ final class SqliteMaterialRepository
     return changed;
   });
 
+  /// Only positive, revision-scoped manifest matches may bypass cloud reads.
+  /// An absent manifest is not proof that the remote sidecar is absent.
+  Future<List<Map<String, Object?>>> playbackManifests(
+    String materialId,
+    String scope,
+  ) async {
+    if (scope != 'subtitles' && scope != 'learning') {
+      throw ArgumentError.value(scope);
+    }
+    final rows = await _database
+        .customSelect(
+          """
+      SELECT payload_json FROM sync_v2_manifest_catalog
+      WHERE owner_id = ? AND scope = ?
+      AND (entity_id = ? OR substr(entity_id, 1, length(?) + 1) = ? || ':')
+      ORDER BY entity_id
+      """,
+          variables: [
+            Variable.withString(_scope.ownerId),
+            Variable.withString(scope),
+            Variable.withString(materialId),
+            Variable.withString(materialId),
+            Variable.withString(materialId),
+          ],
+        )
+        .get();
+    return rows
+        .map(
+          (row) => (jsonDecode(row.read<String>('payload_json')) as Map)
+              .cast<String, Object?>(),
+        )
+        .toList(growable: false);
+  }
+
   static Never _invalidV2Payload() => throw const SyncFailure(
     SyncFailureKind.invalidData,
     'invalid_sync_v2_catalog_payload',
