@@ -1210,15 +1210,18 @@ String _v2CatalogEvent(
       'document': {
         'name':
             'projects/demo-delta-runtime-test/databases/(default)/documents/users/cloud-owner/syncV2/catalogEvents/items/e${sequence.toString().padLeft(16, '0')}',
-        'fields': _structuredFields({
-          'protocolVersion': invalidEnvelope ? 99 : 2,
-          'epoch': 3,
-          'sequence': sequence,
-          'entityScope': 'materials',
-          'entityId': 'snapshot-material',
-          'operation': 'upsert',
-          'payload': mutation,
-        }),
+        'fields': {
+          'createdAt': {'timestampValue': '2026-12-09T06:00:00.123456789Z'},
+          ..._structuredFields({
+            'protocolVersion': invalidEnvelope ? 99 : 2,
+            'epoch': 3,
+            'sequence': sequence,
+            'entityScope': 'materials',
+            'entityId': 'snapshot-material',
+            'operation': 'upsert',
+            'payload': mutation,
+          }),
+        },
       },
     },
     {'done': true},

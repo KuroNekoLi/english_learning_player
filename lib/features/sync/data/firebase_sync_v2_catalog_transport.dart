@@ -80,9 +80,17 @@ final class FirebaseSyncV2CatalogTransport {
           document['name'] is! String) {
         _invalid();
       }
-      final fields = FirebaseDocuments.decodeStructuredFields(
-        document['fields'] as Map<String, dynamic>,
-      );
+      final Map<String, Object?> fields;
+      try {
+        fields = FirebaseDocuments.decodeStructuredFields(
+          document['fields'] as Map<String, dynamic>,
+        );
+      } on SyncFailure catch (error) {
+        if (error.kind != SyncFailureKind.invalidData) rethrow;
+        // A malformed Firestore value belongs to this event's validation
+        // boundary, so the existing validated snapshot recovery can handle it.
+        _invalid();
+      }
       final name = document['name'] as String;
       final eventId = name.split('/').last;
       final epoch = fields['epoch'];

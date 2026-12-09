@@ -8,6 +8,28 @@ import 'package:english_learning_player/features/sync/data/firebase_documents.da
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  test('structured values preserve server timestamp precision and reject malformed timestamps', () {
+    const stamp = '2026-12-09T06:00:00.123456789Z';
+    expect(
+      FirebaseDocuments.decodeStructuredFields({
+        'createdAt': {'timestampValue': stamp},
+      })['createdAt'],
+      stamp,
+    );
+    expect(
+      () => FirebaseDocuments.decodeStructuredFields({
+        'createdAt': {'timestampValue': 'invalid'},
+      }),
+      throwsA(
+        isA<SyncFailure>().having(
+          (e) => e.code,
+          'code',
+          'invalid_firebase_value',
+        ),
+      ),
+    );
+  });
+
   final endpoint = FirebaseEndpoint(
     project: 'demo-snapshot-test',
     bucket: 'demo-snapshot-test.appspot.com',

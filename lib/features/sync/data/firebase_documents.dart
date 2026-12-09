@@ -388,6 +388,17 @@ final class FirebaseDocuments {
       }
       return parsed;
     }
+    // Firestore event envelopes contain server-generated timestamps.
+    // Preserve RFC3339 text, including nanoseconds, without truncating it
+    // through Dart's microsecond-resolution DateTime representation.
+    if (encoded.containsKey('timestampValue')) {
+      final value = encoded['timestampValue'];
+      if (value is String && DateTime.tryParse(value) != null) return value;
+      throw const SyncFailure(
+        SyncFailureKind.invalidData,
+        'invalid_firebase_value',
+      );
+    }
     if (encoded.containsKey('booleanValue')) return encoded['booleanValue'];
     if (encoded.containsKey('nullValue')) return null;
     final map = encoded['mapValue'];

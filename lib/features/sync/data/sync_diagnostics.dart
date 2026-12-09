@@ -59,6 +59,8 @@ String safeSyncCode(String? code) {
         'outbox_payload_hash_mismatch',
         'invalid_progress_response',
         'invalid_firebase_response',
+        'invalid_firebase_value',
+        'invalid_progress_snapshot',
         'cloud_audio_updated',
         'invalid_upload_size',
       }.contains(code)
