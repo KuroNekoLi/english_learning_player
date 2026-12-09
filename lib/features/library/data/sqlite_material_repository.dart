@@ -512,7 +512,11 @@ final class SqliteMaterialRepository
               'materialFolders',
               'materialDeleted',
             }.contains(field) ||
-            id != event.entityId) {
+            // Historical projector events used the library change document
+            // key (field_entityId); current events use the entity ID.
+            (event.entityId != id && event.entityId != '${field}_$id') ||
+            (entity.containsKey('ownerId') &&
+                entity['ownerId'] != _scope.cloudUid)) {
           _invalidV2Payload();
         }
         await _mergeSnapshotLibraryField(

@@ -3,6 +3,7 @@ import 'package:drift/drift.dart' show Variable;
 import 'package:english_learning_player/core/db/account_scope.dart';
 import 'package:english_learning_player/core/db/local_database.dart';
 import 'package:english_learning_player/core/sync/progress_policy.dart';
+import 'package:english_learning_player/core/sync/sync_contracts.dart';
 import 'package:english_learning_player/features/progress/domain/progress_models.dart';
 import 'package:english_learning_player/features/library/data/sqlite_material_repository.dart';
 import 'package:english_learning_player/features/progress/data/sqlite_progress_repository.dart';
@@ -350,6 +351,86 @@ void main() {
           .getSingleOrNull();
       expect(localMaterial, isNotNull);
       expect((await store.read())?.catalogRevision, 18);
+    },
+  );
+  test(
+    'legacy composite library keys replay without weakening identity checks',
+    () async {
+      await repository.applyAccountSnapshot(
+        projectId: 'snapshot-test',
+        snapshot: snapshot(),
+        initializedAtMs: 100,
+      );
+      SyncV2CatalogEvent change(
+        int sequence,
+        String eventKey,
+        String field,
+        String value, {
+        String owner = 'firebase-owner',
+      }) => SyncV2CatalogEvent(
+        eventId: 'e$sequence',
+        epoch: 3,
+        sequence: sequence,
+        scope: 'library',
+        entityId: eventKey,
+        operation: 'upsert',
+        payload: {
+          'scope': 'library',
+          'id': eventKey,
+          'operation': 'upsert',
+          'entity': {
+            'schemaVersion': 1,
+            'ownerId': owner,
+            'field': field,
+            'entityId': 'lesson-1',
+            'value': value,
+            'revision': sequence,
+            'opId': 'remote-op-$sequence',
+          },
+        },
+      );
+      Future<void> apply(SyncV2CatalogEvent event) async {
+        await repository.applySyncV2CatalogEvent(
+          projectId: 'snapshot-test',
+          event: event,
+          nowMs: 200,
+        );
+      }
+
+      await apply(
+        change(18, 'materialTitle_lesson-1', 'materialTitle', 'Renamed'),
+      );
+      await apply(
+        change(19, 'materialFolders_lesson-1', 'materialFolders', '["unit-a"]'),
+      );
+      expect((await store.read())?.catalogRevision, 19);
+      for (final invalid in [
+        change(20, 'materialTitle_other', 'materialTitle', 'Rejected'),
+        change(20, 'materialFolders_lesson-1', 'materialTitle', 'Rejected'),
+        change(
+          20,
+          'materialTitle_lesson-1',
+          'materialTitle',
+          'Rejected',
+          owner: 'another-owner',
+        ),
+      ]) {
+        await expectLater(
+          apply(invalid),
+          throwsA(
+            isA<SyncFailure>().having(
+              (e) => e.code,
+              'code',
+              'invalid_sync_v2_catalog_payload',
+            ),
+          ),
+        );
+        expect((await store.read())?.catalogRevision, 19);
+      }
+      await apply(change(20, 'lesson-1', 'materialTitle', 'Current format'));
+      expect((await store.read())?.catalogRevision, 20);
+      await apply(change(20, 'lesson-1', 'materialTitle', 'Current format'));
+      expect((await store.read())?.catalogRevision, 20);
     },
   );
 }
