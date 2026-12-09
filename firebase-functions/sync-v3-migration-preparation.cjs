@@ -120,4 +120,4 @@ async function stageMigration({db,uid,plan,expectedPlanHash}){
   },{maxAttempts:3});
   return {status:'STAGED_VERIFIED',planHash:expectedPlanHash,created,reused,documentCount:readback.length,counts:m.counts};
 }
-module.exports={captureSource,makeMigrationPlan,stageMigration};
+module.exports={captureSource,makeMigrationPlan,stageMigration,guard,stable,hash,markerPath};
