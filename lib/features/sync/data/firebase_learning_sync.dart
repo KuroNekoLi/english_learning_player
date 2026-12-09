@@ -5,6 +5,7 @@ import 'package:crypto/crypto.dart';
 import '../../../core/sync/sync_contracts.dart';
 import '../../learning_content/data/sqlite_learning_content_repository.dart';
 import '../../learning_content/domain/learning_document.dart';
+import '../../learning_content/domain/learning_document_codec.dart';
 import '../../library/domain/reconciliation_sidecars.dart';
 import 'firebase_documents.dart';
 import 'firebase_storage_objects.dart';
@@ -307,6 +308,7 @@ final class FirebaseLearningSync {
       return (cached: 0, pending: 0, invalid: 1);
     }
     List<int>? verified;
+    List<int>? canonical;
     var cached = 0;
     try {
       final local = await repository.exportRevision(materialId, id);
@@ -327,15 +329,25 @@ final class FirebaseLearningSync {
       await _check();
       final latest = await documents.readDocument(uid, _current(materialId));
       if (latest == null || !_same(latest, manifest)) _conflict();
-      // Cached bytes also have to be validated against today's selected tracks.
+      // Verify raw Storage identity before converting legacy presentation bytes.
+      // The repository still enforces canonical identity and subtitle anchors.
+      canonical = normalizeVerifiedLearningBytes(
+        verified,
+        documentId: id,
+        sha256Digest: digest,
+        byteLength: size,
+      );
       await repository.cacheRemote(
         materialId,
-        verified,
+        canonical,
         expectedDocumentId: id,
         selectIfEmpty: false,
         authorized: _authorized,
       );
-      cached = matches(local) ? 0 : 1;
+      cached =
+          local != null && sha256.convert(local) == sha256.convert(canonical)
+          ? 0
+          : 1;
       await repository.selectCloudCurrent(
         materialId,
         id,
@@ -343,7 +355,7 @@ final class FirebaseLearningSync {
       );
       return (cached: cached, pending: 0, invalid: 0);
     } on LearningValidationException catch (e) {
-      if (verified != null &&
+      if (canonical != null &&
           const [
             'missingSubtitle',
             'realign',
@@ -353,7 +365,7 @@ final class FirebaseLearningSync {
         try {
           await repository.rememberRemotePending(
             materialId,
-            verified,
+            canonical,
             documentId: id,
             reason: e.code,
             authorized: _authorized,

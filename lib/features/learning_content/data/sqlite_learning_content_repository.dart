@@ -10,20 +10,9 @@ import '../../library/data/sqlite_subtitle_track_store.dart';
 import '../../subtitles/domain/subtitle_models.dart';
 import '../../subtitles/domain/subtitle_timeline.dart';
 import '../domain/learning_document.dart';
+import '../domain/learning_document_codec.dart';
 import '../domain/learning_source.dart';
 import '../learning_content_repository.dart';
-
-Object? _canonical(Object? value) {
-  if (value is Map<String, Object?>) {
-    final keys = value.keys.toList()..sort();
-    return {for (final key in keys) key: _canonical(value[key])};
-  }
-  if (value is List<Object?>) return value.map(_canonical).toList();
-  return value;
-}
-
-String _documentId(LearningJson payload) =>
-    learningHash(['learning-document-v1', _canonical(payload)]);
 
 final class SqliteLearningContentRepository
     implements LearningContentRepository, LearningChangeFeed {
@@ -192,7 +181,7 @@ final class SqliteLearningContentRepository
         throw const LearningValidationException('missingSubtitle', 'source');
       }
       final document = _validator.validate(input, binding.source);
-      final id = _documentId(document.json);
+      final id = canonicalLearningDocumentId(document.json);
       if (remote) _verifyRemoteIdentity(input, remoteId, document.json);
       final existing = await _row(materialId, documentId: id);
       // Re-importing a historical version must not silently roll back current.
@@ -223,7 +212,7 @@ final class SqliteLearningContentRepository
         }
         return _revision((await _row(materialId, documentId: id))!);
       }
-      final payload = jsonEncode(_canonical(document.json));
+      final payload = jsonEncode(canonicalLearningValue(document.json));
       await _db.customStatement(
         '''
         INSERT INTO learning_documents (
@@ -324,8 +313,8 @@ final class SqliteLearningContentRepository
     String documentId,
     LearningJson payload,
   ) {
-    if (_documentId(payload) != documentId ||
-        utf8.decode(bytes) != jsonEncode(_canonical(payload))) {
+    if (canonicalLearningDocumentId(payload) != documentId ||
+        utf8.decode(bytes) != jsonEncode(canonicalLearningValue(payload))) {
       throw const LearningValidationException('documentIdMismatch', 'document');
     }
   }
@@ -528,7 +517,7 @@ final class SqliteLearningContentRepository
         if (row == null) return null;
         final bytes = utf8.encode(row.read<String>('payload_json'));
         final payload = _validator.decode(bytes);
-        if (_documentId(payload) != documentId) {
+        if (canonicalLearningDocumentId(payload) != documentId) {
           throw const LearningValidationException(
             'payloadHashMismatch',
             'document',
@@ -568,7 +557,7 @@ final class SqliteLearningContentRepository
     late final LearningJson payload;
     try {
       payload = _validator.decode(bytes);
-      if (_documentId(payload) != revision.documentId) {
+      if (canonicalLearningDocumentId(payload) != revision.documentId) {
         throw const LearningValidationException(
           'payloadHashMismatch',
           'document',
