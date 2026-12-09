@@ -99,3 +99,10 @@
 - P0 Hotfix：同步同意撤回只阻斷雲端請求與遠端串流；保留已下載音訊、本機字幕、Learning Content、進度及 Outbox。帳號切換仍卸載播放器。
 - Phase 1–2：以已驗證本機快照與資源完整性為準，避免開啟完整下載教材時逐資源重讀 Firebase；缺漏或已知更新才 hydration。保留中央增量同步及獨立進度同步。
 - Phase 3：以請求計數、離線／撤回同意／帳號切換回歸及實機驗證為發布條件，不將整體背景同步宣稱零讀取。
+
+## WP-38 — Cross-platform Google Analytics
+- 對話原標識 WP-36.1–36.3；因主線 WP-36 已用於 Offline-first Playback，本交付改列 WP-38，避免覆蓋其他工作包。
+- 既有 Firebase GA4 Property；Android/iOS/Web 共用 Property；統一 AnalyticsService、9 項無自訂個資參數事件，正式環境 Release 啟用，macOS 不主動啟用；手動同步才記錄結果，不新增 Firestore 讀寫。
+- Web Analytics 使用獨立 JS 模組與原有 Firebase App，SDK 動態取得 Measurement ID；Auth 程式碼不變，Secret Review 正式暫存預檢通過。
+- 驗收：001eb36 基準上的 Android Release APK 與 iOS Release 未簽章建置及產物 App ID 核對通過；b3c307d 基準上的正式 Web 建置及 Chrome elp_app_ready HTTP 204 通過。8bdc61d 整合後靜態分析 0 issues、38 項目標測試通過、Architecture Gate 0 blockers/14 warnings。先前 7 項 Golden 失敗與當時基準一致。
+- 尚待實機驗收：Android/iOS 事件、iOS 簽章與安裝、macOS 建置（執行中斷）、GA4 報表入庫（Realtime API 缺 Analytics OAuth scope）；未部署 Firebase、未建立額外雲端資源。

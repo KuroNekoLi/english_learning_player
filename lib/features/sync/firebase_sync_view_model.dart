@@ -2,6 +2,7 @@ import 'dart:math';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/analytics/analytics_service.dart';
 import '../../core/db/account_database_providers.dart';
 import '../../core/firebase/firebase_sync_log.dart';
 import '../../core/firebase/firebase_read_budget.dart';
@@ -642,8 +643,23 @@ final class FirebaseSyncViewModel extends Notifier<FirebaseSyncViewState> {
               current.learningStatus,
             ].whereType<String>().join(' '),
           );
+          final successful =
+              (result == SyncRunResult.idle ||
+                  result == SyncRunResult.uploaded) &&
+              wordBankIssue == null &&
+              current.mediaIssueCode == null &&
+              state.diagnosticIssue == null &&
+              state.catalogRefreshIssue == null;
+          ref
+              .read(analyticsServiceProvider)
+              .record(
+                successful
+                    ? AnalyticsEvent.syncComplete
+                    : AnalyticsEvent.syncFailed,
+              );
         } catch (error) {
           if (!_currentPass(owner, pass)) return;
+          ref.read(analyticsServiceProvider).record(AnalyticsEvent.syncFailed);
           _recordIssue(owner, pass, error);
           rethrow;
         }

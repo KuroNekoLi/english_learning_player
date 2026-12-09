@@ -5,6 +5,8 @@ import 'package:flutter/foundation.dart' show kReleaseMode;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'core/analytics/analytics_service.dart';
+import 'core/analytics/firebase_analytics_service.dart';
 import 'core/audio/audio_engine_provider.dart';
 import 'core/design_system/editorial_theme.dart';
 import 'core/design_system/editorial_font_licenses.dart';
@@ -60,6 +62,8 @@ Future<void> main() async {
     await candidateHandler.close();
   }
   final endpoint = FirebaseEndpoint.fromEnvironment();
+  final analytics = createFirebaseAnalyticsService();
+  analytics.record(AnalyticsEvent.appReady);
   final bucket = endpoint?.bucket;
   final gateway = bucket == null || endpoint!.isEmulator
       ? null
@@ -68,6 +72,7 @@ Future<void> main() async {
         );
   final container = ProviderContainer(
     overrides: [
+      analyticsServiceProvider.overrideWithValue(analytics),
       firebaseCredentialStoreProvider.overrideWithValue(
         SecureFirebaseCredentialStore(),
       ),

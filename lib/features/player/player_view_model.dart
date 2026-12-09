@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter/widgets.dart'
     show AppLifecycleListener, AppLifecycleState;
 
+import '../../core/analytics/analytics_service.dart';
 import '../../core/diagnostics/playback_diagnostics.dart';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -414,6 +415,7 @@ final class PlayerViewModel extends Notifier<PlayerViewState> {
         _markOpenTiming('subtitleVisible', started, generation);
       }
       _markOpenTiming('playbackReady', started, generation);
+      ref.read(analyticsServiceProvider).record(AnalyticsEvent.materialOpen);
       if (kDebugMode) trace?.event('startup_ready', {'outcome': 'ready'});
       if (preparation != null) {
         preparation.finalizing = false;
@@ -868,6 +870,9 @@ final class PlayerViewModel extends Notifier<PlayerViewState> {
       );
     } else {
       await _runAudioCommand(_audioEngine.play);
+      if (ref.mounted && state.playback?.playing == true) {
+        ref.read(analyticsServiceProvider).record(AnalyticsEvent.playbackStart);
+      }
     }
   }
 
@@ -1126,6 +1131,9 @@ final class PlayerViewModel extends Notifier<PlayerViewState> {
     final loopIsActive = state.playback?.currentLoop != null;
     if (session != null) {
       await _runAudioCommand(() => session.setCueLoopEnabled(!loopIsActive));
+      if (!loopIsActive && ref.mounted && state.playback?.currentLoop != null) {
+        ref.read(analyticsServiceProvider).record(AnalyticsEvent.cueLoopStart);
+      }
     }
   }
 
@@ -1146,6 +1154,11 @@ final class PlayerViewModel extends Notifier<PlayerViewState> {
     } else {
       session.enterIntensive();
       _syncLearningState(session.state);
+      if (session.state.mode == LearningMode.intensive) {
+        ref
+            .read(analyticsServiceProvider)
+            .record(AnalyticsEvent.intensiveModeStart);
+      }
     }
   }
 
@@ -1168,9 +1181,13 @@ final class PlayerViewModel extends Notifier<PlayerViewState> {
     if (_learningClip.active) {
       unawaited(_learningClip.stop(resumePlaying: false));
     }
+    final changed = state.normalVisibility != visibility;
     state = state.copyWith(normalVisibility: visibility);
     _session?.setNormalVisibility(visibility);
     if (_session != null) _syncLearningState(_session!.state);
+    if (changed) {
+      ref.read(analyticsServiceProvider).record(AnalyticsEvent.subtitleToggle);
+    }
   }
 
   Future<void> selectSubtitleTrack(SubtitleTrack track) async {

@@ -1,0 +1,54 @@
+{
+  "project_info": {
+    "project_number": "577523898008",
+    "project_id": "english-learning-player-auth",
+    "storage_bucket": "english-learning-player-auth.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:577523898008:android:5bfd5a24b19eecada2a2ed",
+        "android_client_info": {
+          "package_name": "com.linli.englishlearningplayer"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "577523898008-e9rtrpb30upscr9ls1aodg2ciclhj0n2.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.linli.englishlearningplayer",
+            "certificate_hash": "cc7a0a7f5e7461747d1c603aea3005be4421bcef"
+          }
+        },
+        {
+          "client_id": "577523898008-o75mr6ph350tqingagnnku2rmr1nnust.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCpSgM9iEDNBkqESVSTic-iP9ORuMQwxjs"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "577523898008-o75mr6ph350tqingagnnku2rmr1nnust.apps.googleusercontent.com",
+              "client_type": 3
+            },
+            {
+              "client_id": "577523898008-av03250hp97qbg3a14lb0tvgb9ltaomq.apps.googleusercontent.com",
+              "client_type": 2,
+              "ios_info": {
+                "bundle_id": "com.linli.englishlearningplayer"
+              }
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

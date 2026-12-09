@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/analytics/analytics_service.dart';
 import '../../core/db/account_database_providers.dart';
 import '../../core/audio/audio_engine_provider.dart';
 import '../../core/audio/speech_playback.dart';
@@ -83,7 +84,14 @@ final updateSavedDictionaryWordProvider =
         } else {
           await repository.remove(word.word);
         }
-        if (isCurrent()) ref.invalidate(savedDictionaryWordsProvider);
+        if (isCurrent()) {
+          ref.invalidate(savedDictionaryWordsProvider);
+          if (save) {
+            ref
+                .read(analyticsServiceProvider)
+                .record(AnalyticsEvent.vocabularySave);
+          }
+        }
       };
     });
 

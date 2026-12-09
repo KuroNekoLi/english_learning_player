@@ -7,6 +7,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'app/web_library_page.dart';
 import 'app/adaptive_app_shell.dart';
+import 'core/analytics/analytics_service.dart';
+import 'core/analytics/firebase_analytics_service.dart';
 import 'core/audio/audio_engine_provider.dart';
 import 'core/design_system/editorial_theme.dart';
 import 'core/design_system/editorial_font_licenses.dart';
@@ -47,10 +49,13 @@ Future<void> main() async {
   _applyWebBranding();
   registerEditorialFontLicenses();
   final webAuth = await WebFirebaseAuthAdapter.initialize();
+  final analytics = createFirebaseAnalyticsService();
+  analytics.record(AnalyticsEvent.appReady);
   final engine = JustAudioAdapter();
   runApp(
     ProviderScope(
       overrides: [
+        analyticsServiceProvider.overrideWithValue(analytics),
         webFirebaseAuthPortProvider.overrideWithValue(webAuth),
         accountScopeProvider.overrideWith(
           (ref) => ref.watch(webAccountScopeProvider),
