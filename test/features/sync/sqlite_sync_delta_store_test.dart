@@ -341,7 +341,7 @@ void main() {
           .getSingle();
       expect(rows.single.read<String>('op_id'), 'progress-op');
       expect(rows.single.read<int>('first_dispatched_at_ms'), 2);
-      expect(version.read<int>('user_version'), 30);
+      expect(version.read<int>('user_version'), 31);
       await upgraded.customSelect('SELECT * FROM sync_delta_cursor').get();
       await upgraded.customSelect('SELECT * FROM sync_delta_inbox').get();
       await upgraded.customSelect('SELECT * FROM sync_delta_state').get();

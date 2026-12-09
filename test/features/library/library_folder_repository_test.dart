@@ -186,10 +186,10 @@ void main() {
         database: db,
       );
       final changes = SqliteLibraryChanges(db, scope.ownerId);
-      await _insert(materials, id: 'first');
-      await _insert(materials, id: 'second');
-      await _insert(materials, id: 'third');
-      await _insert(other, id: 'other');
+      await _insert(materials, id: 'first', distinctAudio: true);
+      await _insert(materials, id: 'second', distinctAudio: true);
+      await _insert(materials, id: 'third', distinctAudio: true);
+      await _insert(other, id: 'other', distinctAudio: true);
 
       await expectLater(
         folders.deleteMaterials({'first', 'other'}),
@@ -220,7 +220,7 @@ void main() {
       );
       expect(
         await db.customSelect('SELECT id FROM media_assets').get(),
-        hasLength(2),
+        hasLength(4),
       );
 
       await folders.deleteMaterials({'first', 'second'});
@@ -235,13 +235,14 @@ void main() {
 Future<void> _insert(
   SqliteMaterialRepository repository, {
   String id = 'lesson',
+  bool distinctAudio = false,
 }) => repository.insertAudio(
-  asset: const StoredAudioAsset(
-    id: 'asset',
-    sha256: 'hash',
+  asset: StoredAudioAsset(
+    id: distinctAudio ? 'asset-$id' : 'asset',
+    sha256: distinctAudio ? 'hash-$id' : 'hash',
     byteLength: 10,
     mediaType: 'audio/mpeg',
-    relativePath: 'media/lesson.mp3',
+    relativePath: distinctAudio ? 'media/$id.mp3' : 'media/lesson.mp3',
   ),
   sourceKey: '$id-source',
   title: 'Lesson',

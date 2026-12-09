@@ -25,9 +25,9 @@ Unverified/unknown dates and cloud-ready rows missing assets handled explicitly 
 ## Prototype and evidence
 tool/cloud_material_retrieval_preview.dart uses existing LearningMaterial + PublicationFilter but a synthetic account and memory-only PreviewStore. Fixed clock 2026-12-09 06:41 Taipei; actual player route replaced by labeled placeholder. No actual Firebase, Coordinator, remote media or database. Debug flask menu simulates catalog freshness; not a production control.
 Review round 1: original normal index status card too tall, desktop row actions below title, duplicated same-day label.
-Review round 2: compact normal index status, warning card only for stale/failure, debug toggle moved to toolbar, desktop inline actions, mobile stacked, single-date label. Actual mobile & desktop final renders reviewed. 
+Review round 2: compact normal index status, warning card only for stale/failure, debug toggle moved to toolbar, desktop inline actions, mobile stacked, single-date label. Actual mobile & desktop final renders reviewed.
 - Flutter analyze: No issues found.
-- Five tests PASS: Taipei calendar/filter including unknown and local-only; mobile push/pop with scroll preserved, criteria preserved; desktop all-source batch excludes downloaded; stale/failure/unavailable; 320x600 200% font scale. Hit-test warnings fatal. 
+- Five tests PASS: Taipei calendar/filter including unknown and local-only; mobile push/pop with scroll preserved, criteria preserved; desktop all-source batch excludes downloaded; stale/failure/unavailable; 320x600 200% font scale. Hit-test warnings fatal.
 - Nine Flutter-rendered PNG screenshots, see index.html + manifest. Not native device/browser QA or full a11y certification.
 - Custom date picker actual interaction not tested; true asset completeness, runtime refresh, authorization/account-switch, real player and persistent preferences not wired. No lib changes, no architecture gate needed for design-only prototype.
 - Run: flutter run -d chrome -t tool/cloud_material_retrieval_preview.dart
