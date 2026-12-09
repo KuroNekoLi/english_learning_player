@@ -90,6 +90,27 @@ void main() {
       expect(http.commits, 1);
     },
   );
+  test(
+    'publisher BCP47 mixed-case language tags are normalized on read',
+    () async {
+      final en = track('Hello'), zh = track('中文', language: 'zh-TW');
+      http.add(en, selected: true);
+      http.add(zh, selected: true);
+      final snapshot = await sync.readVerifiedSnapshot(target);
+      expect(
+        snapshot?.tracks.map((t) => t.languageTag),
+        unorderedEquals(['en', 'zh-tw']),
+      );
+      expect(snapshot?.tracks, hasLength(2));
+      expect(http.commits, 0);
+      http.slots['zh']!['fields']['languageTag'] = {'stringValue': 'zh-TW!'};
+      await expectLater(
+        sync.readVerifiedSnapshot(target),
+        throwsA(isA<SyncFailure>()),
+      );
+    },
+  );
+
   test('different text or timing is not overwritten', () async {
     http.add(track('Cloud'), selected: true);
     expect(

@@ -996,6 +996,33 @@ final class SqliteMaterialRepository
               );
         }
 
+        final manifests = await _database
+            .customSelect(
+              '''
+          SELECT v.scope, v.entity_id,
+            json_extract(v.payload_json, '\$.languageTag') AS language_tag
+          FROM sync_v2_manifest_catalog v
+          WHERE v.owner_id = ? AND v.scope IN ('subtitles', 'learning')
+          ''',
+              variables: [Variable.withString(_scope.ownerId)],
+            )
+            .get();
+        final cloudLanguages = <String, Set<String>>{};
+        final cloudLearning = <String>{};
+        for (final manifest in manifests) {
+          final entityId = manifest.read<String>('entity_id');
+          if (manifest.read<String>('scope') == 'learning') {
+            cloudLearning.add(entityId);
+          } else {
+            final separator = entityId.lastIndexOf(':');
+            final language = manifest.readNullable<String>('language_tag');
+            if (separator > 0 && language != null) {
+              cloudLanguages
+                  .putIfAbsent(entityId.substring(0, separator), () => {})
+                  .add(language.toLowerCase());
+            }
+          }
+        }
         return List.unmodifiable(
           rows
               .where(
@@ -1045,6 +1072,16 @@ final class SqliteMaterialRepository
                   subtitleTracks: List.unmodifiable(
                     tracksByMaterial[row.read<String>('id')] ?? const [],
                   ),
+                  cloudSubtitleLanguages:
+                      row.readNullable<String>('cloud_sha256') == null
+                      ? const []
+                      : List.unmodifiable(
+                          cloudLanguages[row.read<String>('id')] ??
+                              const <String>{},
+                        ),
+                  hasCloudLearning:
+                      row.readNullable<String>('cloud_sha256') != null &&
+                      cloudLearning.contains(row.read<String>('id')),
                 ),
               ),
         );

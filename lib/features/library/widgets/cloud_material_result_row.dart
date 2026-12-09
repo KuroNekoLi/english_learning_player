@@ -72,14 +72,22 @@ final class CloudMaterialResultRow extends StatelessWidget {
     final tracks = material.subtitleTracks;
     final en = tracks.any((t) => t.languageTag.toLowerCase().startsWith('en'));
     final zh = tracks.any((t) => t.languageTag.toLowerCase().startsWith('zh'));
+    final cloud = material.cloudSubtitleLanguages;
+    final cloudEn = cloud.any((tag) => tag.startsWith('en'));
+    final cloudZh = cloud.any((tag) => tag.startsWith('zh'));
     return [
       if (duration != null && duration > 0) _duration(duration),
       if (en && zh)
         '雙語字幕'
+      else if (cloudEn && cloudZh)
+        '雲端雙語字幕'
+      else if (cloud.isNotEmpty)
+        '雲端字幕 ${cloud.length} 軌'
       else if (tracks.isNotEmpty)
         '字幕 ${tracks.length} 軌'
       else
         '字幕資訊待載入',
+      if (material.hasCloudLearning) '雲端學習教材',
     ].join(' · ');
   }
 

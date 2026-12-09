@@ -333,7 +333,8 @@ final class FirebaseSubtitleSync {
     Map<String, Object> manifest,
     List<Map<String, Object>> manifests,
   ) {
-    final language = manifest['languageTag'];
+    final rawLanguage = manifest['languageTag'];
+    final language = rawLanguage is String ? rawLanguage.toLowerCase() : null;
     final digest = manifest['sha256'];
     final size = manifest['byteLength'];
     final revision = manifest['revision'];
@@ -365,7 +366,10 @@ final class FirebaseSubtitleSync {
             manifests.any(
               (other) =>
                   other['languageTag'] is String &&
-                  (other['languageTag'] as String).split('-').first !=
+                  (other['languageTag'] as String)
+                          .toLowerCase()
+                          .split('-')
+                          .first !=
                       language.split('-').first &&
                   other['sha256'] == digest,
             ));
@@ -429,7 +433,7 @@ final class FirebaseSubtitleSync {
     String materialId,
     Map<String, Object> manifest,
   ) async {
-    final language = manifest['languageTag'] as String;
+    final language = (manifest['languageTag'] as String).toLowerCase();
     await _checkConsent();
     final current = await documents.readDocument(uid, [
       ..._collection(materialId),

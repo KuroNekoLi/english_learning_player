@@ -110,6 +110,10 @@ void main() {
       expect(catalog.single.title, 'Lesson One');
       expect(catalog.single.publishedAt, DateTime.utc(2026, 12, 6, 12));
       expect(catalog.single.sourceChannelName, 'BBC News');
+      final material = (await repository.listMaterials()).single;
+      expect(material.cloudSubtitleLanguages, ['en']);
+      expect(material.hasCloudLearning, isTrue);
+      expect(material.subtitleTracks, isEmpty);
       expect(
         (await repository.listMaterials()).single.publishedAt,
         DateTime.utc(2026, 12, 6, 12),
