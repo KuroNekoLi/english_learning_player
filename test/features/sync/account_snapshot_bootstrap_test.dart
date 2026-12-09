@@ -311,6 +311,43 @@ void main() {
     expect((await store.read())?.catalogRevision, 18);
   });
 
+  test('legacy prefixed library journal entity ID remains replayable', () async {
+    await repository.applyAccountSnapshot(
+      projectId: 'snapshot-test',
+      snapshot: snapshot(),
+      initializedAtMs: 100,
+    );
+    await repository.applySyncV2CatalogEvent(
+      projectId: 'snapshot-test',
+      event: const SyncV2CatalogEvent(
+        eventId: 'e18-library-legacy',
+        epoch: 3,
+        sequence: 18,
+        scope: 'library',
+        entityId: 'materialFolders_lesson-1',
+        operation: 'upsert',
+        payload: {
+          'scope': 'library',
+          'id': 'materialFolders_lesson-1',
+          'operation': 'upsert',
+          'entity': {
+            'field': 'materialFolders',
+            'entityId': 'lesson-1',
+            'value': '[]',
+            'revision': 6,
+            'opId': 'legacy-folder-op',
+          },
+        },
+      ),
+      nowMs: 200,
+    );
+    final row = await database.customSelect(
+      "SELECT value FROM library_changes WHERE field = 'materialFolders' AND entity_id = 'lesson-1'",
+    ).getSingle();
+    expect(row.read<String>('value'), '[]');
+    expect((await store.read())?.catalogRevision, 18);
+  });
+
   test(
     'library materialDeleted upsert removes cloud catalog membership',
     () async {

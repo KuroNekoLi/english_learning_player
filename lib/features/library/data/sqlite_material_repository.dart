@@ -512,7 +512,7 @@ final class SqliteMaterialRepository
               'materialFolders',
               'materialDeleted',
             }.contains(field) ||
-            id != event.entityId) {
+            (id != event.entityId && '${field}_$id' != event.entityId)) {
           _invalidV2Payload();
         }
         await _mergeSnapshotLibraryField(
