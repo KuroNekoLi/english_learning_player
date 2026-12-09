@@ -28,6 +28,8 @@ import '../data/firebase_sync_v2_catalog_transport.dart';
 import '../data/firebase_progress_snapshot_transport.dart';
 import '../domain/account_snapshot.dart';
 import '../domain/sync_state.dart';
+import '../domain/sync_v3.dart';
+import 'sync_v3_coordinator.dart';
 import '../domain/sync_v2_catalog_event.dart';
 import '../data/sqlite_sync_delta_store.dart';
 import 'cloud_material_download_service.dart';
@@ -46,6 +48,8 @@ final class FirebaseSyncRuntime {
     this.accountSnapshotTransport,
     this.syncStateTransport,
     this.syncV2Store,
+    this.syncV3Coordinator,
+    this.drainV3DeferredProgress,
     this.syncV2CatalogTransport,
     this.progressSnapshotTransport,
     this.useIncrementalSync = true,
@@ -76,6 +80,8 @@ final class FirebaseSyncRuntime {
   final AccountSnapshotTransport? accountSnapshotTransport;
   final SyncStateTransport? syncStateTransport;
   final SqliteSyncV2Store? syncV2Store;
+  final SyncV3Coordinator? syncV3Coordinator;
+  final Future<void> Function()? drainV3DeferredProgress;
   final FirebaseSyncV2CatalogTransport? syncV2CatalogTransport;
   final FirebaseProgressSnapshotTransport? progressSnapshotTransport;
   final bool useIncrementalSync;
@@ -145,9 +151,7 @@ final class FirebaseSyncRuntime {
   /// Local catalog manifests are the revision authority for playback
   /// hydration. Missing or unverified evidence falls back to the cloud.
   Future<bool> _hasVerifiedPlaybackSidecar(String id, String scope) async {
-    final store = syncV2Store;
-    if (store == null) return false;
-    final before = await store.read();
+    final before = await _catalogCursor();
     if (before == null) return false;
     final manifests = await repository.playbackManifests(id, scope);
     if (manifests.isEmpty) return false;
@@ -199,11 +203,18 @@ final class FirebaseSyncRuntime {
       final bytes = await service.repository.exportRevision(id, documentId);
       if (bytes == null || !matchesBytes(bytes, manifest)) return false;
     }
-    final after = await store.read();
-    return after != null &&
-        before.epoch == after.epoch &&
-        before.catalogRevision == after.catalogRevision &&
-        await _canPrepare(id);
+    final after = await _catalogCursor();
+    return after == before && await _canPrepare(id);
+  }
+
+  Future<SyncV3Cursor?> _catalogCursor() async {
+    if (syncV3Coordinator case final v3?) {
+      return v3.store.read(SyncV3Domain.catalog);
+    }
+    final v2 = await syncV2Store?.read();
+    return v2 == null
+        ? null
+        : (generation: v2.epoch, revision: v2.catalogRevision);
   }
 
   Future<void> preparePlaybackSubtitles(
@@ -308,6 +319,17 @@ final class FirebaseSyncRuntime {
     wordBankV2Issue = null;
     final metrics = _SyncRunMetrics(triggerSource);
     try {
+      if (syncV3Coordinator case final v3?) {
+        metrics.mode = 'sync_v3_domains';
+        final changes = await v3.refresh();
+        await _checkConsent();
+        await drainV3DeferredProgress?.call();
+        wordBankChanged = changes[SyncV3Domain.wordBank] ?? false;
+        if (changes[SyncV3Domain.catalog] == true) {
+          onCatalog?.call();
+        }
+        return await _readProjectedV2Catalog();
+      }
       return accountSnapshotTransport != null &&
               syncStateTransport != null &&
               syncV2Store != null
@@ -716,6 +738,9 @@ final class FirebaseSyncRuntime {
   /// existing low-frequency reconciliation interval. Ordinary catalog polls
   /// consume targeted journal documents instead.
   Future<bool> requiresWordBankFullRefresh() async {
+    if (syncV3Coordinator != null) {
+      return false;
+    }
     // V2 bootstraps and consumes the word bank independently using Sync State.
     if (syncV2Store != null &&
         syncStateTransport != null &&

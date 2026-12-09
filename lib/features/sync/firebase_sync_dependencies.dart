@@ -35,6 +35,13 @@ import 'data/firebase_sync_state_transport.dart';
 import 'data/sqlite_sync_v2_store.dart';
 import 'data/firebase_sync_v2_catalog_transport.dart';
 import 'data/firebase_progress_snapshot_transport.dart';
+import 'data/firebase_sync_v3_transport.dart';
+import 'data/sqlite_sync_v3_store.dart';
+import 'domain/sync_v3.dart';
+import 'domain/account_snapshot.dart';
+import 'domain/progress_snapshot.dart';
+import 'services/sync_v3_coordinator.dart';
+import '../progress/data/sqlite_progress_repository.dart';
 
 export 'services/firebase_sync_runtime.dart';
 
@@ -127,6 +134,98 @@ final firebaseSyncRuntimeProvider = FutureProvider<FirebaseSyncRuntime?>((
     local: SqliteLibraryChanges(db, account.ownerId),
     consent: consent,
   );
+  final wordBankSync = FirebaseWordBankSync(
+    uid: account.cloudUid,
+    documents: transport.documents,
+    local: wordBank,
+    consent: consent,
+    readOnly: session.isReadOnly,
+    subtitles: subtitles,
+    onMetrics: (metrics) {
+      if (!kDebugMode ||
+          (metrics.mode == 'local_queue' &&
+              metrics.wordBankDocumentsReturned == 0 &&
+              metrics.wordContextDocumentsReturned == 0)) {
+        return;
+      }
+      debugPrint(
+        'ELP_SYNC wordBank mode=${metrics.mode} '
+        'wordBankDocsReturned=${metrics.wordBankDocumentsReturned} '
+        'wordContextDocsReturned=${metrics.wordContextDocumentsReturned} '
+        'targetedDocReads=${metrics.targetedDocumentReads}',
+      );
+    },
+  );
+  const useV3 = bool.fromEnvironment('ELP_SYNC_V3', defaultValue: false);
+  Future<void> checkConsent() async {
+    if (!await consent.isCloudSyncEnabled(account.cloudUid)) {
+      throw const SyncFailure(
+        SyncFailureKind.permissionDenied,
+        'consent_required',
+      );
+    }
+  }
+
+  final v3 = useV3
+      ? SyncV3Coordinator(
+          transport: FirebaseSyncV3Transport(
+            documents: transport.documents,
+            uid: account.cloudUid,
+            checkConsent: checkConsent,
+          ),
+          store: SqliteSyncV3Store(
+            database: db,
+            scope: account,
+            projectId: endpoint.project,
+          ),
+          checkConsent: checkConsent,
+          applyBaseline: (domain, b) async {
+            final now = DateTime.now().millisecondsSinceEpoch;
+            switch (domain) {
+              case SyncV3Domain.catalog:
+                await repository.applyV3CatalogBaseline(
+                  projectId: endpoint.project,
+                  snapshot: b.payload as AccountSnapshot,
+                  nowMs: now,
+                );
+              case SyncV3Domain.progress:
+                await (progress as SqliteProgressRepository)
+                    .applyV3ProgressBaseline(
+                      projectId: endpoint.project,
+                      snapshot: b.payload as SparseProgressSnapshot,
+                      nowMs: now,
+                    );
+              case SyncV3Domain.wordBank:
+                await wordBankSync.applyV3Baseline(
+                  b.payload as List<Map<String, Object?>>,
+                );
+            }
+          },
+          applyEvents: (domain, events) async {
+            final now = DateTime.now().millisecondsSinceEpoch;
+            for (final e in events) {
+              switch (domain) {
+                case SyncV3Domain.catalog:
+                  await repository.applyV3CatalogEvent(e);
+                case SyncV3Domain.progress:
+                  await (progress as SqliteProgressRepository)
+                      .applyV3ProgressEvent(
+                        e,
+                        projectId: endpoint.project,
+                        nowMs: now,
+                      );
+                case SyncV3Domain.wordBank:
+                  await wordBankSync.applyV3Event(e);
+              }
+            }
+          },
+          onCaughtUp: (domain) async {
+            if (domain == SyncV3Domain.wordBank) {
+              await wordBankSync.completeV3Recovery();
+            }
+          },
+        )
+      : null;
   return FirebaseSyncRuntime(
     uid: account.cloudUid,
     scopeId: account.ownerId,
@@ -135,47 +234,43 @@ final firebaseSyncRuntimeProvider = FutureProvider<FirebaseSyncRuntime?>((
     deltaStore: SqliteSyncDeltaStore(db),
     // Production uses only the snapshot + revision protocol. Missing remote
     // readiness must fail closed rather than re-enter legacy collection scans.
-    accountSnapshotTransport: FirestoreAccountSnapshotTransport(
-      documents: transport.documents,
-      session: identity,
-    ),
-    syncStateTransport: FirebaseSyncStateTransport(transport.documents),
-    syncV2Store: SqliteSyncV2Store(
-      database: db,
-      scope: account,
-      projectId: endpoint.project,
-    ),
-    syncV2CatalogTransport: FirebaseSyncV2CatalogTransport(transport.documents),
-    progressSnapshotTransport: FirebaseProgressSnapshotTransport(
-      documents: transport.documents,
-      session: identity,
-    ),
+    syncV3Coordinator: v3,
+    drainV3DeferredProgress: useV3
+        ? () => (progress as SqliteProgressRepository).drainV3DeferredProgress(
+            projectId: endpoint.project,
+            nowMs: DateTime.now().millisecondsSinceEpoch,
+          )
+        : null,
+    accountSnapshotTransport: useV3
+        ? null
+        : FirestoreAccountSnapshotTransport(
+            documents: transport.documents,
+            session: identity,
+          ),
+    syncStateTransport: useV3
+        ? null
+        : FirebaseSyncStateTransport(transport.documents),
+    syncV2Store: useV3
+        ? null
+        : SqliteSyncV2Store(
+            database: db,
+            scope: account,
+            projectId: endpoint.project,
+          ),
+    syncV2CatalogTransport: useV3
+        ? null
+        : FirebaseSyncV2CatalogTransport(transport.documents),
+    progressSnapshotTransport: useV3
+        ? null
+        : FirebaseProgressSnapshotTransport(
+            documents: transport.documents,
+            session: identity,
+          ),
     useIncrementalSync: false,
     hasDueMedia: (now) async =>
         await outbox.hasDueMedia(now) || await library.hasDue(now),
     library: library,
-    wordBank: FirebaseWordBankSync(
-      uid: account.cloudUid,
-      documents: transport.documents,
-      local: wordBank,
-      consent: consent,
-      readOnly: session.isReadOnly,
-      subtitles: subtitles,
-      onMetrics: (metrics) {
-        if (!kDebugMode ||
-            (metrics.mode == 'local_queue' &&
-                metrics.wordBankDocumentsReturned == 0 &&
-                metrics.wordContextDocumentsReturned == 0)) {
-          return;
-        }
-        debugPrint(
-          'ELP_SYNC wordBank mode=${metrics.mode} '
-          'wordBankDocsReturned=${metrics.wordBankDocumentsReturned} '
-          'wordContextDocsReturned=${metrics.wordContextDocumentsReturned} '
-          'targetedDocReads=${metrics.targetedDocumentReads}',
-        );
-      },
-    ),
+    wordBank: wordBankSync,
     transport: transport,
     coordinator: session.isReadOnly
         ? null

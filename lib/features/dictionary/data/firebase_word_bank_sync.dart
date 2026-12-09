@@ -5,6 +5,7 @@ import 'package:crypto/crypto.dart';
 import '../../../core/sync/sync_contracts.dart';
 import '../../subtitles/domain/subtitle_models.dart';
 import '../../sync/data/firebase_documents.dart';
+import '../../sync/domain/sync_v3.dart';
 import '../../sync/data/firebase_subtitle_sync.dart';
 import '../domain/dictionary_word_normalizer.dart';
 import '../domain/original_context_matcher.dart';
@@ -253,6 +254,74 @@ final class FirebaseWordBankSync {
       }
     }
     throw const FormatException('Invalid word bank event payload');
+  }
+
+  Future<void> applyV3Baseline(List<Map<String, Object?>> entries) async {
+    final words = <WordBankChange>[], contexts = <WordBankContextChange>[];
+    for (final e in entries) {
+      final record = e['record'], scope = e['scope'], id = e['id'];
+      if (record is! Map<String, Object?> || id is! String) {
+        invalidV3();
+      }
+      final fields = Map<String, Object>.from(record);
+      if (scope == 'wordBank') {
+        final word = _decode(fields);
+        if (word.word != id) {
+          invalidV3();
+        }
+        words.add(word);
+      } else if (scope == 'wordContexts') {
+        final context = _decodeContext(fields);
+        if (context.contextId != id) {
+          invalidV3();
+        }
+        contexts.add(context);
+      } else {
+        invalidV3();
+      }
+    }
+    await _checkConsent();
+    final project = documents.endpoint.project;
+    await local.stageV3Recovery(project, uid);
+    await local.applyV2Baseline(words, contexts, queueLegacy: !readOnly);
+    for (final e in entries) {
+      await local.markV3RecoverySeen(
+        project,
+        uid,
+        e['scope'] as String,
+        e['id'] as String,
+      );
+    }
+  }
+
+  Future<void> applyV3Event(SyncV3Event e) async {
+    if (e.domain != SyncV3Domain.wordBank) {
+      invalidV3();
+    }
+    await _checkConsent();
+    if (e.operation == 'delete' &&
+        e.scope == 'wordBank' &&
+        e.payload['record'] == null) {
+      await local.removeV3RemoteWord(e.id);
+    } else {
+      await applyV2Change(
+        entityScope: e.scope,
+        entityId: e.id,
+        operation: e.operation,
+        record: e.payload['record'],
+      );
+    }
+    await local.markV3RecoverySeen(
+      documents.endpoint.project,
+      uid,
+      e.scope,
+      e.id,
+    );
+  }
+
+  Future<void> completeV3Recovery() async {
+    await _checkConsent();
+    await local.completeV3Recovery(documents.endpoint.project, uid);
   }
 
   Future<bool> _run({required bool refresh}) async {

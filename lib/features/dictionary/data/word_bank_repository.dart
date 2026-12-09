@@ -385,6 +385,78 @@ final class WordBankRepository {
     return true;
   });
 
+  /// Word and context have independent V3 journal identities.
+  Future<bool> removeV3RemoteWord(String word) async {
+    if (normalizeDictionaryWord(word) != word) {
+      return false;
+    }
+    return await _database.customUpdate(
+          'DELETE FROM dictionary_saved_words WHERE word=? AND pending=0',
+          variables: [Variable.withString(word)],
+        ) >
+        0;
+  }
+
+  Future<void> stageV3Recovery(String projectId, String cloudUid) =>
+      _database.transaction(() async {
+        await _database.customStatement(
+          'DELETE FROM sync_v3_word_recovery_candidates WHERE project_id=? AND local_uid=? AND cloud_owner_uid=?',
+          [projectId, ownerId, cloudUid],
+        );
+        await _database.customStatement(
+          '''
+      INSERT INTO sync_v3_word_recovery_candidates(project_id,local_uid,cloud_owner_uid,entity_scope,entity_id,payload_json,revision,op_id)
+      SELECT ?,?,?,'wordBank',word,payload_json,revision,op_id FROM dictionary_saved_words WHERE pending=0
+    ''',
+          [projectId, ownerId, cloudUid],
+        );
+        await _database.customStatement(
+          '''
+      INSERT INTO sync_v3_word_recovery_candidates(project_id,local_uid,cloud_owner_uid,entity_scope,entity_id,payload_json,revision,op_id)
+      SELECT ?,?,?,'wordContexts',context_id,payload_json,NULL,NULL FROM dictionary_word_contexts WHERE owner_id=? AND pending=0
+    ''',
+          [projectId, ownerId, cloudUid, ownerId],
+        );
+      });
+  Future<void> markV3RecoverySeen(
+    String projectId,
+    String cloudUid,
+    String scope,
+    String id,
+  ) => _database.customStatement(
+    'DELETE FROM sync_v3_word_recovery_candidates WHERE project_id=? AND local_uid=? AND cloud_owner_uid=? AND entity_scope=? AND entity_id=?',
+    [projectId, ownerId, cloudUid, scope, id],
+  );
+  Future<bool> completeV3Recovery(String projectId, String cloudUid) =>
+      _database.transaction(() async {
+        final key = [
+          Variable.withString(projectId),
+          Variable.withString(ownerId),
+          Variable.withString(cloudUid),
+        ];
+        final words = await _database.customUpdate('''
+      DELETE FROM dictionary_saved_words AS w WHERE w.pending=0 AND EXISTS (
+        SELECT 1 FROM sync_v3_word_recovery_candidates c
+        WHERE c.project_id=? AND c.local_uid=? AND c.cloud_owner_uid=?
+        AND c.entity_scope='wordBank' AND c.entity_id=w.word
+        AND c.payload_json=w.payload_json AND c.revision=w.revision AND c.op_id=w.op_id)
+    ''', variables: key);
+        final contexts = await _database.customUpdate(
+          '''
+      DELETE FROM dictionary_word_contexts AS w WHERE w.owner_id=? AND w.pending=0 AND EXISTS (
+        SELECT 1 FROM sync_v3_word_recovery_candidates c
+        WHERE c.project_id=? AND c.local_uid=? AND c.cloud_owner_uid=?
+        AND c.entity_scope='wordContexts' AND c.entity_id=w.context_id AND c.payload_json=w.payload_json)
+    ''',
+          variables: [Variable.withString(ownerId), ...key],
+        );
+        await _database.customStatement(
+          'DELETE FROM sync_v3_word_recovery_candidates WHERE project_id=? AND local_uid=? AND cloud_owner_uid=?',
+          [projectId, ownerId, cloudUid],
+        );
+        return words + contexts > 0;
+      });
+
   /// Removes a hard-deleted remote context while retaining queued local edits.
   Future<bool> removeRemoteContext(String contextId) async {
     if (contextId.isEmpty) return false;

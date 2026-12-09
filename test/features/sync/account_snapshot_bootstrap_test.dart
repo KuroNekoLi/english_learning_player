@@ -15,6 +15,8 @@ import 'package:english_learning_player/features/sync/domain/account_snapshot.da
 import 'package:english_learning_player/features/sync/domain/sync_state.dart';
 import 'package:english_learning_player/features/sync/domain/sync_v2_catalog_event.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:english_learning_player/features/sync/domain/sync_v3.dart';
+import 'package:english_learning_player/features/sync/data/sqlite_sync_v3_store.dart';
 
 void main() {
   late LocalDatabase database;
@@ -403,42 +405,47 @@ void main() {
     expect((await store.read())?.catalogRevision, 18);
   });
 
-  test('legacy prefixed library journal entity ID remains replayable', () async {
-    await repository.applyAccountSnapshot(
-      projectId: 'snapshot-test',
-      snapshot: snapshot(),
-      initializedAtMs: 100,
-    );
-    await repository.applySyncV2CatalogEvent(
-      projectId: 'snapshot-test',
-      event: const SyncV2CatalogEvent(
-        eventId: 'e18-library-legacy',
-        epoch: 3,
-        sequence: 18,
-        scope: 'library',
-        entityId: 'materialFolders_lesson-1',
-        operation: 'upsert',
-        payload: {
-          'scope': 'library',
-          'id': 'materialFolders_lesson-1',
-          'operation': 'upsert',
-          'entity': {
-            'field': 'materialFolders',
-            'entityId': 'lesson-1',
-            'value': '[]',
-            'revision': 6,
-            'opId': 'legacy-folder-op',
+  test(
+    'legacy prefixed library journal entity ID remains replayable',
+    () async {
+      await repository.applyAccountSnapshot(
+        projectId: 'snapshot-test',
+        snapshot: snapshot(),
+        initializedAtMs: 100,
+      );
+      await repository.applySyncV2CatalogEvent(
+        projectId: 'snapshot-test',
+        event: const SyncV2CatalogEvent(
+          eventId: 'e18-library-legacy',
+          epoch: 3,
+          sequence: 18,
+          scope: 'library',
+          entityId: 'materialFolders_lesson-1',
+          operation: 'upsert',
+          payload: {
+            'scope': 'library',
+            'id': 'materialFolders_lesson-1',
+            'operation': 'upsert',
+            'entity': {
+              'field': 'materialFolders',
+              'entityId': 'lesson-1',
+              'value': '[]',
+              'revision': 6,
+              'opId': 'legacy-folder-op',
+            },
           },
-        },
-      ),
-      nowMs: 200,
-    );
-    final row = await database.customSelect(
-      "SELECT value FROM library_changes WHERE field = 'materialFolders' AND entity_id = 'lesson-1'",
-    ).getSingle();
-    expect(row.read<String>('value'), '[]');
-    expect((await store.read())?.catalogRevision, 18);
-  });
+        ),
+        nowMs: 200,
+      );
+      final row = await database
+          .customSelect(
+            "SELECT value FROM library_changes WHERE field = 'materialFolders' AND entity_id = 'lesson-1'",
+          )
+          .getSingle();
+      expect(row.read<String>('value'), '[]');
+      expect((await store.read())?.catalogRevision, 18);
+    },
+  );
 
   test(
     'library materialDeleted upsert removes cloud catalog membership',
@@ -561,4 +568,186 @@ void main() {
       expect((await store.read())?.catalogRevision, 20);
     },
   );
+  test('V3 complete entity replacement and rollback preserve pending edits and local material', () async {
+    final v3 = SqliteSyncV3Store(
+          database: database,
+          scope: scope,
+          projectId: 'snapshot-test',
+        ),
+        snap = snapshot();
+    await v3.commit(
+      domain: SyncV3Domain.catalog,
+      expected: null,
+      next: (generation: 3, revision: 17),
+      bootstrap: true,
+      apply: () => repository.applyV3CatalogBaseline(
+        projectId: 'snapshot-test',
+        snapshot: snap,
+        nowMs: 100,
+      ),
+    );
+    expect(await store.read(), isNull);
+    expect(
+      await repository.playbackManifests('lesson-1', 'subtitles'),
+      hasLength(1),
+    );
+    await database.customStatement(
+      "UPDATE library_changes SET value='Pending title',pending=1,revision=99 WHERE owner_id=? AND field='materialTitle' AND entity_id='lesson-1'",
+      [scope.ownerId],
+    );
+    SyncV3Event event(int seq, String op, Map<String, Object?>? record) =>
+        SyncV3Event(
+          domain: SyncV3Domain.catalog,
+          generation: 3,
+          sequence: seq,
+          scope: 'materials',
+          id: 'lesson-1',
+          operation: op,
+          payload: {'scope': 'materials', 'id': 'lesson-1', 'record': record},
+        );
+    final replacement = {
+      ...snap.materials.single,
+      'displayName': 'Updated',
+      'revision': 18,
+      'subtitleTracks': <Object?>[],
+      'learningManifest': null,
+    };
+    Future<void> apply(SyncV3Event e, {bool fail = false}) => v3.commit(
+      domain: SyncV3Domain.catalog,
+      expected: (generation: 3, revision: e.sequence - 1),
+      next: (generation: 3, revision: e.sequence),
+      bootstrap: false,
+      apply: () async {
+        await repository.applyV3CatalogEvent(e);
+        if (fail) {
+          throw StateError('crash');
+        }
+      },
+    );
+    await expectLater(
+      apply(event(18, 'upsert', replacement), fail: true),
+      throwsStateError,
+    );
+    expect(
+      await repository.playbackManifests('lesson-1', 'subtitles'),
+      hasLength(1),
+    );
+    expect(await v3.read(SyncV3Domain.catalog), (generation: 3, revision: 17));
+    await apply(event(18, 'upsert', replacement));
+    expect(
+      await repository.playbackManifests('lesson-1', 'subtitles'),
+      isEmpty,
+    );
+    expect(await repository.playbackManifests('lesson-1', 'learning'), isEmpty);
+    expect((await repository.cloudCatalog()).single.title, 'Updated');
+    expect(
+      (await database
+              .customSelect(
+                "SELECT value FROM library_changes WHERE field='materialTitle' AND entity_id='lesson-1'",
+              )
+              .getSingle())
+          .read<String>('value'),
+      'Pending title',
+    );
+    await apply(event(19, 'delete', null));
+    expect(await repository.cloudCatalog(), isEmpty);
+    expect(
+      (await database
+              .customSelect("SELECT id FROM materials WHERE id='lesson-1'")
+              .getSingle())
+          .read<String>('id'),
+      'lesson-1',
+    );
+    await apply(event(20, 'upsert', {...replacement, 'revision': 20}));
+    expect((await repository.cloudCatalog()).single.materialId, 'lesson-1');
+    expect(
+      await database
+          .customSelect(
+            "SELECT * FROM library_changes WHERE field='materialDeleted' AND entity_id='lesson-1'",
+          )
+          .get(),
+      isEmpty,
+    );
+    expect(await store.read(), isNull);
+  });
+  test('V3 progress persists before material and drains independently of catalog cursor', () async {
+    final p = SqliteProgressRepository(scope: scope, db: database);
+    final v3 = SqliteSyncV3Store(
+      database: database,
+      scope: scope,
+      projectId: 'snapshot-test',
+    );
+    Map<String, Object?> entry(int revision, int position) => {
+      'materialId': 'lesson-1',
+      'revision': revision,
+      'checkpoint': {
+        'ownerId': scope.cloudUid,
+        'materialId': 'lesson-1',
+        'deviceId': 'device',
+        'sessionId': 'session',
+        'positionMs': position,
+        'state': 'paused',
+        'sequence': revision,
+        'baseRevision': revision - 1,
+      },
+    };
+    final snap = SparseProgressSnapshot.fromDocument({
+      'schemaVersion': 1,
+      'epoch': 9,
+      'revision': 0,
+      'highWater': 0,
+      'entries': [entry(1, 100)],
+    });
+    await v3.commit(
+      domain: SyncV3Domain.progress,
+      expected: null,
+      next: (generation: 9, revision: 0),
+      bootstrap: true,
+      apply: () => p.applyV3ProgressBaseline(
+        projectId: 'snapshot-test',
+        snapshot: snap,
+        nowMs: 100,
+      ),
+    );
+    expect(await p.canonical('lesson-1'), isNull);
+    expect(
+      await database
+          .customSelect('SELECT * FROM sync_v3_deferred_progress')
+          .get(),
+      hasLength(1),
+    );
+    final event = SyncV3Event(
+      domain: SyncV3Domain.progress,
+      generation: 9,
+      sequence: 1,
+      scope: 'progress',
+      id: 'lesson-1',
+      operation: 'upsert',
+      payload: entry(2, 200),
+    );
+    await v3.commit(
+      domain: SyncV3Domain.progress,
+      expected: (generation: 9, revision: 0),
+      next: (generation: 9, revision: 1),
+      bootstrap: false,
+      apply: () =>
+          p.applyV3ProgressEvent(event, projectId: 'snapshot-test', nowMs: 200),
+    );
+    expect(await p.canonical('lesson-1'), isNull);
+    await repository.applyV3CatalogBaseline(
+      projectId: 'snapshot-test',
+      snapshot: snapshot(),
+      nowMs: 250,
+    );
+    await p.drainV3DeferredProgress(projectId: 'snapshot-test', nowMs: 300);
+    expect((await p.canonical('lesson-1'))?.checkpoint.positionMs, 200);
+    expect(
+      await database
+          .customSelect('SELECT * FROM sync_v3_deferred_progress')
+          .get(),
+      isEmpty,
+    );
+    expect(await v3.read(SyncV3Domain.catalog), isNull);
+    expect(await store.read(), isNull);
+  });
 }

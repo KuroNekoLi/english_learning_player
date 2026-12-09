@@ -9,6 +9,48 @@ import 'package:flutter_test/flutter_test.dart';
 
 void main() {
   test(
+    'V3 recovery protects pending and changed local words until tail caught up',
+    () async {
+      final db = LocalDatabase(NativeDatabase.memory());
+      addTearDown(db.close);
+      final bank = WordBankRepository(db, ownerId: 'local');
+      Future<void> seed(String word, int pending, int revision) =>
+          db.customStatement(
+            'INSERT INTO dictionary_saved_words(word,payload_json,saved_at_ms,revision,pending,op_id) VALUES(?,?,?,?,?,?)',
+            [word, '', 1, revision, pending, 'op-$word-$revision'],
+          );
+      await seed('seen', 0, 1);
+      await seed('absent', 0, 1);
+      await seed('changed', 0, 1);
+      await seed('pending', 1, 1);
+      await bank.stageV3Recovery('project', 'cloud');
+      await bank.markV3RecoverySeen('project', 'cloud', 'wordBank', 'seen');
+      expect(
+        await db.customSelect('SELECT word FROM dictionary_saved_words').get(),
+        hasLength(4),
+      );
+      await db.customStatement(
+        "UPDATE dictionary_saved_words SET revision=2,op_id='new' WHERE word='changed'",
+      );
+      expect(await bank.completeV3Recovery('project', 'cloud'), isTrue);
+      final rows = await db
+          .customSelect('SELECT word FROM dictionary_saved_words ORDER BY word')
+          .get();
+      expect(rows.map((r) => r.read<String>('word')), [
+        'changed',
+        'pending',
+        'seen',
+      ]);
+      expect(
+        await db
+            .customSelect('SELECT * FROM sync_v3_word_recovery_candidates')
+            .get(),
+        isEmpty,
+      );
+    },
+  );
+
+  test(
     'same original cue saved for different words has distinct cloud identity',
     () async {
       final db = LocalDatabase(NativeDatabase.memory());

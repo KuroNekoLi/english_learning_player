@@ -39,3 +39,21 @@ ELP_SYNC_PROTOCOL_VERSION defaults to 2; V3 selects its own source handlers and 
 - Firestore/Storage Rules full suite: 21/21 PASS including V3 owner/reader read and server-only internal documents.
 - CodePilot TypeScript build and bbc-firebase-sync.test.ts: 11/11 PASS after using installed FFmpeg path. New V3 producer/readback tests use stub; full V3 publishBbcArtifacts E2E still pending.
 - User waived Flutter + Auth Emulator E2E, not other release gates. Full CI/secret scan, live Functions delivery, full V3 Explorer callable paths, concurrent producer/source workloads, actual cost benchmark, Sites integration, Flutter reconstruction and production migration/readback remain. Do not use previous Mac PASS claims as Windows evidence.
+
+## Recovery 3 — Flutter Client Integration
+
+Reconstructed the original Mac client functionality against Windows backend commit 1386159, not identical Git history. Explicit ELP_SYNC_V3 compile-time flag defaults to false; V3 uses manifest readiness and independent domain cursors, not V2 fallback. Reused existing Firebase journal request/authentication implementation via owner-scoped bounded query helper, rather than introducing new credential handling. The initial proposed direct transport write was rejected by the MCP credential scanner and was not applied.
+
+SQLite schema 32 adds domain cursor (project/local account/cloud owner/domain), deferred progress and word recovery candidates. Cursor CAS and projection changes commit in the same SQLite transaction. Catalog bootstrap validates routed partitions and combined hierarchy, applies complete entity replacement and sidecar removal, preserves local audio/learning and pending library edits. Progress events arriving before local materials persist as deferred data and drain locally in bounded batches. Word baseline SHA256 canonical digest and contiguous tail are verified; absent acknowledged rows are removed locally only after catch-up and a version/payload fence. No remote source deletion.
+
+V3 coordinator performs one manifest and three state reads on an idle catalog pass; no snapshot/delta query at identical revisions. At most 100 events/page and four pages/domain/pass; gap/floor/generation recovery is domain-local. Same-generation downgrade/stale baseline fails closed. Existing canonical outbox behavior is retained; V3 disables legacy full Word Bank pulls through the runtime selector, while local queued publications still work. The production writer-freeze/cutover gate remains necessary.
+
+### Windows evidence
+
+- Existing isolated Flutter 3.50.1 SDK (bundled Dart 3.14.0), offline pub get succeeded. Default Flutter 3.47.8/Dart 3.13.7 cannot satisfy project ^3.14.0; pubspec and global SDK unchanged.
+- Flutter analyze 10 specified source/test targets: No issues found.
+- Six groups: sync_v3_coordinator, account_snapshot_bootstrap, sqlite_sync_delta_store, word_bank_repository, firebase_sync_state_transport, progress_sync: 70/70 PASS.
+- Additional firebase_sync_delta_runtime regression: 14/14 PASS. Total 84/84 across the seven selected suites. Not full repository CI or platform build.
+- Initial three progress tests reproduced the previous Mac fixture defect: identical byte streams deduplicated into one material ID; use distinct fixture bytes per sourceKey, no production dedup change.
+- Real SQLite rollback, cursor CAS, account isolation, independent generation/gap/floor, 550-event bounded tail, deferred progress, pending local library edit, word recovery and mock REST query/partition/digest covered. Auth Emulator E2E expressly waived by user. No new credentials, no live Firebase queries, no production mutations.
+- Remaining: Sites Explorer actual source integration (Mac dataless checkout unavailable), resumable migration/backup/freeze/parity/cutover, actual Functions trigger delivery and full CodePilot publisher V3 E2E, old baseline GC, broader offline ACK/delete-recreate/stale baseline race coverage, multi-platform builds and real cost acceptance. Existing V2 remains active.

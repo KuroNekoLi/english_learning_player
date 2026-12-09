@@ -11,7 +11,7 @@ class LocalDatabase extends GeneratedDatabase {
   LocalDatabase(super.executor);
 
   @override
-  int get schemaVersion => 31;
+  int get schemaVersion => 32;
 
   @override
   Iterable<TableInfo<Table, Object?>> get allSchemaEntities => const [];
@@ -95,6 +95,7 @@ class LocalDatabase extends GeneratedDatabase {
       await _createIncrementalSyncSchema();
       await _createIncrementalSyncStateSchema();
       await _createSyncV2Schema();
+      await _createSyncV3Schema();
       await _createPersonalLearningSchema();
     },
     onUpgrade: (migrator, from, to) async {
@@ -161,6 +162,7 @@ class LocalDatabase extends GeneratedDatabase {
       if (from < 28) await _ensureMaterialSourceFileNameColumn();
       if (from < 29) await _createSyncV2Schema();
       if (from < 30) await transaction(_addProgressDispatchFence);
+      if (from < 32) await _createSyncV3Schema();
       if (from < 31) {
         await _ensureStandaloneSubtitleSourceColumn();
       }
@@ -439,6 +441,32 @@ class LocalDatabase extends GeneratedDatabase {
       )
     )
   ''');
+
+  Future<void> _createSyncV3Schema() async {
+    await customStatement('''
+      CREATE TABLE IF NOT EXISTS sync_v3_domain_cursor (
+        project_id TEXT NOT NULL, local_uid TEXT NOT NULL, cloud_owner_uid TEXT NOT NULL,
+        domain TEXT NOT NULL CHECK(domain IN ('catalog','progress','wordBank')),
+        generation INTEGER NOT NULL CHECK(generation>0),revision INTEGER NOT NULL CHECK(revision>=0),
+        PRIMARY KEY(project_id,local_uid,cloud_owner_uid,domain)
+      )
+    ''');
+    await customStatement('''
+      CREATE TABLE IF NOT EXISTS sync_v3_word_recovery_candidates (
+        project_id TEXT NOT NULL,local_uid TEXT NOT NULL,cloud_owner_uid TEXT NOT NULL,
+        entity_scope TEXT NOT NULL,entity_id TEXT NOT NULL,payload_json TEXT NOT NULL,
+        revision INTEGER,op_id TEXT,
+        PRIMARY KEY(project_id,local_uid,cloud_owner_uid,entity_scope,entity_id)
+      )
+    ''');
+    await customStatement('''
+      CREATE TABLE IF NOT EXISTS sync_v3_deferred_progress (
+        project_id TEXT NOT NULL,local_uid TEXT NOT NULL,cloud_owner_uid TEXT NOT NULL,
+        material_id TEXT NOT NULL,payload_json TEXT NOT NULL,
+        PRIMARY KEY(project_id,local_uid,cloud_owner_uid,material_id)
+      )
+    ''');
+  }
 
   Future<void> _createSyncV2Schema() async {
     await customStatement('''

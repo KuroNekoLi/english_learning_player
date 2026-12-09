@@ -23,7 +23,10 @@ final class AccountSnapshot {
   final List<Map<String, Object?>> standaloneSubtitles;
   final List<Map<String, Object?>> tombstones;
 
-  factory AccountSnapshot.fromDocument(Map<String, Object?> document) {
+  factory AccountSnapshot.fromDocument(
+    Map<String, Object?> document, {
+    bool allowPartialHierarchy = false,
+  }) {
     final schemaVersion = document['schemaVersion'];
     final epoch = document['epoch'];
     final revision = document['revision'];
@@ -53,7 +56,13 @@ final class AccountSnapshot {
     final materials = _records(document['materials']);
     final standalone = _records(document['standaloneSubtitles']);
     final tombstones = _records(document['tombstones']);
-    _validateRecords(folders, materials, standalone, tombstones);
+    _validateRecords(
+      folders,
+      materials,
+      standalone,
+      tombstones,
+      allowPartialHierarchy: allowPartialHierarchy,
+    );
     return AccountSnapshot(
       schemaVersion: schemaVersion as int,
       epoch: epoch,
@@ -90,8 +99,9 @@ final class AccountSnapshot {
     List<Map<String, Object?>> folders,
     List<Map<String, Object?>> materials,
     List<Map<String, Object?>> standalone,
-    List<Map<String, Object?>> tombstones,
-  ) {
+    List<Map<String, Object?>> tombstones, {
+    required bool allowPartialHierarchy,
+  }) {
     final ids = RegExp(r'^[A-Za-z0-9_-]{1,128}$');
     final hashes = RegExp(r'^[a-f0-9]{64}$');
     final folderIds = <String>{};
@@ -237,7 +247,10 @@ final class AccountSnapshot {
     }
     for (final material in materials) {
       final placements = material['folderIds'] as List;
-      if (placements.any((id) => !folderIds.contains(id))) _invalid();
+      if (!allowPartialHierarchy &&
+          placements.any((id) => !folderIds.contains(id))) {
+        _invalid();
+      }
     }
     final standaloneIds = <String>{};
     for (final entry in standalone) {

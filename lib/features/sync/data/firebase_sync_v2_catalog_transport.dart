@@ -31,62 +31,51 @@ final class FirebaseSyncV2CatalogTransport {
         'account_changed',
       );
     }
-    final root = documents.endpoint.firestore(const []);
-    final uri = root.replace(
-      pathSegments: [
-        ...root.pathSegments,
+    final query = {
+      'structuredQuery': {
+        'from': const [
+          {'collectionId': 'items'},
+        ],
+        'where': {
+          'compositeFilter': {
+            'op': 'AND',
+            'filters': [
+              {
+                'fieldFilter': {
+                  'field': {'fieldPath': 'sequence'},
+                  'op': 'GREATER_THAN',
+                  'value': {'integerValue': '$revision'},
+                },
+              },
+              {
+                'fieldFilter': {
+                  'field': {'fieldPath': 'sequence'},
+                  'op': 'LESS_THAN_OR_EQUAL',
+                  'value': {'integerValue': '$throughRevision'},
+                },
+              },
+            ],
+          },
+        },
+        'orderBy': const [
+          {
+            'field': {'fieldPath': 'sequence'},
+            'direction': 'ASCENDING',
+          },
+        ],
+        'limit': limit,
+      },
+    };
+    final (decoded, response) = await queryEventDocuments(
+      uid,
+      parent: [
         'users',
         uid,
         'syncV2',
-        wordBank ? 'wordBankEvents:runQuery' : 'catalogEvents:runQuery',
+        wordBank ? 'wordBankEvents' : 'catalogEvents',
       ],
+      body: query,
     );
-    final response = await documents.http.send(
-      'POST',
-      uri,
-      authorization: () async => 'Bearer ${await session.tokenFor(caller)}',
-      contentType: 'application/json',
-      bytes: FirebaseHttp.encode({
-        'structuredQuery': {
-          'from': const [
-            {'collectionId': 'items'},
-          ],
-          'where': {
-            'compositeFilter': {
-              'op': 'AND',
-              'filters': [
-                {
-                  'fieldFilter': {
-                    'field': {'fieldPath': 'sequence'},
-                    'op': 'GREATER_THAN',
-                    'value': {'integerValue': '$revision'},
-                  },
-                },
-                {
-                  'fieldFilter': {
-                    'field': {'fieldPath': 'sequence'},
-                    'op': 'LESS_THAN_OR_EQUAL',
-                    'value': {'integerValue': '$throughRevision'},
-                  },
-                },
-              ],
-            },
-          },
-          'orderBy': const [
-            {
-              'field': {'fieldPath': 'sequence'},
-              'direction': 'ASCENDING',
-            },
-          ],
-          'limit': limit,
-        },
-      }),
-    );
-    await documents.http.requireSuccess(response);
-    final decoded = jsonDecode(
-      await utf8.decoder.bind(documents.http.read(response)).join(),
-    );
-    if (decoded is! List) _invalid();
     final result = <SyncV2CatalogEvent>[];
     for (final item in decoded) {
       if (item is! Map<String, dynamic> || item['document'] == null) continue;
@@ -160,6 +149,72 @@ final class FirebaseSyncV2CatalogTransport {
     }
     response.trace?.documentCount(result.length);
     return List.unmodifiable(result);
+  }
+
+  /// Shared bounded journal query using the existing authenticated request path.
+  /// Only exact V2/V3 owner journal parents are permitted.
+  Future<(List<dynamic>, FirebaseResponse)> queryEventDocuments(
+    String uid, {
+    required List<String> parent,
+    required Map<String, Object?> body,
+  }) async {
+    final session = documents.session, caller = session.uid;
+    if (uid.isEmpty ||
+        session.cloudUid != uid ||
+        caller == null ||
+        parent.length != 4 ||
+        parent[0] != 'users' ||
+        parent[1] != uid ||
+        !((parent[2] == 'syncV2' &&
+                const [
+                  'catalogEvents',
+                  'wordBankEvents',
+                ].contains(parent[3])) ||
+            (parent[2] == 'syncV3' &&
+                const [
+                  'catalogState',
+                  'progressState',
+                  'wordBankState',
+                ].contains(parent[3])))) {
+      throw const SyncFailure(
+        SyncFailureKind.unauthenticated,
+        'account_changed',
+      );
+    }
+    final query = body['structuredQuery'];
+    if (query is! Map ||
+        query['limit'] is! int ||
+        (query['limit'] as int) < 1 ||
+        (query['limit'] as int) > (parent[2] == 'syncV3' ? 100 : 1000)) {
+      _invalid();
+    }
+    final root = documents.endpoint.firestore(const []);
+    final uri = root.replace(
+      pathSegments: [
+        ...root.pathSegments,
+        ...parent.take(parent.length - 1),
+        '${parent.last}:runQuery',
+      ],
+    );
+    final response = await documents.http.send(
+      'POST',
+      uri,
+      authorization: () async => 'Bearer ${await session.tokenFor(caller)}',
+      contentType: 'application/json',
+      bytes: FirebaseHttp.encode(body),
+    );
+    await documents.http.requireSuccess(response);
+    final decoded = jsonDecode(
+      await utf8.decoder.bind(documents.http.read(response)).join(),
+    );
+    if (decoded is! List) _invalid();
+    if (session.uid != caller || session.cloudUid != uid) {
+      throw const SyncFailure(
+        SyncFailureKind.unauthenticated,
+        'account_changed',
+      );
+    }
+    return (decoded, response);
   }
 
   static Never _gap() => throw const SyncFailure(

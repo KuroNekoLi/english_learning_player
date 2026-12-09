@@ -9,6 +9,7 @@ import '../../../core/db/local_database.dart';
 import '../../../core/sync/progress_policy.dart';
 import '../../../core/sync/sync_contracts.dart';
 import '../../sync/domain/progress_snapshot.dart';
+import '../../sync/domain/sync_v3.dart';
 import '../domain/progress_models.dart';
 import 'progress_repository.dart';
 import 'progress_payload_codec.dart';
@@ -225,36 +226,40 @@ final class SqliteProgressRepository
     required int epoch,
     required SparseProgressSnapshot snapshot,
     required int nowMs,
+    bool recordV2Cursor = true,
   }) async {
     if (projectId.isEmpty || epoch != snapshot.epoch || nowMs <= 0) {
       throw ArgumentError('Invalid sparse progress snapshot scope.');
     }
     await _db.transaction(() async {
-      final state = await _db
-          .customSelect(
-            '''
+      var localRevision = 0;
+      if (recordV2Cursor) {
+        final state = await _db
+            .customSelect(
+              '''
         SELECT epoch, progress_revision FROM sync_v2_account_state
         WHERE project_id = ? AND local_uid = ? AND cloud_owner_uid = ?
         ''',
-            variables: [
-              Variable.withString(projectId),
-              Variable.withString(_scope.ownerId),
-              Variable.withString(_scope.cloudUid),
-            ],
-          )
-          .getSingleOrNull();
-      if (state == null || state.read<int>('epoch') != epoch) {
-        throw const SyncFailure(
-          SyncFailureKind.transient,
-          'sync_v2_epoch_changed',
-        );
-      }
-      final localRevision = state.read<int>('progress_revision');
-      if (snapshot.revision < localRevision) {
-        throw const SyncFailure(
-          SyncFailureKind.transient,
-          'progress_snapshot_stale',
-        );
+              variables: [
+                Variable.withString(projectId),
+                Variable.withString(_scope.ownerId),
+                Variable.withString(_scope.cloudUid),
+              ],
+            )
+            .getSingleOrNull();
+        if (state == null || state.read<int>('epoch') != epoch) {
+          throw const SyncFailure(
+            SyncFailureKind.transient,
+            'sync_v2_epoch_changed',
+          );
+        }
+        localRevision = state.read<int>('progress_revision');
+        if (snapshot.revision < localRevision) {
+          throw const SyncFailure(
+            SyncFailureKind.transient,
+            'progress_snapshot_stale',
+          );
+        }
       }
       final present = <String>{};
       for (final entry in snapshot.entries) {
@@ -302,23 +307,200 @@ final class SqliteProgressRepository
           [_scope.ownerId, materialId],
         );
       }
-      await _db.customStatement(
-        '''
+      if (recordV2Cursor) {
+        await _db.customStatement(
+          '''
         UPDATE sync_v2_account_state SET progress_revision = ?
         WHERE project_id = ? AND local_uid = ? AND cloud_owner_uid = ?
           AND epoch = ? AND progress_revision = ?
         ''',
-        [
-          snapshot.revision,
-          projectId,
-          _scope.ownerId,
-          _scope.cloudUid,
-          epoch,
-          localRevision,
-        ],
-      );
+          [
+            snapshot.revision,
+            projectId,
+            _scope.ownerId,
+            _scope.cloudUid,
+            epoch,
+            localRevision,
+          ],
+        );
+      }
     });
   }
+
+  List<String> _v3Key(String projectId) => [
+    projectId,
+    _scope.ownerId,
+    _scope.cloudUid,
+  ];
+  Future<bool> _hasV3Material(String id) async =>
+      await _db
+          .customSelect(
+            'SELECT 1 FROM materials WHERE owner_id=? AND id=?',
+            variables: [
+              Variable.withString(_scope.ownerId),
+              Variable.withString(id),
+            ],
+          )
+          .getSingleOrNull() !=
+      null;
+  Map<String, Object?> _v3Entry(CanonicalProgress entry) {
+    final p = entry.checkpoint;
+    return {
+      'materialId': p.stream.materialId,
+      'revision': entry.revision,
+      'checkpoint': {
+        'ownerId': p.stream.ownerId,
+        'materialId': p.stream.materialId,
+        'deviceId': p.stream.deviceId,
+        'sessionId': p.stream.sessionId,
+        'positionMs': p.positionMs,
+        'state': p.state.name,
+        'sequence': p.sequence,
+        'baseRevision': p.baseRevision,
+      },
+    };
+  }
+
+  Future<void> _stageV3Progress(String projectId, CanonicalProgress entry) =>
+      _db.customStatement(
+        '''
+    INSERT INTO sync_v3_deferred_progress(project_id,local_uid,cloud_owner_uid,material_id,payload_json)
+    VALUES(?,?,?,?,?) ON CONFLICT(project_id,local_uid,cloud_owner_uid,material_id)
+    DO UPDATE SET payload_json=excluded.payload_json
+  ''',
+        [
+          ..._v3Key(projectId),
+          entry.checkpoint.stream.materialId,
+          jsonEncode(_v3Entry(entry)),
+        ],
+      );
+  Future<void> _removeV3Deferred(String projectId, String id) =>
+      _db.customStatement(
+        'DELETE FROM sync_v3_deferred_progress WHERE project_id=? AND local_uid=? AND cloud_owner_uid=? AND material_id=?',
+        [..._v3Key(projectId), id],
+      );
+  Future<void> _mergeV3Entry(CanonicalProgress entry, int nowMs) async {
+    final p = entry.checkpoint;
+    if (p.stream.ownerId != _scope.cloudUid) {
+      invalidV3();
+    }
+    await mergeRemoteCanonical(
+      checkpoint: ProgressCheckpoint(
+        stream: (
+          ownerId: _scope.ownerId,
+          materialId: p.stream.materialId,
+          deviceId: p.stream.deviceId,
+          sessionId: p.stream.sessionId,
+        ),
+        positionMs: p.positionMs,
+        state: p.state,
+        sequence: p.sequence,
+        baseRevision: p.baseRevision,
+      ),
+      revision: entry.revision,
+      nowMs: nowMs,
+    );
+  }
+
+  CanonicalProgress _decodeV3Entry(
+    Map<String, Object?> payload,
+    int generation,
+    int revision,
+  ) => SparseProgressSnapshot.fromDocument({
+    'schemaVersion': 1,
+    'epoch': generation,
+    'revision': revision,
+    'highWater': revision,
+    'entries': [payload],
+  }).entries.single;
+  Future<void> applyV3ProgressBaseline({
+    required String projectId,
+    required SparseProgressSnapshot snapshot,
+    required int nowMs,
+  }) => _db.transaction(() async {
+    await _db.customStatement(
+      'DELETE FROM sync_v3_deferred_progress WHERE project_id=? AND local_uid=? AND cloud_owner_uid=?',
+      _v3Key(projectId),
+    );
+    final present = <CanonicalProgress>[];
+    for (final e in snapshot.entries) {
+      if (e.checkpoint.stream.ownerId != _scope.cloudUid) {
+        invalidV3();
+      }
+      if (await _hasV3Material(e.checkpoint.stream.materialId)) {
+        present.add(e);
+      } else {
+        await _stageV3Progress(projectId, e);
+      }
+    }
+    await applySparseProgressSnapshot(
+      projectId: projectId,
+      epoch: snapshot.epoch,
+      snapshot: SparseProgressSnapshot(
+        epoch: snapshot.epoch,
+        revision: snapshot.revision,
+        entries: present,
+      ),
+      nowMs: nowMs,
+      recordV2Cursor: false,
+    );
+  });
+  Future<void> applyV3ProgressEvent(
+    SyncV3Event e, {
+    required String projectId,
+    required int nowMs,
+  }) => _db.transaction(() async {
+    if (e.domain != SyncV3Domain.progress ||
+        e.scope != 'progress' ||
+        e.payload['materialId'] != e.id) {
+      invalidV3();
+    }
+    if (e.operation == 'delete') {
+      await _removeV3Deferred(projectId, e.id);
+      await _db.customStatement(
+        'DELETE FROM playback_progress WHERE owner_id=? AND material_id=?',
+        [_scope.ownerId, e.id],
+      );
+      await _db.customStatement(
+        "DELETE FROM playback_resume_state WHERE owner_id=? AND material_id=? AND sync_state='synced'",
+        [_scope.ownerId, e.id],
+      );
+      return;
+    }
+    if (e.operation != 'upsert') {
+      invalidV3();
+    }
+    final entry = _decodeV3Entry(e.payload, e.generation, e.sequence);
+    if (entry.checkpoint.stream.ownerId != _scope.cloudUid) {
+      invalidV3();
+    }
+    if (!await _hasV3Material(e.id)) {
+      await _stageV3Progress(projectId, entry);
+      return;
+    }
+    await _mergeV3Entry(entry, nowMs);
+    await _removeV3Deferred(projectId, e.id);
+  });
+  Future<void> drainV3DeferredProgress({
+    required String projectId,
+    required int nowMs,
+  }) => _db.transaction(() async {
+    final rows = await _db.customSelect('''
+      SELECT d.material_id,d.payload_json FROM sync_v3_deferred_progress d
+      JOIN materials m ON m.owner_id=d.local_uid AND m.id=d.material_id
+      WHERE d.project_id=? AND d.local_uid=? AND d.cloud_owner_uid=?
+      ORDER BY d.material_id LIMIT 200
+    ''', variables: _v3Key(projectId).map(Variable.withString).toList()).get();
+    for (final row in rows) {
+      final e = _decodeV3Entry(
+        jsonDecode(row.read<String>('payload_json')) as Map<String, Object?>,
+        1,
+        0,
+      );
+      await _mergeV3Entry(e, nowMs);
+      await _removeV3Deferred(projectId, row.read<String>('material_id'));
+    }
+  });
 
   @override
   Future<List<ProgressCandidate>> unresolvedCandidates(String materialId) =>

@@ -17,6 +17,7 @@ import '../../subtitles/data/sqlite_standalone_subtitle_file_store.dart';
 import '../../subtitles/domain/standalone_subtitle_file.dart';
 import '../../sync/domain/account_snapshot.dart';
 import '../../sync/domain/sync_v2_catalog_event.dart';
+import '../../sync/domain/sync_v3.dart';
 import '../../subtitles/standalone_subtitle_file_repository.dart';
 
 final class SqliteMaterialRepository
@@ -206,6 +207,7 @@ final class SqliteMaterialRepository
     required String projectId,
     required AccountSnapshot snapshot,
     required int initializedAtMs,
+    bool recordV2Cursor = true,
   }) => _database.transaction(() async {
     if (projectId.isEmpty || initializedAtMs <= 0) {
       throw ArgumentError('Invalid snapshot scope or timestamp.');
@@ -350,8 +352,9 @@ final class SqliteMaterialRepository
         ],
       );
     }
-    await _database.customStatement(
-      '''
+    if (recordV2Cursor) {
+      await _database.customStatement(
+        '''
       INSERT INTO sync_v2_account_state
         (project_id, local_uid, cloud_owner_uid, epoch, catalog_revision,
          progress_revision, word_bank_revision, initialized_at_ms)
@@ -362,15 +365,16 @@ final class SqliteMaterialRepository
         progress_revision = 0,
         initialized_at_ms = excluded.initialized_at_ms
       ''',
-      [
-        projectId,
-        _scope.ownerId,
-        _scope.cloudUid,
-        snapshot.epoch,
-        snapshot.highWater,
-        initializedAtMs,
-      ],
-    );
+        [
+          projectId,
+          _scope.ownerId,
+          _scope.cloudUid,
+          snapshot.epoch,
+          snapshot.highWater,
+          initializedAtMs,
+        ],
+      );
+    }
     await _database.customStatement(
       '''
       DELETE FROM offline_download_requests AS request
@@ -383,6 +387,182 @@ final class SqliteMaterialRepository
       ''',
       [_scope.ownerId],
     );
+  });
+
+  Future<void> applyV3CatalogBaseline({
+    required String projectId,
+    required AccountSnapshot snapshot,
+    required int nowMs,
+  }) => _database.transaction(() async {
+    await applyAccountSnapshot(
+      projectId: projectId,
+      snapshot: snapshot,
+      initializedAtMs: nowMs,
+      recordV2Cursor: false,
+    );
+    for (final folder in snapshot.folders) {
+      await _clearV3Deletion('folders', folder['id'] as String);
+    }
+    for (final material in snapshot.materials) {
+      await _clearV3Deletion('materials', material['id'] as String);
+    }
+    for (final t in snapshot.tombstones) {
+      final scope = t['scope'] as String, id = t['id'] as String;
+      if (scope == 'materials' || scope == 'folders') {
+        await _markV3Deletion(scope, id);
+      }
+    }
+  });
+
+  Future<void> _clearV3Deletion(String scope, String id) =>
+      _database.customStatement(
+        'DELETE FROM library_changes WHERE owner_id=? AND field=? AND entity_id=? AND pending=0',
+        [
+          _scope.ownerId,
+          scope == 'folders' ? 'folderDeleted' : 'materialDeleted',
+          id,
+        ],
+      );
+
+  Future<void> _markV3Deletion(String scope, String id) =>
+      _database.customStatement(
+        '''
+    INSERT INTO library_changes(owner_id,field,entity_id,value,revision,op_id,pending)
+    VALUES(?,?,?,'1',1,'00000000-0000-0000-0000-000000000000',0)
+    ON CONFLICT(owner_id,field,entity_id) DO NOTHING
+  ''',
+        [
+          _scope.ownerId,
+          scope == 'folders' ? 'folderDeleted' : 'materialDeleted',
+          id,
+        ],
+      );
+
+  /// Apply complete projected entity, keeping pending local edits and media.
+  Future<void> applyV3CatalogEvent(
+    SyncV3Event event,
+  ) => _database.transaction(() async {
+    if (event.domain != SyncV3Domain.catalog) {
+      invalidV3();
+    }
+    final scope = event.scope, id = event.id, record = event.payload['record'];
+    if (!const [
+          'materials',
+          'folders',
+          'standaloneSubtitles',
+        ].contains(scope) ||
+        !v3Id.hasMatch(id) ||
+        event.payload['scope'] != scope ||
+        event.payload['id'] != id) {
+      invalidV3();
+    }
+    final removed = event.operation == 'delete';
+    if (!removed) {
+      if (event.operation != 'upsert' ||
+          record is! Map<String, Object?> ||
+          record['id'] != id) {
+        invalidV3();
+      }
+      AccountSnapshot.fromDocument({
+        'schemaVersion': 1,
+        'epoch': event.generation,
+        'revision': event.sequence,
+        'highWater': event.sequence,
+        for (final kind in ['materials', 'folders', 'standaloneSubtitles'])
+          kind: kind == scope ? [record] : [],
+        'tombstones': [],
+      }, allowPartialHierarchy: true);
+    } else if (record != null) {
+      invalidV3();
+    }
+    if (scope == 'materials') {
+      await _database.customStatement(
+        '''
+        DELETE FROM sync_v2_manifest_catalog WHERE owner_id=? AND
+        ((scope='subtitles' AND substr(entity_id,1,length(?)+1)=?||':') OR
+         (scope='learning' AND entity_id=?))
+      ''',
+        [_scope.ownerId, id, id, id],
+      );
+      if (removed) {
+        await removeCloudMaterialDelta(id);
+        await _markV3Deletion(scope, id);
+      } else {
+        final item = record as Map<String, Object?>;
+        await upsertCloudMaterialDelta(_snapshotMaterial(item));
+        await _clearV3Deletion(scope, id);
+        final fields = item['libraryFields'] as Map<String, Object?>? ?? {};
+        await _mergeSnapshotLibraryField(
+          field: 'materialTitle',
+          id: id,
+          value: item['displayName'] as String,
+          version: fields['materialTitle'],
+        );
+        await _mergeSnapshotLibraryField(
+          field: 'materialFolders',
+          id: id,
+          value: jsonEncode(item['folderIds']),
+          version: fields['materialFolders'],
+        );
+        for (final raw in item['subtitleTracks'] as List) {
+          final track = raw as Map<String, Object?>;
+          await _insertSnapshotManifest(
+            'subtitles',
+            '$id:${track['languageTag']}',
+            track,
+          );
+        }
+        if (item['learningManifest'] case final Map<String, Object?> learning) {
+          await _insertSnapshotManifest('learning', id, learning);
+        }
+      }
+    } else if (scope == 'folders') {
+      if (removed) {
+        await _markV3Deletion(scope, id);
+      } else {
+        final item = record as Map<String, Object?>,
+            fields = item['libraryFields'] as Map<String, Object?>? ?? {};
+        await _clearV3Deletion(scope, id);
+        await _mergeSnapshotLibraryField(
+          field: 'folderName',
+          id: id,
+          value: item['name'] as String,
+          version: fields['folderName'],
+        );
+        await _mergeSnapshotLibraryField(
+          field: 'folderParent',
+          id: id,
+          value: item['parentId'] as String? ?? '',
+          version: fields['folderParent'],
+        );
+      }
+    } else {
+      await _database.customStatement(
+        "DELETE FROM sync_v2_manifest_catalog WHERE owner_id=? AND scope='standaloneSubtitles' AND entity_id=?",
+        [_scope.ownerId, id],
+      );
+      if (!removed) {
+        await _insertSnapshotManifest(
+          scope,
+          id,
+          record as Map<String, Object?>,
+        );
+      }
+    }
+    if (removed) {
+      await _database.customStatement(
+        '''
+        INSERT INTO sync_v2_tombstones(owner_id,scope,entity_id,revision) VALUES(?,?,?,?)
+        ON CONFLICT(owner_id,scope,entity_id) DO UPDATE SET revision=excluded.revision
+      ''',
+        [_scope.ownerId, scope, id, event.sequence],
+      );
+    } else {
+      await _database.customStatement(
+        'DELETE FROM sync_v2_tombstones WHERE owner_id=? AND scope=? AND entity_id=?',
+        [_scope.ownerId, scope, id],
+      );
+    }
   });
 
   /// Applies one direct payload event and advances the catalog high-water in

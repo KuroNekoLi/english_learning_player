@@ -1225,7 +1225,7 @@ Future<String> _importMaterial(
       sourceKey: sourceKey,
       name: name,
       openRead: () async* {
-        yield [1, 2, 3, 4];
+        yield utf8.encode(sourceKey);
       },
     ),
   );
