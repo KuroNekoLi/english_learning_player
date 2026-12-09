@@ -268,7 +268,9 @@ final class FirebaseStorageObjects {
           ...utf8.encode('\r\n--$boundary--'),
         ],
       );
-      if (response.statusCode == 403 || response.statusCode == 409) {
+      if (response.statusCode == 403 ||
+          response.statusCode == 409 ||
+          response.statusCode == 412) {
         await http.read(response).drain<void>();
         existing = await _objectMetadata(uid, path);
         if (existing == null) {

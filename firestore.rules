@@ -168,7 +168,10 @@ service cloud.firestore {
       }
       allow read: if canReadOwner(uid);
       allow create: if canWriteOwner(uid) && validLearning();
-      allow update: if canWriteOwner(uid) && validLearning();
+      allow update: if canWriteOwner(uid) && validLearning()
+        && (documentId != 'current'
+          || resource.data.storagePath == 'users/' + uid + '/learning/' + materialId + '/current'
+          || request.resource.data.storagePath == 'users/' + uid + '/learning/' + materialId + '/' + request.resource.data.sha256);
       allow delete: if canWriteOwner(uid);
     }
 

@@ -684,7 +684,7 @@ test('snapshot and Sync V2 state are readable by Owner/assigned Reader and serve
   await assertFails(getDoc(doc(owner, receiptPath)));
 });
 
-test('learning manifests allow owner overwrite/delete and retain parent scope', async () => {
+test('learning manifests allow immutable pointer migration and retain parent scope', async () => {
   const owner = 'learning-rules-owner';
   const material = 'lesson';
   const id = 'd'.repeat(64);
@@ -719,10 +719,16 @@ test('learning manifests allow owner overwrite/delete and retain parent scope', 
   const replacement = {...currentManifest, documentId: 'f'.repeat(64), sha256: 'a'.repeat(64), byteLength: 12};
   await assertSucceeds(setDoc(doc(db, current), currentManifest));
   await assertSucceeds(setDoc(doc(db, current), replacement));
-  await assertSucceeds(setDoc(doc(db, current), manifest));
   await assertFails(setDoc(doc(db, current), {...manifest, storagePath: manifest.storagePath.replace(digest, '0'.repeat(64))}));
-  await assertSucceeds(setDoc(doc(db, current), replacement));
   assert.equal((await getDoc(doc(reader, current))).data().sha256, replacement.sha256);
+  const immutable = {...replacement, storagePath: 'users/' + owner + '/learning/' + material + '/' + replacement.sha256};
+  await assertSucceeds(setDoc(doc(db, current), immutable));
+  await assertSucceeds(getDoc(doc(reader, current)));
+  await assertFails(setDoc(doc(db,current),replacement));
+  await assertFails(setDoc(doc(db,current),{...immutable,storagePath:manifest.storagePath}));
+  const next = {...immutable, documentId: 'b'.repeat(64),sha256:'c'.repeat(64),storagePath:'users/'+owner+'/learning/'+material+'/'+'c'.repeat(64)};
+  await assertSucceeds(setDoc(doc(db,current),next));
+
   for (const actor of [reader, other, anonymous]) {
     await assertFails(setDoc(doc(actor, current), replacement));
     await assertFails(deleteDoc(doc(actor, current)));
@@ -764,7 +770,9 @@ test('learning objects enforce immutable hashes and legacy current compatibility
   await assertFails(uploadBytes(ref(storage,current),replacement,{...newMetadata,contentType:'text/plain'}));
   await assertSucceeds(deleteObject(ref(storage,current)));
   await assertFails(uploadBytes(ref(storage,path),bytes,metadata));
+  await assertFails(uploadBytes(ref(storage,path),replacement,metadata));
   await assertFails(deleteObject(ref(storage,path)));
+  assert.deepEqual(Buffer.from(await getBytes(ref(storage,path))),bytes);
 });
 
 test('Word Bank V2 baseline and journal are owner/reader only and server-write only', async () => {
