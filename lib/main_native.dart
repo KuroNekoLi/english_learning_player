@@ -76,17 +76,15 @@ Future<void> main() async {
       ),
       afterSyncDisabledProvider.overrideWith(
         (ref) => (profileId) async {
-          if (gateway == null) return;
           try {
-            if (gateway.hasActiveSource(profileId) &&
-                ref.read(accountScopeProvider).ownerId == profileId) {
+            if (ref.read(accountScopeProvider).ownerId == profileId) {
               await ref
                   .read(playerViewModelProvider.notifier)
-                  .closeForAccountChange();
+                  .onCloudSyncDisabled();
             }
           } finally {
             try {
-              await gateway.revokeProfile(profileId);
+              await gateway?.revokeProfile(profileId);
             } catch (_) {
               // Consent is already revoked; the epoch blocks old sources.
             }

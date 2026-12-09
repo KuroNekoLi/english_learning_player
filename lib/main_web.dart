@@ -18,6 +18,7 @@ import 'core/db/account_database_providers.dart';
 import 'features/auth/web/web_firebase_auth_adapter.dart';
 import 'features/auth/web/web_firebase_session_controller.dart';
 import 'features/player/player_view_model.dart';
+import 'features/sync/sync_preference.dart';
 import 'features/auth/web/web_account_page.dart';
 import 'features/sync/widgets/sync_landing.dart';
 import 'features/sync/widgets/local_data_reset_tile.dart';
@@ -53,6 +54,15 @@ Future<void> main() async {
         webFirebaseAuthPortProvider.overrideWithValue(webAuth),
         accountScopeProvider.overrideWith(
           (ref) => ref.watch(webAccountScopeProvider),
+        ),
+        afterSyncDisabledProvider.overrideWith(
+          (ref) => (profileId) async {
+            if (ref.read(accountScopeProvider).ownerId == profileId) {
+              await ref
+                  .read(playerViewModelProvider.notifier)
+                  .onCloudSyncDisabled();
+            }
+          },
         ),
         webBeforeAccountChangeProvider.overrideWith(
           (ref) =>

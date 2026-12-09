@@ -6,6 +6,7 @@ final class MediaSource {
     required this.uri,
     this.release,
     this.rangeSource,
+    this.isLocal = false,
   });
 
   final String materialId;
@@ -13,6 +14,9 @@ final class MediaSource {
   /// App-managed file URI or an authorized short-lived remote URI.
   final Uri uri;
   final MediaByteSource? rangeSource;
+
+  /// True only for an app-owned offline file/blob, never a streaming cache.
+  final bool isLocal;
 
   /// Releases temporary browser resources once the engine no longer references
   /// this source.

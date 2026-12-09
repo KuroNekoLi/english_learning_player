@@ -100,3 +100,5 @@
 - [WP-33 Incremental Cloud Sync](agent/wp-33-incremental-cloud-sync/README.md)：全量/增量同步 Runtime、快照、進度同步與驗收交棒；進行中。
 
 - [WP-35 自適應導覽互動原型](agent/wp-35-adaptive-app-shell/README.md)：Phase 1 渲染證據、互動驗收與正式接入契約。
+
+- [WP-36 Offline-first Playback](agent/wp-36-offline-first-playback.md)：離線播放 P0 修復、後續零額外雲端讀取策略與驗收。

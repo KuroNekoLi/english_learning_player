@@ -93,3 +93,9 @@
 - Phase 3：正式雲端直接列表、即時篩選、續播與離線下載整合（39 Flutter 測試通過、Chrome 本機未登入驗收）。
 - Phase 4：正式持續播放與桌面工作區、單字庫原句 ID 碰撞修復（119 Flutter 測試通過）；待正式帳號驗收。
 - Phase 5：實際帳號與裝置驗收、發布；不得重寫底層同步或資料契約。
+
+## WP-36 — Offline-first Playback & Firebase Read Optimization
+- 相依：WP-33、WP-34、WP-35。
+- P0 Hotfix：同步同意撤回只阻斷雲端請求與遠端串流；保留已下載音訊、本機字幕、Learning Content、進度及 Outbox。帳號切換仍卸載播放器。
+- Phase 1–2：以已驗證本機快照與資源完整性為準，避免開啟完整下載教材時逐資源重讀 Firebase；缺漏或已知更新才 hydration。保留中央增量同步及獨立進度同步。
+- Phase 3：以請求計數、離線／撤回同意／帳號切換回歸及實機驗證為發布條件，不將整體背景同步宣稱零讀取。

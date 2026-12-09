@@ -65,6 +65,7 @@ void main() {
 
     expect(bundle.source.materialId, imported.material.id);
     expect(bundle.source.uri.scheme, 'file');
+    expect(bundle.source.isLocal, isTrue);
     expect(remoteCalls, 0);
     expect(bundle.source.rangeSource, isNull);
     expect(await File.fromUri(bundle.source.uri).exists(), isTrue);

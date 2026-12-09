@@ -64,6 +64,7 @@ final class PlayerViewModel extends Notifier<PlayerViewState> {
   LearningSession? get _session => _resources.learning;
   MaterialPlaybackBundle? _bundle;
   int _openGeneration = 0;
+  int _cloudConsentEpoch = 0;
   PlaybackTrace? _startupTrace;
   int _learningAttempt = 0;
   bool _disposed = false;
@@ -144,6 +145,7 @@ final class PlayerViewModel extends Notifier<PlayerViewState> {
       return;
     }
     final generation = ++_openGeneration;
+    final consentEpoch = _cloudConsentEpoch;
     state = PlayerViewState(
       status: PlayerLoadStatus.loading,
       material: material,
@@ -175,6 +177,8 @@ final class PlayerViewModel extends Notifier<PlayerViewState> {
       if (!_isCurrent(generation)) return;
       final progressive = loader is ProgressivePlaybackLoader ? loader : null;
       Future<Object?>? remoteProgress;
+      Object? progressAuthorizationError;
+      MediaSource? resolvedSource;
       MaterialPlaybackBundle bundle;
       if (progressive != null) {
         // Stop the previous material while the new source is being resolved.
@@ -218,13 +222,20 @@ final class PlayerViewModel extends Notifier<PlayerViewState> {
               (_) => null,
               onError: (Object error, StackTrace stack) => error,
             );
-        // A late progress result never seeks the live session. A genuine
-        // account/consent revocation, however, must unload it.
+        // A late progress result never seeks the live session. Account
+        // revocation or remote-source consent revocation still fails closed.
         unawaited(
           remoteProgress
               .then<void>((error) async {
-                if (_isResumeAuthorizationFailure(error) &&
-                    _isCurrent(generation)) {
+                if (!_isResumeAuthorizationFailure(error) ||
+                    !_isCurrent(generation)) {
+                  return;
+                }
+                progressAuthorizationError = error;
+                // Account failure remains fail-closed; sync consent only
+                // controls remote media. Wait for actual source provenance.
+                if (!_isSyncConsentFailure(error) ||
+                    resolvedSource?.isLocal == false) {
                   await _revokeStartup(material, generation);
                 }
               })
@@ -243,6 +254,13 @@ final class PlayerViewModel extends Notifier<PlayerViewState> {
         );
         if (!_isCurrent(generation)) {
           await source.release?.call();
+          return;
+        }
+        resolvedSource = source;
+        if (!source.isLocal &&
+            _isResumeAuthorizationFailure(progressAuthorizationError)) {
+          await source.release?.call();
+          await _revokeStartup(material, generation);
           return;
         }
         bundle = MaterialPlaybackBundle(
@@ -266,6 +284,11 @@ final class PlayerViewModel extends Notifier<PlayerViewState> {
           await bundle.source.release?.call();
           return;
         }
+      }
+      if (!bundle.source.isLocal && consentEpoch != _cloudConsentEpoch) {
+        await bundle.source.release?.call();
+        await _revokeStartup(material, generation);
+        return;
       }
       _bundle = bundle;
       final progressRepository = await PlayerPlaybackStartup(_audioEngine)
@@ -422,7 +445,8 @@ final class PlayerViewModel extends Notifier<PlayerViewState> {
         });
       }
       if (!_isCurrent(generation)) return;
-      if (_isResumeAuthorizationFailure(error)) {
+      if (_isResumeAuthorizationFailure(error) &&
+          !(_isSyncConsentFailure(error) && _bundle?.source.isLocal == true)) {
         await _revokeStartup(material, generation);
         return;
       }
@@ -452,6 +476,17 @@ final class PlayerViewModel extends Notifier<PlayerViewState> {
         trace?.close();
         if (identical(_startupTrace, trace)) _startupTrace = null;
       }
+    }
+  }
+
+  bool _isSyncConsentFailure(Object? error) =>
+      error is SyncFailure && error.code == 'consent_required';
+
+  /// Revoking cloud synchronization must not unload an offline file/blob.
+  Future<void> onCloudSyncDisabled() async {
+    ++_cloudConsentEpoch;
+    if (_bundle?.source.isLocal == false) {
+      await closeForAccountChange();
     }
   }
 

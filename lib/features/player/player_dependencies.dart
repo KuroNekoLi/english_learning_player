@@ -17,16 +17,20 @@ final materialPlaybackLoaderProvider = FutureProvider<MaterialPlaybackLoader>((
   final gateway = ref.watch(mediaCachePlaybackGatewayProvider);
   bool current() =>
       ref.mounted &&
+      !ref.read(localResetGateProvider) &&
       ref.read(accountScopeProvider).ownerId == scope.ownerId &&
       ref.read(accountScopeProvider).cloudUid == scope.cloudUid;
   Future<FirebaseSyncRuntime?> runtimeForScope() async {
     if (!current()) return null;
     final runtime = await ref.read(firebaseSyncRuntimeProvider.future);
-    return current() &&
-            runtime?.scopeId == scope.ownerId &&
-            runtime?.uid == scope.cloudUid
-        ? runtime
-        : null;
+    if (!current() ||
+        runtime == null ||
+        runtime.scopeId != scope.ownerId ||
+        runtime.uid != scope.cloudUid ||
+        !await runtime.consent.isCloudSyncEnabled(scope.cloudUid)) {
+      return null;
+    }
+    return current() ? runtime : null;
   }
 
   Future<MediaSource?> remote(String id, {required bool hydrate}) async {
@@ -44,7 +48,7 @@ final materialPlaybackLoaderProvider = FutureProvider<MaterialPlaybackLoader>((
       () => runtime.openPlaybackDescriptor(id, hydrate: hydrate),
     );
     if (!sameSession() || descriptor == null) return null;
-    return traceStartupStage(
+    final source = await traceStartupStage(
       trace,
       'cache_gateway_open',
       () => cache.open(
@@ -60,6 +64,12 @@ final materialPlaybackLoaderProvider = FutureProvider<MaterialPlaybackLoader>((
         },
       ),
     );
+    if (!sameSession() ||
+        !await runtime.consent.isCloudSyncEnabled(scope.cloudUid)) {
+      await source.release?.call();
+      return null;
+    }
+    return source;
   }
 
   Future<Uri?> stream(String id, {required bool hydrate}) async {
@@ -70,7 +80,12 @@ final materialPlaybackLoaderProvider = FutureProvider<MaterialPlaybackLoader>((
       'remote_stream_uri',
       () async => await runtime?.openStream(id, hydrate: hydrate),
     );
-    return current() ? uri : null;
+    return current() &&
+            runtime != null &&
+            await runtime.consent.isCloudSyncEnabled(scope.cloudUid) &&
+            current()
+        ? uri
+        : null;
   }
 
   return MaterialPlaybackService(

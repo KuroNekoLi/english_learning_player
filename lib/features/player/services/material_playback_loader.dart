@@ -152,6 +152,7 @@ final class MaterialPlaybackService implements ProgressivePlaybackLoader {
     MediaSource fromStored(StoredMediaReference ref) => MediaSource(
       materialId: material.id,
       uri: ref.uri,
+      isLocal: true,
       release: ref.release,
     );
     if (!material.cloudAudioUpdateAvailable && asset.relativePath.isNotEmpty) {

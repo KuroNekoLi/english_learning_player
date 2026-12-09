@@ -84,6 +84,7 @@ final _tracks = [
 final class _ControlledLoader implements ProgressivePlaybackLoader {
   _ControlledLoader({required bool cached}) : tracks = cached ? _tracks : [];
   List<SubtitleTrack> tracks;
+  bool localSource = false;
   Completer<void> audio = Completer<void>();
   Completer<void> subtitles = Completer<void>();
   Completer<void> learning = Completer<void>();
@@ -102,6 +103,7 @@ final class _ControlledLoader implements ProgressivePlaybackLoader {
     return MediaSource(
       materialId: m.id,
       uri: _uri,
+      isLocal: localSource,
       release: () {
         released++;
       },
@@ -369,6 +371,58 @@ void main() {
       expect(audio.snapshot.positionMs, 2300);
     },
   );
+
+  for (final early in [true, false]) {
+    testWidgets(
+      'local source survives ${early ? "early" : "late"} consent rejection',
+      (t) async {
+        final c = await mount(t, cached: true, progressPending: true);
+        loader.localSource = true;
+        const denied = SyncFailure(
+          SyncFailureKind.permissionDenied,
+          'consent_required',
+        );
+        if (early) {
+          loader.progress.completeError(denied);
+          await tick(t);
+        }
+        loader.audio.complete();
+        loader.subtitles.completeError(denied);
+        await tick(t);
+        if (!early) {
+          await t.pump(const Duration(seconds: 2));
+          await tick(t);
+          loader.progress.completeError(denied);
+        }
+        loader.learning.completeError(denied);
+        await tick(t);
+        expect(current(c).isReady, isTrue);
+        expect(current(c).timeline, isNotNull);
+        expect(find.text('Local or downloaded subtitle.'), findsOneWidget);
+        await c.read(playerViewModelProvider.notifier).onCloudSyncDisabled();
+        await t.tap(find.byKey(const ValueKey('primaryPlayPauseButton')));
+        await tick(t);
+        expect(audio.snapshot.materialId, _material.id);
+        expect(audio.snapshot.playing, isTrue);
+        expect(t.takeException(), isNull);
+        await finish(t);
+      },
+    );
+  }
+
+  testWidgets('disabling sync unloads active remote source', (t) async {
+    final c = await mount(t, cached: true);
+    loader.audio.complete();
+    loader.subtitles.complete();
+    await finish(t);
+    expect(current(c).isReady, isTrue);
+    final stop = c.read(playerViewModelProvider.notifier).onCloudSyncDisabled();
+    await tick(t);
+    expect(audio.snapshot.materialId, isNull);
+    await t.pumpWidget(const SizedBox.shrink());
+    await tick(t);
+    unawaited(stop);
+  });
 
   testWidgets('late consent rejection revokes timed-out playback generation', (
     t,
