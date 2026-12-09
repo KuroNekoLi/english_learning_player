@@ -1,3 +1,5 @@
+import 'package:english_learning_player/features/library/domain/cloud_material_criteria.dart';
+import 'package:english_learning_player/features/library/material_repository.dart';
 import 'package:drift/native.dart';
 import 'package:drift/drift.dart' show Variable;
 import 'package:english_learning_player/core/db/account_scope.dart';
@@ -250,6 +252,91 @@ void main() {
       expect((await store.read())?.progressRevision, 2);
     },
   );
+
+  test('new cloud delta and historical missing sync-state are visible in date retrieval', () async {
+    await repository.applyAccountSnapshot(
+      projectId: 'snapshot-test',
+      snapshot: snapshot(),
+      initializedAtMs: 100,
+    );
+    final channel = knownNewsChannels.entries
+        .singleWhere((e) => e.value == 'CNN')
+        .key;
+    final digest = 'd' * 64;
+    final entity = CloudMaterialMetadata(
+      materialId: 'new-cnn',
+      title: 'New CNN lesson',
+      assetId: 'asset-cnn',
+      sha256: digest,
+      byteLength: 1200,
+      mediaType: 'audio/mp4',
+      storagePath: 'users/firebase-owner/assets/asset-cnn/$digest',
+      opId: 'remote-cnn',
+      payloadHash: 'e' * 64,
+      publishedAt: DateTime.utc(2026, 12, 9, 3, 15),
+      sourceChannelId: channel,
+      sourceChannelName: 'CNN',
+    );
+    await repository.applySyncV2CatalogEvent(
+      projectId: 'snapshot-test',
+      event: SyncV2CatalogEvent(
+        eventId: 'e18',
+        epoch: 3,
+        sequence: 18,
+        scope: 'materials',
+        entityId: 'new-cnn',
+        operation: 'upsert',
+        payload: {
+          'scope': 'materials',
+          'id': 'new-cnn',
+          'operation': 'upsert',
+          'entity': entity.toFirestoreDocument(scope.cloudUid),
+        },
+      ),
+      nowMs: 200,
+    );
+    Future<void> visible() async {
+      final items = await repository.listMaterials();
+      final matches = CloudMaterialCriteria.relative(
+        {channel},
+        CloudMaterialPeriod.today,
+        DateTime.utc(2026, 12, 9, 6),
+      ).apply(items, scope.ownerId);
+      expect(matches.map((m) => m.id), ['new-cnn']);
+      expect(matches.single.status, MaterialStatus.cloudReady);
+      expect((await store.read())?.catalogRevision, 18);
+    }
+
+    Future<int> stateCount() async =>
+        (await database
+                .customSelect(
+                  "SELECT count(*) AS n FROM material_sync_state WHERE owner_id = ? AND material_id = 'new-cnn' AND state = 'cloudReady'",
+                  variables: [Variable.withString(scope.ownerId)],
+                )
+                .getSingle())
+            .read<int>('n');
+    expect(await stateCount(), 1);
+    await visible();
+    // Reproduce the already-acknowledged historical delta bug.
+    await database.customStatement(
+      "DELETE FROM material_sync_state WHERE owner_id = ? AND material_id = 'new-cnn'",
+      [scope.ownerId],
+    );
+    expect(await stateCount(), 0);
+    await visible();
+    expect(await stateCount(), 1);
+    // Existing local states must not be overwritten.
+    await database.customStatement(
+      "UPDATE material_sync_state SET state = 'uploading' WHERE owner_id = ? AND material_id = 'new-cnn'",
+      [scope.ownerId],
+    );
+    expect(
+      (await repository.listMaterials())
+          .singleWhere((m) => m.id == 'new-cnn')
+          .status,
+      MaterialStatus.uploading,
+    );
+  });
 
   test('delete delta preserves local material, advances once, and rejects sequence gaps', () async {
     await repository.applyAccountSnapshot(

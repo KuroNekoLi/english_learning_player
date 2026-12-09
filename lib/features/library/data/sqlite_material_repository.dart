@@ -490,6 +490,15 @@ final class SqliteMaterialRepository
               jsonEncode(item.toFirestoreDocument(_scope.cloudUid)),
             ],
           );
+          await _database.customStatement(
+            '''
+            INSERT INTO material_sync_state
+              (owner_id, material_id, state, last_synced_at_ms)
+            VALUES (?, ?, 'cloudReady', ?)
+            ON CONFLICT(owner_id, material_id) DO NOTHING
+            ''',
+            [_scope.ownerId, item.materialId, nowMs],
+          );
           changed = item;
         }
       case 'library':
@@ -913,6 +922,25 @@ final class SqliteMaterialRepository
   @override
   Future<List<LearningMaterial>> listMaterials() =>
       _database.transaction(() async {
+        // Repair historical V2 delta projections that created the material
+        // and catalog row but omitted its sync-state row. Never overwrite an
+        // existing local operation's state or touch other accounts.
+        await _database.customStatement(
+          '''
+          INSERT INTO material_sync_state
+            (owner_id, material_id, state, last_synced_at_ms)
+          SELECT m.owner_id, m.id, 'cloudReady', ?
+          FROM materials m
+          JOIN cloud_material_catalog c
+            ON c.owner_id = m.owner_id AND c.material_id = m.id
+          LEFT JOIN material_sync_state ms
+            ON ms.owner_id = m.owner_id AND ms.material_id = m.id
+          WHERE m.owner_id = ? AND m.status = 'localReady'
+            AND ms.material_id IS NULL
+          ON CONFLICT(owner_id, material_id) DO NOTHING
+          ''',
+          [DateTime.now().millisecondsSinceEpoch, _scope.ownerId],
+        );
         final library = await SqliteLibraryChanges(
           _database,
           _scope.ownerId,
