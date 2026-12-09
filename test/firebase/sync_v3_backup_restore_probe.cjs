@@ -2,12 +2,14 @@
 // Run only against an isolated, imported local Firestore emulator.
 // Report aggregate counts, not document values, account IDs or private content.
 const assert=require('node:assert/strict');
-const {makeMigrationPlan,captureSource,stable}=require('../../firebase-functions/sync-v3-migration-preparation.cjs');
+const {makeMigrationPlan,stageMigration,captureSource,stable}=require('../../firebase-functions/sync-v3-migration-preparation.cjs');
 const {combineCatalogPartitions}=require('../../firebase-functions/sync-v3-catalog-partitions.cjs');
 const {isDeepStrictEqual}=require('node:util');
 const equal=(a,b)=>isDeepStrictEqual(stable(a),stable(b));
 const {sourceTarget,authoritativeRecord}=require('../../firebase-functions/sync-v3-catalog.cjs');
 const {previewPlacementRepair}=require('../../firebase-functions/sync-v3-placement-repair.cjs');
+const {previewCanonicalReconciliation,applyCanonicalReconciliation}=require('../../firebase-functions/sync-v3-canonical-reconciliation.cjs');
+const {captureRehearsalBackup,beginRehearsal,activateRehearsal,finishRehearsal}=require('../../firebase-functions/sync-v3-cutover-rehearsal.cjs');
 async function auditPlacement(db,uid,generation,v2){
   const captured=await captureSource({db,uid}),source=new Map(captured.rows.map(r=>[r.path,r.fields]));
   const targets=new Map();
@@ -73,13 +75,18 @@ async function main(){
       if(process.env.ELP_RUN_RESTORED_MIGRATION_PLAN!=='1')continue;
       const generation=s.epoch+1;
       const placement=await auditPlacement(db,u.id,generation,c);
-      let repair=null;
+      let repair=null,reconciliation=null,cutover=null;
       if(placement.status==='PLACEMENT_BLOCKED'){
         const preview=await previewPlacementRepair({db,uid:u.id});
         repair={safe:preview.proof.repairs.length,rejected:preview.proof.rejected.length,diagnostics:preview.proof.diagnostics,
           folderConflictDiagnostics:preview.proof.folderConflictDiagnostics};
-        parity.push({...placement,repair});
-        continue;
+        if(process.env.ELP_RUN_CANONICAL_RECONCILIATION!=='1'){
+          parity.push({...placement,repair});continue;
+        }
+        const args={db,uid:u.id,generations:{catalog:generation,progress:generation,wordBank:generation},migrationId:'a'.repeat(32)};
+        const preview2=await previewCanonicalReconciliation(args);
+        reconciliation=await applyCanonicalReconciliation({...args,plan:preview2,expectedPlanHash:preview2.planHash});
+        assert.equal((await auditPlacement(db,u.id,generation,c)).status,'PLACEMENT_VALID');
       }
       const plan=await makeMigrationPlan({db,uid:u.id,generations:{catalog:generation,progress:generation,wordBank:generation},partitionCount:4,migrationId:'a'.repeat(32)});
       const parts=plan.documents.filter(d=>d.data.domain==='catalog'&&d.data.snapshot).map(d=>d.data);
@@ -109,7 +116,16 @@ async function main(){
         if(!a||a.ownerId!==u.id||a.sha256!==m.assetSha256||a.byteLength!==m.byteLength)assetMismatch++;
         if(!i||i.ownerId!==u.id||i.sha256!==m.assetSha256||i.materialId!==d.id)identityMismatch++;
       }
-      parity.push({placement,repair,counts:plan.metadata.counts,partitionBytes:plan.metadata.catalogPartitionBytes,stagedDocumentCount:plan.documents.length,
+      if(process.env.ELP_RUN_CANONICAL_RECONCILIATION==='1'){
+        const args={db,uid:u.id,plan,expectedPlanHash:plan.planHash};
+        const staged=await stageMigration(args);
+        const backup=await captureRehearsalBackup(args);
+        await beginRehearsal({...args,backup});
+        await activateRehearsal({...args,backup});
+        const rolled=await finishRehearsal({...args,backup,action:'rollback'});
+        cutover={staging:staged.status,rollback:rolled.status};
+      }
+      parity.push({placement,repair,reconciliation,cutover,counts:plan.metadata.counts,partitionBytes:plan.metadata.catalogPartitionBytes,stagedDocumentCount:plan.documents.length,
         sourceCounts:plan.metadata.sourceCounts,assetMismatch,identityMismatch,differences});
 
     }
