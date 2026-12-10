@@ -6,7 +6,12 @@ const {sourceTarget,authoritativeRecord}=require('./sync-v3-catalog.cjs');
 const {buildV3Backfill}=require('./sync-v3-backfill.cjs');
 async function previewCanonicalReconciliation({db,uid,generations,migrationId}){
   guard(db,uid);
-  const capture=await captureSource({db,uid}),source=new Map(capture.rows.map(r=>[r.path,r]));
+  return planCanonicalReconciliation({uid,generations,migrationId,capture:await captureSource({db,uid})});
+}
+// Pure planner shared with the atomic migration; the original fixture-only
+// read and mutation entrypoints keep their guard.
+async function planCanonicalReconciliation({uid,generations,migrationId,capture}){
+  const source=new Map(capture.rows.map(r=>[r.path,r]));
   const root='users/'+uid+'/',targets=new Map(),live={materials:[],folders:[]};
   const read=async path=>{const r=source.get(path.slice(root.length));return {exists:!!r,data:()=>r?.fields};};
   for(const r of capture.rows){
@@ -60,4 +65,4 @@ async function applyCanonicalReconciliation({db,uid,plan,expectedPlanHash}){
   },{maxAttempts:3});
   return {status:'RECONCILED_FIXTURE',count:changes.length};
 }
-module.exports={previewCanonicalReconciliation,applyCanonicalReconciliation};
+module.exports={previewCanonicalReconciliation,applyCanonicalReconciliation,planCanonicalReconciliation};

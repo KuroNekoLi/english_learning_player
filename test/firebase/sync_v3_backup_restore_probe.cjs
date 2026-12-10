@@ -9,6 +9,8 @@ const equal=(a,b)=>isDeepStrictEqual(stable(a),stable(b));
 const {sourceTarget,authoritativeRecord}=require('../../firebase-functions/sync-v3-catalog.cjs');
 const {previewPlacementRepair}=require('../../firebase-functions/sync-v3-placement-repair.cjs');
 const {previewCanonicalReconciliation,applyCanonicalReconciliation}=require('../../firebase-functions/sync-v3-canonical-reconciliation.cjs');
+const {previewAtomicMigration,activateAtomicMigrationFixture}=require('../../firebase-functions/sync-v3-atomic-migration.cjs');
+const {domainPaths}=require('../../firebase-functions/sync-v3-domain.cjs');
 const {captureRehearsalBackup,beginRehearsal,activateRehearsal,finishRehearsal}=require('../../firebase-functions/sync-v3-cutover-rehearsal.cjs');
 async function auditPlacement(db,uid,generation,v2){
   const captured=await captureSource({db,uid}),source=new Map(captured.rows.map(r=>[r.path,r.fields]));
@@ -73,6 +75,19 @@ async function main(){
       materialRows+=c.materials.length;folderRows+=c.folders.length;
       standaloneRows+=c.standaloneSubtitles.length;tombstones+=c.tombstones.length;
       if(process.env.ELP_RUN_RESTORED_MIGRATION_PLAN!=='1')continue;
+      if(process.env.ELP_RUN_ATOMIC_MIGRATION_REHEARSAL==='1'){
+        const args={db,uid:u.id,migrationId:'b'.repeat(32)};
+        const preview=await previewAtomicMigration(args);
+        const result=await activateAtomicMigrationFixture({...args,expectedPlanHash:preview.planHash});
+        const paths=['catalog','progress','wordBank'].map(d=>domainPaths(u.id,d));
+        const [manifest,...states]=await db.getAll(db.doc(paths[0].manifest),...paths.map(p=>db.doc(p.state)));
+        assert.equal(manifest.data().planHash,preview.planHash);
+        assert.ok(states.every(d=>d.data().ready&&d.updateTime.isEqual(manifest.updateTime)));
+        assert.deepEqual(stable((await db.doc(u.path+'/snapshots/catalog').get()).data()),stable(c));
+        assert.equal((await auditPlacement(db,u.id,s.epoch+1,c)).status,'PLACEMENT_VALID');
+        parity.push({atomic:result,partitionBytes:preview.proof.partitionBytes,sourceCounts:preview.proof.sourceCounts,identityCount:preview.proof.identityCount});
+        continue;
+      }
       const generation=s.epoch+1;
       const placement=await auditPlacement(db,u.id,generation,c);
       let repair=null,reconciliation=null,cutover=null;

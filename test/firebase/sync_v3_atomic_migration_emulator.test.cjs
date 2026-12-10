@@ -1,0 +1,46 @@
+'use strict';
+const {test}=require('node:test');
+const assert=require('node:assert/strict');
+const {randomUUID}=require('node:crypto');
+const {domainPaths}=require('../../firebase-functions/sync-v3-domain.cjs');
+const {previewAtomicMigration,activateAtomicMigrationFixture}=require('../../firebase-functions/sync-v3-atomic-migration.cjs');
+test('atomic repair and activation reject stale plans, then create all projections together',{skip:!process.env.FIRESTORE_EMULATOR_HOST,timeout:90000},async()=>{
+  assert.match(process.env.FIRESTORE_EMULATOR_HOST,/^(localhost|127\.0\.0\.1):\d+$/);
+  const {Firestore}=require('@google-cloud/firestore');
+  const db=new Firestore({projectId:'demo-elp-wp37'}),uid='atomic-'+randomUUID(),root='users/'+uid+'/',migrationId='a'.repeat(32);
+  const args={db,uid,migrationId},c=domainPaths(uid,'catalog'),p=domainPaths(uid,'progress'),w=domainPaths(uid,'wordBank');
+  const sha='a'.repeat(64),change=(field,id,value)=>({schemaVersion:1,ownerId:uid,field,entityId:id,value,revision:1,opId:'fixture'});
+  const doc=path=>db.doc(root+path);
+  try{
+    const batch=db.batch();
+    batch.create(doc('syncV2/state'),{epoch:2,catalogRevision:19});
+    batch.create(doc('materials/lesson'),{ownerId:uid,materialId:'lesson',status:'cloudReady',title:'Lesson',audioAssetId:'asset',assetSha256:sha,byteLength:100,mediaType:'audio/mpeg'});
+    batch.create(doc('mediaAssets/asset'),{ownerId:uid,sha256:sha,byteLength:100});
+    batch.create(doc('materialIdentities/'+sha),{ownerId:uid,sha256:sha,materialId:'lesson'});
+    batch.create(doc('libraryChanges/folderName_root'),change('folderName','root','英文學習'));
+    batch.create(doc('libraryChanges/folderName_old'),change('folderName','old','Old'));
+    batch.create(doc('libraryChanges/folderParent_old'),change('folderParent','old','root'));
+    batch.create(doc('libraryChanges/folderDeleted_old'),change('folderDeleted','old','1'));
+    batch.create(doc('libraryChanges/materialFolders_lesson'),change('materialFolders','lesson','["old"]'));
+    batch.create(doc('materials/lesson/learningDocuments/historical'),{fixture:true});
+    await batch.commit();
+    const first=await previewAtomicMigration(args);
+    assert.equal(first.proof.repairCount,1);assert.equal(first.proof.counts.materials,1);
+    assert.equal((await db.doc(c.manifest).get()).exists,false);
+    assert.equal((await doc('libraryChanges/materialFolders_lesson').get()).data().value,'["old"]');
+    await doc('materials/lesson').update({title:'New'});
+    await assert.rejects(activateAtomicMigrationFixture({...args,expectedPlanHash:first.planHash}),/plan changed/);
+    assert.equal((await db.doc(c.manifest).get()).exists,false);
+    assert.equal((await doc('libraryChanges/materialFolders_lesson').get()).data().value,'["old"]');
+    const plan=await previewAtomicMigration(args);
+    const result=await activateAtomicMigrationFixture({...args,expectedPlanHash:plan.planHash});
+    assert.equal(result.repairCount,1);
+    const [manifest,cs,ps,ws,repaired,marker]=await db.getAll(db.doc(c.manifest),db.doc(c.state),db.doc(p.state),db.doc(w.state),doc('libraryChanges/materialFolders_lesson'),doc('syncV3Migrations/'+migrationId));
+    assert.equal(manifest.data().status,'ACTIVE');assert.equal(manifest.data().planHash,plan.planHash);
+    for(const d of [cs,ps,ws,repaired,marker])assert.ok(d.updateTime.isEqual(manifest.updateTime));
+    assert.equal(repaired.data().value,'[]');assert.equal(repaired.data().revision,2);
+    assert.ok((await doc('materials/lesson/learningDocuments/historical').get()).exists);
+    assert.equal((await doc('syncV2/state').get()).data().catalogRevision,19);
+    await assert.rejects(previewAtomicMigration(args),/activation already exists/);
+  }finally{await db.terminate();}
+});
