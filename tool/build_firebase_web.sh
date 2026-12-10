@@ -58,7 +58,7 @@ if missing:
 target.write_text(json.dumps(values, ensure_ascii=False), encoding="utf-8")
 PY
 
-flutter build web --release --no-pub --dart-define-from-file="$defines_file"
+flutter build web --release --no-pub --dart-define=ELP_SYNC_V3=true --dart-define-from-file="$defines_file"
 
 python3 - <<'PY'
 from hashlib import sha256

@@ -18,17 +18,31 @@ final class SyncV3Coordinator {
   final Future<void> Function(SyncV3Domain, List<SyncV3Event>) applyEvents;
   final Future<void> Function(SyncV3Domain)? onCaughtUp;
   Future<Map<SyncV3Domain, bool>>? _inFlight;
-  Future<Map<SyncV3Domain, bool>> refresh() =>
-      _inFlight ??= _refresh().whenComplete(() => _inFlight = null);
-  Future<Map<SyncV3Domain, bool>> _refresh() async {
+  // FirebaseSyncRuntime serializes catalog passes, including retrieval-only passes.
+  Future<Map<SyncV3Domain, bool>> refresh({
+    bool catalogOnly = false,
+    void Function()? onCatalogChanged,
+  }) => _inFlight ??= _refresh(
+    catalogOnly: catalogOnly,
+    onCatalogChanged: onCatalogChanged,
+  ).whenComplete(() => _inFlight = null);
+  Future<Map<SyncV3Domain, bool>> _refresh({
+    required bool catalogOnly,
+    required void Function()? onCatalogChanged,
+  }) async {
     await checkConsent();
     await transport.requireActive();
     final result = <SyncV3Domain, bool>{};
     Object? first;
     StackTrace? trace;
-    for (final d in SyncV3Domain.values) {
+    for (final d
+        in catalogOnly ? [SyncV3Domain.catalog] : SyncV3Domain.values) {
       try {
         result[d] = await _domain(d);
+        // Publish committed catalog updates even if a later domain fails.
+        if (d == SyncV3Domain.catalog && result[d] == true) {
+          onCatalogChanged?.call();
+        }
       } catch (e, s) {
         if (e is SyncFailure &&
             (e.kind == SyncFailureKind.unauthenticated ||

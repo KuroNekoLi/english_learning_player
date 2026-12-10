@@ -122,6 +122,29 @@ Future<void> tap(WidgetTester t, String label) async {
 
 void main() {
   WidgetController.hitTestWarningShouldBeFatal = true;
+  test(
+    'today includes both production canary publication timestamps in Taipei',
+    () {
+      final criteria = CloudMaterialCriteria.relative(
+        {bbc, 'UCIALMKvObZNtJ6AmdCLP7Lg'},
+        CloudMaterialPeriod.today,
+        DateTime.utc(2026, 12, 10, 4, 52),
+      );
+      final materials = [
+        item(
+          'Bank of Canada canary',
+          DateTime.utc(2026, 12, 9, 22),
+          source: 'UCIALMKvObZNtJ6AmdCLP7Lg',
+        ),
+        item('Nvidia BBC canary', DateTime.utc(2026, 12, 10, 2), source: bbc),
+        item('Previous Taipei day', DateTime.utc(2026, 12, 9, 15, 59)),
+      ];
+      expect(criteria.apply(materials, scope.ownerId).map((m) => m.title), [
+        'Nvidia BBC canary',
+        'Bank of Canada canary',
+      ]);
+    },
+  );
   test('criteria equality canonicalizes source order', () {
     final now = DateTime.utc(2026, 12, 9, 1);
     final a = CloudMaterialCriteria.relative(

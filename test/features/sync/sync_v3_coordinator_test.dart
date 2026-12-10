@@ -155,6 +155,63 @@ void main() {
     ));
     expect(remote.baselines[SyncV3Domain.wordBank], 1);
   });
+  test(
+    'retrieval refresh reads only catalog and publishes committed updates',
+    () async {
+      var published = 0;
+      await coordinator.refresh(
+        catalogOnly: true,
+        onCatalogChanged: () => published++,
+      );
+      expect(remote.reads, {SyncV3Domain.catalog: 1});
+      expect(remote.baselines, {SyncV3Domain.catalog: 1});
+      expect(published, 1);
+      remote.states[SyncV3Domain.catalog] = makeState(
+        SyncV3Domain.catalog,
+        1,
+        2,
+      );
+      await coordinator.refresh(
+        catalogOnly: true,
+        onCatalogChanged: () => published++,
+      );
+      expect(await applied(SyncV3Domain.catalog), 2);
+      expect(await store.read(SyncV3Domain.progress), isNull);
+      expect(await store.read(SyncV3Domain.wordBank), isNull);
+      expect(published, 2);
+      await coordinator.refresh(
+        catalogOnly: true,
+        onCatalogChanged: () => published++,
+      );
+      expect(published, 2);
+      expect(remote.queries, {SyncV3Domain.catalog: 1});
+    },
+  );
+  test(
+    'committed catalog notification survives later domain failure',
+    () async {
+      await coordinator.refresh();
+      remote.states[SyncV3Domain.catalog] = makeState(
+        SyncV3Domain.catalog,
+        1,
+        1,
+      );
+      remote.states[SyncV3Domain.progress] = makeState(
+        SyncV3Domain.progress,
+        1,
+        1,
+      );
+      failDomain = SyncV3Domain.progress;
+      var published = 0;
+      await expectLater(
+        coordinator.refresh(onCatalogChanged: () => published++),
+        throwsStateError,
+      );
+      expect(published, 1);
+      expect(await applied(SyncV3Domain.catalog), 1);
+      expect(await applied(SyncV3Domain.progress), 0);
+    },
+  );
   test('gap and floor recovery only affect one domain', () async {
     await coordinator.refresh();
     remote.states[SyncV3Domain.catalog] = makeState(SyncV3Domain.catalog, 1, 3);

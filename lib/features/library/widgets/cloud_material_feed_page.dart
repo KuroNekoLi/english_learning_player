@@ -1,4 +1,9 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../sync/firebase_sync_view_model.dart';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/db/account_database_providers.dart';
@@ -35,6 +40,31 @@ class _FeedState extends ConsumerState<CloudMaterialFeedPage>
   Set<String>? _selected;
   final _search = TextEditingController();
   bool _showSearch = false, _showSources = false;
+  bool _visible = false;
+
+  void _refreshVisibleFeed() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_current && _visible) {
+        unawaited(
+          ref
+              .read(firebaseSyncViewModelProvider.notifier)
+              .refreshCatalogIfStale(),
+        );
+      }
+    });
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final visible = TickerMode.valuesOf(context).enabled;
+    if (visible && !_visible) {
+      _visible = true;
+      _refreshVisibleFeed();
+    } else {
+      _visible = visible;
+    }
+  }
 
   bool get _current =>
       mounted &&
@@ -50,8 +80,9 @@ class _FeedState extends ConsumerState<CloudMaterialFeedPage>
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed && mounted) {
-      // Re-evaluate relative Taipei dates on foregrounding, without syncing.
+      // Re-evaluate relative Taipei dates and refresh stale visible metadata.
       setState(() {});
+      if (_visible) _refreshVisibleFeed();
     }
   }
 

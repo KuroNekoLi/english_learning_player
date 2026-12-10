@@ -112,11 +112,13 @@ final class FirebaseSyncViewModel extends Notifier<FirebaseSyncViewState> {
     _retryAfter = null;
     _readCircuit.resetForAccount();
     _automaticRetryCount = 0;
+    _lastFeedCatalogAttempt = null;
     _activePass = null;
     return const FirebaseSyncViewState();
   }
 
   DateTime? _retryAfter;
+  DateTime? _lastFeedCatalogAttempt;
   final _readCircuit = FirebaseReadCircuit();
   int _automaticRetryCount = 0;
   final Random _retryJitter = Random.secure();
@@ -440,10 +442,52 @@ final class FirebaseSyncViewModel extends Notifier<FirebaseSyncViewState> {
 
   /// Explicit local-library refresh: reuse the existing serialized catalog pass.
   /// No separate discovery, media upload, or pending offline-download loop.
-  Future<void> refreshCatalogForRetrieval() =>
-      FirebaseReadBudget.run('manual_retrieval', _refreshCatalogForRetrieval);
+  Future<void> refreshCatalogForRetrieval() => FirebaseReadBudget.run(
+    'manual_retrieval',
+    () => _refreshCatalogForRetrieval(),
+  );
 
-  Future<void> _refreshCatalogForRetrieval() async {
+  /// On a visible feed transition, refresh only stale catalog metadata.
+  /// Keep the normal read circuit, consent, and single-flight guards.
+  Future<void> refreshCatalogIfStale() async {
+    final now = DateTime.now();
+    final cutoff = now.subtract(const Duration(minutes: 2));
+    if (ref.read(localResetGateProvider) ||
+        state.busy ||
+        state.syncing ||
+        _activePass != null ||
+        _readCircuit.isOpen(now) ||
+        (_retryAfter?.isAfter(now) ?? false) ||
+        (state.catalogVerifiedAt?.isAfter(cutoff) ?? false) ||
+        (_lastFeedCatalogAttempt?.isAfter(cutoff) ?? false)) {
+      return;
+    }
+    final account = ref.read(accountScopeProvider);
+    final endpoint = ref.read(firebaseMediaEndpointProvider);
+    if (endpoint == null ||
+        !endpoint.isMediaSyncConfigured ||
+        ref
+                .read(
+                  syncPreferenceProvider((
+                    uid: account.ownerId,
+                    project: endpoint.project,
+                  )),
+                )
+                .asData
+                ?.value !=
+            SyncPreference.enabled) {
+      return;
+    }
+    _lastFeedCatalogAttempt = now;
+    await FirebaseReadBudget.run(
+      'feed_visible',
+      () => _refreshCatalogForRetrieval(triggerSource: 'feed_visible'),
+    );
+  }
+
+  Future<void> _refreshCatalogForRetrieval({
+    String triggerSource = 'manual_retrieval',
+  }) async {
     if (ref.read(localResetGateProvider) || state.busy || _activePass != null) {
       return;
     }
@@ -465,12 +509,7 @@ final class FirebaseSyncViewModel extends Notifier<FirebaseSyncViewState> {
         );
       }
       if (!_currentPass(owner, pass)) return;
-      await _refreshCatalog(
-        current,
-        owner,
-        pass,
-        triggerSource: 'manual_retrieval',
-      );
+      await _refreshCatalog(current, owner, pass, triggerSource: triggerSource);
       if (_currentPass(owner, pass) &&
           await _canPresent(current) &&
           _currentPass(owner, pass)) {

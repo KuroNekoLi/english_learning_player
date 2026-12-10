@@ -321,13 +321,17 @@ final class FirebaseSyncRuntime {
     try {
       if (syncV3Coordinator case final v3?) {
         metrics.mode = 'sync_v3_domains';
-        final changes = await v3.refresh();
+        final catalogOnly = const {
+          'manual_retrieval',
+          'feed_visible',
+        }.contains(triggerSource);
+        final changes = await v3.refresh(
+          catalogOnly: catalogOnly,
+          onCatalogChanged: onCatalog,
+        );
         await _checkConsent();
-        await drainV3DeferredProgress?.call();
+        if (!catalogOnly) await drainV3DeferredProgress?.call();
         wordBankChanged = changes[SyncV3Domain.wordBank] ?? false;
-        if (changes[SyncV3Domain.catalog] == true) {
-          onCatalog?.call();
-        }
         return await _readProjectedV2Catalog();
       }
       return accountSnapshotTransport != null &&

@@ -156,7 +156,8 @@ final firebaseSyncRuntimeProvider = FutureProvider<FirebaseSyncRuntime?>((
       );
     },
   );
-  const useV3 = bool.fromEnvironment('ELP_SYNC_V3', defaultValue: false);
+  // Production has completed the V3 cutover. V2 is an explicit fixture-only opt-out.
+  const useV3 = bool.fromEnvironment('ELP_SYNC_V3', defaultValue: true);
   Future<void> checkConsent() async {
     if (!await consent.isCloudSyncEnabled(account.cloudUid)) {
       throw const SyncFailure(
