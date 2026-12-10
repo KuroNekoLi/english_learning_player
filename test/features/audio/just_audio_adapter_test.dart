@@ -57,6 +57,43 @@ void main() {
       await engine.dispose();
     });
 
+    test(
+      'source replacement detaches cached backend before new load',
+      () async {
+        player.retainSourceUntilCleared = true;
+        player.loadHandler = (uri) async =>
+            Duration(seconds: uri.toString().contains('lesson-a') ? 10 : 2);
+        await engine.load(_source('lesson-a'));
+        await engine.play();
+        await engine.seekTo(const Duration(seconds: 8));
+        await engine.load(_source('lesson-b'));
+        expect(engine.snapshot.materialId, 'lesson-b');
+        expect(engine.snapshot.durationMs, 2000);
+        expect(engine.snapshot.positionMs, 0);
+        expect(player.loadedUri, _source('lesson-b').uri);
+        await engine.play();
+        expect(player.loadedUri, _source('lesson-b').uri);
+        await engine.load(_source('lesson-a'));
+        expect(engine.snapshot.durationMs, 10000);
+        expect(player.loadedUri, _source('lesson-a').uri);
+      },
+    );
+
+    test('failed replacement cannot resume previous media', () async {
+      await engine.load(_source('lesson-a'));
+      await engine.play();
+      player.nextError = StateError('new source unavailable');
+      await expectLater(
+        engine.load(_source('lesson-b')),
+        throwsA(isA<AudioEngineException>()),
+      );
+      expect(player.loadedUri, isNull);
+      expect(engine.snapshot.playing, isFalse);
+      expect(engine.snapshot.processingState, AudioProcessingState.error);
+      await expectLater(engine.play(), throwsA(isA<AudioEngineException>()));
+      expect(player.playing, isFalse);
+    });
+
     test('range source stays leased until unload or replacement', () async {
       final range = _TestByteSource();
       var releases = 0;

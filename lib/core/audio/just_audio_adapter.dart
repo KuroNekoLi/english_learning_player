@@ -115,7 +115,15 @@ final class JustAudioAdapter implements AudioEngine {
       }
       try {
         await _player.pause();
+        // just_audio_web caches the platform playlist by source ID. A new
+        // Dart URI alone does not guarantee replacement of its old decoder.
+        // Detach before loading; keep the previous byte lease until detached.
+        if (_loadedSource != null) {
+          await _player.stop();
+          await _player.clearSource();
+        }
         await _sentenceLoop.clearClip();
+        if (generation != _loadGeneration) _throwSuperseded();
         final port = _player;
         final range = source.rangeSource;
         final duration = range == null
@@ -134,6 +142,7 @@ final class JustAudioAdapter implements AudioEngine {
         if (previous?.release != null && !identical(previous, source)) {
           await previous!.release!.call();
         }
+        if (generation != _loadGeneration) _throwSuperseded();
         _sourceDurationMs =
             _durationInMs(duration) ?? _durationInMs(_player.duration);
         _positionMs = _clampPosition(_durationInMs(_player.position) ?? 0);
@@ -148,23 +157,24 @@ final class JustAudioAdapter implements AudioEngine {
         _error = null;
         _publish();
       } catch (error) {
-        if (!identical(_loadedSource, source)) {
-          if (source.rangeSource != null) {
-            try {
-              await _player.stop();
-              await _player.clearSource();
-            } finally {
-              final previous = _loadedSource;
-              _loadedSource = null;
-              try {
-                await releaseSource();
-              } finally {
-                await previous?.release?.call();
-              }
-            }
-          } else {
+        // A failed replacement must not leave a playable previous decoder,
+        // including ordinary HTTP/blob sources. Release references only after
+        // successful detachment; if cleanup fails, retain the old lease and
+        // keep playback commands fenced rather than revoking an active URI.
+        try {
+          await _player.stop();
+          await _player.clearSource();
+          final previous = _loadedSource;
+          _loadedSource = null;
+          try {
             await releaseSource();
+          } finally {
+            if (!identical(previous, source)) {
+              await previous?.release?.call();
+            }
           }
+        } catch (_) {
+          // Preserve the original load failure for the caller.
         }
         if (generation != _loadGeneration) _throwSuperseded();
         _loading = false;
@@ -424,14 +434,14 @@ final class JustAudioAdapter implements AudioEngine {
   }
 
   void _onPosition(Duration value) {
-    if (_materialId == null) return;
+    if (_materialId == null || _loadedSource?.materialId != _materialId) return;
     if (_loading || _configuringLoop || _disposed) return;
     _positionMs = _clampPosition(value.inMilliseconds);
     _publish();
   }
 
   void _onDuration(Duration? value) {
-    if (_materialId == null) return;
+    if (_materialId == null || _loadedSource?.materialId != _materialId) return;
     if (_loading || _configuringLoop || _loopRange != null || _disposed) return;
     _sourceDurationMs = _durationInMs(value);
     _positionMs = _clampPosition(_positionMs);
@@ -439,14 +449,14 @@ final class JustAudioAdapter implements AudioEngine {
   }
 
   void _onBufferedPosition(Duration value) {
-    if (_materialId == null) return;
+    if (_materialId == null || _loadedSource?.materialId != _materialId) return;
     if (_loading || _configuringLoop || _disposed) return;
     _bufferedMs = _clampPosition(value.inMilliseconds);
     _publish();
   }
 
   void _onPlaying(bool value) {
-    if (_materialId == null) return;
+    if (_materialId == null || _loadedSource?.materialId != _materialId) return;
     if (kDebugMode) {
       PlaybackDiagnostics.eventFor(_materialId, 'backend_playing', {
         'playing': value,
@@ -465,7 +475,7 @@ final class JustAudioAdapter implements AudioEngine {
   }
 
   void _onProcessingState(AudioPortProcessingState value) {
-    if (_materialId == null) return;
+    if (_materialId == null || _loadedSource?.materialId != _materialId) return;
     if (kDebugMode) {
       PlaybackDiagnostics.eventFor(_materialId, 'backend_state', {
         'state': value.name,
@@ -487,7 +497,7 @@ final class JustAudioAdapter implements AudioEngine {
   }
 
   void _onBackendError(Object error) {
-    if (_materialId == null) return;
+    if (_materialId == null || _loadedSource?.materialId != _materialId) return;
     if (kDebugMode) {
       PlaybackDiagnostics.eventFor(_materialId, 'backend_error', {
         'type': error.runtimeType.toString(),
@@ -539,6 +549,8 @@ final class JustAudioAdapter implements AudioEngine {
 
   void _requireSource() {
     if (_materialId == null ||
+        _loading ||
+        _loadedSource?.materialId != _materialId ||
         _processingState == AudioProcessingState.error &&
             _error?.failure != AudioFailure.interrupted) {
       throw const AudioEngineException(AudioFailure.sourceUnavailable);

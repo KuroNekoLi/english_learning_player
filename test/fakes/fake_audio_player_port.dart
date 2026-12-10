@@ -28,6 +28,8 @@ final class FakeAudioPlayerPort
   int playCalls = 0;
   int pauseCalls = 0;
   int stopCalls = 0;
+  int clearSourceCalls = 0;
+  bool retainSourceUntilCleared = false;
   int disposeCalls = 0;
   Duration _position = Duration.zero;
   Duration? _duration;
@@ -68,6 +70,7 @@ final class FakeAudioPlayerPort
 
   @override
   Future<Duration?> load(Uri uri) async {
+    if (retainSourceUntilCleared && loadedUri != null) return _duration;
     _setState(AudioPortProcessingState.loading);
     final handler = loadHandler;
     final result = handler == null
@@ -115,6 +118,7 @@ final class FakeAudioPlayerPort
 
   @override
   Future<void> clearSource() async {
+    clearSourceCalls++;
     loadedUri = null;
     loadedRange = null;
   }
