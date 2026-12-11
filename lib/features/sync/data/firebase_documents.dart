@@ -157,6 +157,28 @@ final class FirebaseDocuments {
     await http.read(response).drain<void>();
   }
 
+  Future<Map<String, Object>> syncCategoryChange(
+    String uid,
+    Map<String, Object> change,
+  ) async {
+    _requireOwner(uid, ['users', uid, 'libraryChanges']);
+    final response = await http.send(
+      'POST',
+      endpoint.categoryChangeFunction,
+      authorization: () async => 'Bearer ${await _authToken()}',
+      contentType: 'application/json',
+      bytes: FirebaseHttp.encode({
+        'data': {'change': change},
+      }),
+    );
+    await http.requireSuccess(response);
+    final result = (await http.json(response))['result'];
+    if (result is! Map || result['canonical'] is! Map) {
+      throw const FormatException('Invalid category sync response');
+    }
+    return Map<String, Object>.from(result['canonical'] as Map);
+  }
+
   /// Replace one document only if it still matches the version read by the
   /// caller. A null version means the document must not exist.
   Future<void> writeVersionedDocument(

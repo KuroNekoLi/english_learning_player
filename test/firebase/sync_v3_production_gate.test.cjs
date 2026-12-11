@@ -46,3 +46,16 @@ test('production gate requires each independent live constraint and binds author
 test('production mutation rejects demo project before provider calls',async()=>{
   await assert.rejects(activateProductionAtomicMigration({db:{projectId:'demo-elp-wp37'}}),/Incorrect production database/);
 });
+
+test("category cutover requires the new callable to be frozen, drained and release-attested",()=>{
+  const f=fixture();f.categoryCutover=true;
+  let r=checkProductionStatus(f);
+  assert.equal(r.ok,false);
+  assert.ok(r.blockers.includes("FUNCTION_NOT_READY:syncCategoryChange"));
+  assert.ok(r.blockers.includes("CATEGORY_WRITER_RELEASE_NOT_ATTESTED"));
+  f.functions.push({...structuredClone(f.functions[0]),name:"functions/syncCategoryChange"});
+  f.evidence.categoryWriterAttestation="ALL_CATEGORY_WRITERS_COMPATIBLE_AND_VERIFIED";
+  r=checkProductionStatus(f);assert.equal(r.ok,true,JSON.stringify(r.blockers));
+  f.functions.at(-1).serviceConfig.environmentVariables.ELP_SYNC_WRITES_FROZEN="false";
+  assert.ok(checkProductionStatus(f).blockers.includes("CALLABLE_NOT_FROZEN:syncCategoryChange"));
+});

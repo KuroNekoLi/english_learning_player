@@ -39,6 +39,24 @@ final class FirebaseLibrarySync {
   }
 
   Future<void> _publish(LibraryChange change) async {
+    // Deploy the callable before enabling this build-time cutover flag.
+    const atomicCategoryWrites = bool.fromEnvironment(
+      'ELP_ATOMIC_CATEGORY_WRITES',
+      defaultValue: bool.fromEnvironment('dart.vm.product'),
+    );
+    if (atomicCategoryWrites && change.field.name.startsWith('folder')) {
+      final canonical = LibraryChange.fromDocument(
+        await documents.syncCategoryChange(uid, change.toDocument(uid)),
+        uid,
+      );
+      if (canonical.key != change.key || canonical.compareVersion(change) < 0) {
+        throw const FormatException('Invalid canonical category response');
+      }
+      await _checkConsent();
+      await local.merge([canonical]);
+      await local.acknowledge(change);
+      return;
+    }
     final path = [..._path, change.key];
     for (var attempt = 0; attempt < 3; attempt++) {
       final existing = await documents.readVersionedDocument(uid, path);

@@ -4,6 +4,7 @@ const { randomUUID } = require('node:crypto');
 const { applyCatalogMutation } = require('./catalog-projector.cjs');
 const { assertSnapshotFitsFirestore } = require('./account-snapshot.cjs');
 const {readExplorerCatalogV3,commitExplorerCatalogV3}=require('./sync-v3-explorer.cjs');
+const {planSnapshotUpdate}=require('./category-taxonomy.cjs');
 
 const ID = /^[A-Za-z0-9_-]{1,128}$/;
 const FIELDS = new Set(['folderName', 'folderParent', 'folderDeleted', 'materialTitle', 'materialFolders', 'materialDeleted']);
@@ -168,7 +169,9 @@ function createExplorerLibraryAdmin({ db, FieldValue, HttpsError, ownerUid, useV
             writes:[...writes.map(w=>[w.changeRef,w.change]),...[...deletes.values()].map(ref=>[ref,null])]});
           return {ok:true,id:newId,generation:view.state.generation,revision,physicallyDeletedDocuments:deletes.size};
         }
+        const category=await planSnapshotUpdate({db,tx,uid,changes:writes.map(w=>w.change).filter(v=>v.field.startsWith('folder'))});
         assertSnapshotFitsFirestore(['users', uid, 'snapshots', 'catalog'], catalog);
+        if(category)tx.set(category.ref,category.next);
         writes.forEach(write => {
           tx.set(write.changeRef, write.change);
           tx.create(write.eventRef, { ...write.event, createdAt: FieldValue.serverTimestamp() });

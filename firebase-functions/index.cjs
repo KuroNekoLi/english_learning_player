@@ -26,6 +26,7 @@ const {retainDomain}=require('./sync-v3-retention.cjs');
 const {publishWordBankBaseline}=require('./sync-v3-word-bank-baseline.cjs');
 const {collectWordBaselines}=require('./sync-v3-baseline-gc.cjs');
 const {createWriterMaintenance}=require('./sync-writer-maintenance.cjs');
+const {createCategoryChangeHandler}=require('./category-taxonomy.cjs');
 
 initializeApp();
 
@@ -99,6 +100,9 @@ exports.recoverV3PublicationInbox=onSchedule({
   for(const r of results)if(r.status==='rejected')console.error('V3 recovery failed.',{code:r.reason?.code??'unknown'});
   return results.map(r=>r.status);
 });
+
+exports.syncCategoryChange=onCall({region:deltaRegion,timeoutSeconds:30,invoker:"public"},
+  writerMaintenance.callable(createCategoryChangeHandler({db:getFirestore(),HttpsError})));
 
 const catalogTriggerOptions = {
   region: deltaRegion,

@@ -96,6 +96,14 @@ final class FirebaseEndpoint {
     ], null);
   }
 
+  Uri get categoryChangeFunction {
+    final region = progressRegion ?? 'us-central1';
+    return _uri('$region-$project.cloudfunctions.net', _functionsEmulatorPort, [
+      if (isEmulator) ...[project, region],
+      'syncCategoryChange',
+    ], null);
+  }
+
   Uri get readOnlyProvisionFunction {
     const function = 'provisionReadOnlyLogin';
     final region = progressRegion ?? 'us-central1';

@@ -11,15 +11,16 @@ const CALLABLES=['syncProgress','manageExplorerLibrary','manageExplorerFile','ma
 const PROJECTORS=['projectCatalogMaterialChange','projectCatalogLibraryChange','projectCatalogSubtitleChange','projectCatalogStandaloneSubtitleChange','projectCatalogLearningChange','projectProgressSparseSnapshot','journalWordBankChange','journalWordContextChange','projectV3PublicationInbox','recoverV3PublicationInbox'];
 const LEGACY=['journalMaterialChange','journalSubtitleChange','journalLearningChange','journalStandaloneSubtitleChange','journalLibraryChange','journalProgressChange'];
 const normalize=s=>String(s??'').replace(/\r\n/g,'\n').trim();
-function checkProductionStatus({functions,jobs,rules,coordinator,evidence,now=Date.now()}){
+function checkProductionStatus({functions,jobs,rules,coordinator,evidence,now=Date.now(),categoryCutover=false}){
+  const callables=categoryCutover?[...CALLABLES,"syncCategoryChange"]:CALLABLES;
   const blockers=[],need=(ok,message)=>{if(!ok)blockers.push(message);};
   const f=new Map(functions.map(x=>[x.name.split('/').at(-1),x])),bindings=[];
-  for(const name of [...CALLABLES,...PROJECTORS,...LEGACY]){
+  for(const name of [...callables,...PROJECTORS,...LEGACY]){
     const x=f.get(name),env=x?.serviceConfig?.environmentVariables??{};
     need(x?.state==='ACTIVE'&&x?.serviceConfig?.allTrafficOnLatestRevision===true,'FUNCTION_NOT_READY:'+name);
     if(LEGACY.includes(name))need(env.ELP_LEGACY_CATALOG_JOURNAL_ENABLED==='false'||env.ELP_SYNC_PROTOCOL_VERSION==='3','LEGACY_WRITER_ACTIVE:'+name);
     else need(env.ELP_SYNC_PROTOCOL_VERSION==='3','FUNCTION_NOT_V3:'+name);
-    if(CALLABLES.includes(name))need(env.ELP_SYNC_WRITES_FROZEN==='true','CALLABLE_NOT_FROZEN:'+name);
+    if(callables.includes(name))need(env.ELP_SYNC_WRITES_FROZEN==='true','CALLABLE_NOT_FROZEN:'+name);
     const changed=Date.parse(x?.updateTime??''),timeout=Number(x?.serviceConfig?.timeoutSeconds??0);
     need(Number.isFinite(changed)&&timeout>0&&now-changed>=(timeout+10)*1000,'FUNCTION_DRAIN_WINDOW:'+name);
     bindings.push({name,revision:x?.serviceConfig?.revision??null,updateTime:x?.updateTime??null});
@@ -37,6 +38,7 @@ function checkProductionStatus({functions,jobs,rules,coordinator,evidence,now=Da
   need(drained(l)&&Array.isArray(m?.workers)&&m.workers.length>0&&m.workers.every(w=>w.effective_admission==='BLOCKED'&&drained(w.leases)),'COORDINATOR_NOT_DRAINED');
   need(Number.isFinite(m?.evaluated_at_ms)&&Math.abs(now-m.evaluated_at_ms)<60000&&s?.deadline_at_ms>now+120000,'COORDINATOR_EVIDENCE_STALE');
   if(evidence){
+    if(categoryCutover)need(evidence.categoryWriterAttestation==="ALL_CATEGORY_WRITERS_COMPATIBLE_AND_VERIFIED","CATEGORY_WRITER_RELEASE_NOT_ATTESTED");
     need(s?.generation===evidence.freezeGeneration,'FREEZE_GENERATION_MISMATCH');
     need(evidence.ownerAttestation==='ALL_OTHER_PRIVILEGED_WRITERS_STOPPED'&&evidence.restoreVerified===true,'OWNER_DRAIN_OR_RESTORE_NOT_ATTESTED');
     const op=evidence.backupReadback;
@@ -47,7 +49,7 @@ function checkProductionStatus({functions,jobs,rules,coordinator,evidence,now=Da
     need(Number.isFinite(start)&&Number.isFinite(end)&&Number.isSafeInteger(evidence.drainedObservedAtMs)&&evidence.drainedObservedAtMs>=s?.created_at_ms&&start>=evidence.drainedObservedAtMs&&end>=start&&end<=now,'BACKUP_NOT_AFTER_DRAIN');
     // Backup must follow the rule release and the previous revision timeout.
     for(const r of rules)need(start>=Date.parse(r.updateTime??''),'BACKUP_BEFORE_RULE_FREEZE:'+r.type);
-    for(const name of [...CALLABLES,...PROJECTORS]){
+    for(const name of [...callables,...PROJECTORS]){
       const x=f.get(name);need(start>=Date.parse(x?.updateTime??'')+(Number(x?.serviceConfig?.timeoutSeconds??0)+10)*1000,'BACKUP_BEFORE_FUNCTION_DRAIN:'+name);
     }
     for(const name of ['scheduledCatalogRetention','recoverV3PublicationInbox']){
@@ -59,9 +61,9 @@ function checkProductionStatus({functions,jobs,rules,coordinator,evidence,now=Da
   }else blockers.push('FINAL_BACKUP_AND_OWNER_ATTESTATION_REQUIRED');
   return {ok:blockers.length===0,blockers,binding:hash({bindings,rules:rules.map(r=>({type:r.type,ruleset:r.ruleset})),
     jobs:jobs.map(j=>({name:j.name,state:j.state})).sort((a,b)=>a.name.localeCompare(b.name)),
-    freezeGeneration:s?.generation??null,backupOperation:evidence?.backupReadback?.name??null,drainedObservedAtMs:evidence?.drainedObservedAtMs??null,ownerAttestation:evidence?.ownerAttestation??null,restoreVerified:evidence?.restoreVerified??null})};
+    categoryCutover,categoryWriterAttestation:categoryCutover?evidence?.categoryWriterAttestation??null:null,freezeGeneration:s?.generation??null,backupOperation:evidence?.backupReadback?.name??null,drainedObservedAtMs:evidence?.drainedObservedAtMs??null,ownerAttestation:evidence?.ownerAttestation??null,restoreVerified:evidence?.restoreVerified??null})};
 }
-async function verifyProductionGate({repoRoot,coordinatorHost,identityFile,evidence}){
+async function verifyProductionGate({repoRoot,coordinatorHost,identityFile,evidence,categoryCutover=false}){
   if(process.env.FIRESTORE_EMULATOR_HOST||process.env.FIREBASE_STORAGE_EMULATOR_HOST)throw new Error('Production gate cannot use emulators.');
   if(!/^[a-z_][a-z0-9_.-]*@[A-Za-z0-9][A-Za-z0-9.-]*$/.test(coordinatorHost??'')||!identityFile)throw new Error('Explicit authorized Coordinator SSH target required.');
   const {GoogleAuth}=require('google-auth-library');
@@ -106,7 +108,7 @@ async function verifyProductionGate({repoRoot,coordinatorHost,identityFile,evide
     }
     checked={...evidence,backupReadback,backupMetadataPresent:present};
   }
-  const status=checkProductionStatus({functions,jobs,rules,coordinator,evidence:checked});
+  const status=checkProductionStatus({functions,jobs,rules,coordinator,evidence:checked,categoryCutover});
   const retention=functions.find(x=>x.name.endsWith('/scheduledCatalogRetention'))?.serviceConfig?.environmentVariables??{};
   if(!retention.ELP_SYNC_RETENTION_OWNER_UID||retention.ELP_SYNC_RETENTION_OWNER_UID!==retention.ELP_READONLY_OWNER_UID){
     status.ok=false;status.blockers.push('OWNER_CONFIGURATION_MISMATCH');

@@ -2,6 +2,7 @@
 const {domainPaths,validateDomainState}=require('./sync-v3-domain.cjs');
 const {combineCatalogPartitions,partitionPath}=require('./sync-v3-catalog-partitions.cjs');
 const {sourceTarget,authoritativeRecord,equivalent,buildCatalogPlan}=require('./sync-v3-catalog.cjs');
+const {planSnapshotUpdate}=require('./category-taxonomy.cjs');
 async function readExplorerCatalogV3({db,tx,uid}){
   const paths=domainPaths(uid,'catalog');
   const [sd,md]=await Promise.all([tx.get(db.doc(paths.state)),tx.get(db.doc(paths.manifest))]);
@@ -86,7 +87,9 @@ async function commitExplorerCatalogV3({db,tx,FieldValue,uid,view,writes,extraTa
   const roots=next.folders.filter(f=>!f.parentId);
   if(folders.size&&(roots.length!==1||roots[0].name!=='英文學習'))throw new Error('Invalid catalog root.');
   if(writes.length+plan.events.length+plan.snapshots.length+1>450)throw new Error('Explorer transaction bound exceeded.');
+  const category=await planSnapshotUpdate({db,tx,uid,changes:[...pending.values()].filter(v=>v?.field?.startsWith('folder'))});
   for(const [ref,value] of writes)value===null?tx.delete(ref):tx.set(ref,value);
+  if(category)tx.set(category.ref,category.next);
   for(const s of plan.snapshots)tx.set(db.doc(s.path),s.data);
   for(const [i,e] of plan.events.entries()){
     const sequence=state.revision+i+1;

@@ -45,7 +45,7 @@ service cloud.firestore {
     // Published V3 projections are read-only; receipt/inbox/route data remains server-only.
     match /users/{uid}/syncV3/{stateId} {
       allow get: if canReadOwner(uid)
-        && stateId in ['manifest', 'catalogState', 'progressState', 'wordBankState'];
+        && stateId in ['manifest', 'catalogState', 'progressState', 'wordBankState', 'categoryTaxonomy'];
       allow list, write: if false;
     }
     match /users/{uid}/syncV3/{stateId}/snapshots/{snapshotId} {
@@ -290,9 +290,15 @@ service cloud.firestore {
             || (data.field in ['folderDeleted', 'materialDeleted'] && data.value == '1'));
       }
 
+      // Once the server-owned taxonomy exists, folder mutations must use the
+      // atomic callable. Material title/placement changes remain unaffected.
+      function categoryWriterAllowed() {
+        return !(request.resource.data.field in ['folderName', 'folderParent', 'folderDeleted'])
+          || !exists(/databases/$(database)/documents/users/$(uid)/syncV3/categoryTaxonomy);
+      }
       allow read: if canReadOwner(uid);
-      allow create: if canWriteOwner(uid) && validChange();
-      allow update: if canWriteOwner(uid) && validChange()
+      allow create: if canWriteOwner(uid) && validChange() && categoryWriterAllowed();
+      allow update: if canWriteOwner(uid) && validChange() && categoryWriterAllowed()
         && request.resource.data.revision >= resource.data.revision;
       allow delete: if false;
     }
