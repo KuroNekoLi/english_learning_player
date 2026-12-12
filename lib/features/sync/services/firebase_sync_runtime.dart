@@ -49,6 +49,7 @@ final class FirebaseSyncRuntime {
     this.syncStateTransport,
     this.syncV2Store,
     this.syncV3Coordinator,
+    this.lazyWordBankPull = false,
     this.drainV3DeferredProgress,
     this.syncV2CatalogTransport,
     this.progressSnapshotTransport,
@@ -81,6 +82,7 @@ final class FirebaseSyncRuntime {
   final SyncStateTransport? syncStateTransport;
   final SqliteSyncV2Store? syncV2Store;
   final SyncV3Coordinator? syncV3Coordinator;
+  final bool lazyWordBankPull;
   final Future<void> Function()? drainV3DeferredProgress;
   final FirebaseSyncV2CatalogTransport? syncV2CatalogTransport;
   final FirebaseProgressSnapshotTransport? progressSnapshotTransport;
@@ -89,7 +91,7 @@ final class FirebaseSyncRuntime {
   final DateTime Function() _clock;
   final Future<bool> Function(DateTime now) hasDueMedia;
   Future<SyncRunResult>? _mediaPass;
-  Future<List<CloudMaterialMetadata>>? _catalogPass;
+  final _catalogPass = ScopedSyncPass<List<CloudMaterialMetadata>>();
   bool wordBankChanged = false;
   String? wordBankV2Issue;
   final _subtitlePasses = <String, Future<void>>{};
@@ -299,15 +301,43 @@ final class FirebaseSyncRuntime {
     void Function(int done, int total)? onHydration,
     String triggerSource = 'automatic',
     bool allowReconciliation = true,
-  }) => _catalogPass ??= FirebaseReadBudget.run(
-    triggerSource,
-    () => _runCatalogPass(
-      onCatalog: onCatalog,
-      onHydration: onHydration,
-      triggerSource: triggerSource,
-      allowReconciliation: allowReconciliation,
+  }) => _catalogPass.runScope(
+    scope: syncV3Coordinator == null
+        ? 7
+        : _v3Domains(triggerSource)
+              .fold(0, (mask, domain) => mask | (1 << domain.index)),
+    action: () => FirebaseReadBudget.run(
+      triggerSource,
+      () => _runCatalogPass(
+        onCatalog: onCatalog,
+        onHydration: onHydration,
+        triggerSource: triggerSource,
+        allowReconciliation: allowReconciliation,
+      ),
     ),
   );
+
+  Set<SyncV3Domain> _v3Domains(String trigger) {
+    if (const {'manual_retrieval', 'feed_visible'}.contains(trigger)) {
+      return {SyncV3Domain.catalog};
+    }
+    return {
+      SyncV3Domain.catalog,
+      SyncV3Domain.progress,
+      if (!lazyWordBankPull || trigger == 'manual') SyncV3Domain.wordBank,
+    };
+  }
+
+  /// A visible vocabulary destination pulls only its own V3 domain.
+  Future<bool> refreshWordBankOnDemand() async {
+    final v3 = syncV3Coordinator;
+    if (v3 == null) return false;
+    return FirebaseReadBudget.run('word_bank_visible', () async {
+      final result = await v3.refresh(domains: {SyncV3Domain.wordBank});
+      await _checkConsent();
+      return result[SyncV3Domain.wordBank] ?? false;
+    });
+  }
 
   Future<List<CloudMaterialMetadata>> _runCatalogPass({
     required void Function()? onCatalog,
@@ -321,16 +351,15 @@ final class FirebaseSyncRuntime {
     try {
       if (syncV3Coordinator case final v3?) {
         metrics.mode = 'sync_v3_domains';
-        final catalogOnly = const {
-          'manual_retrieval',
-          'feed_visible',
-        }.contains(triggerSource);
+        final domains = _v3Domains(triggerSource);
         final changes = await v3.refresh(
-          catalogOnly: catalogOnly,
+          domains: domains,
           onCatalogChanged: onCatalog,
         );
         await _checkConsent();
-        if (!catalogOnly) await drainV3DeferredProgress?.call();
+        if (domains.contains(SyncV3Domain.progress)) {
+          await drainV3DeferredProgress?.call();
+        }
         wordBankChanged = changes[SyncV3Domain.wordBank] ?? false;
         return await _readProjectedV2Catalog();
       }
@@ -354,7 +383,6 @@ final class FirebaseSyncRuntime {
       rethrow;
     } finally {
       metrics.log();
-      _catalogPass = null;
     }
   }
 

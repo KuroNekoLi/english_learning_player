@@ -7,6 +7,7 @@ import 'package:english_learning_player/features/library/library_view_model.dart
 import 'package:english_learning_player/features/player/recent_playback_provider.dart';
 import 'package:english_learning_player/features/sync/firebase_sync_dependencies.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:english_learning_player/features/sync/firebase_sync_view_model.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -21,6 +22,7 @@ void main() {
       addTearDown(t.view.resetDevicePixelRatio);
       addTearDown(t.view.resetPhysicalSize);
       var wordReads = 0;
+      var entryRefreshes = 0;
       final recent = item('recent fixture', DateTime.utc(2026, 12, 9));
       final container = ProviderContainer(
         overrides: [
@@ -34,6 +36,9 @@ void main() {
             return [];
           }),
           firebaseSyncRuntimeProvider.overrideWith((ref) async => null),
+          wordBankEntryRefreshProvider.overrideWithValue(() async {
+            entryRefreshes++;
+          }),
         ],
       );
       addTearDown(container.dispose);
@@ -58,6 +63,7 @@ void main() {
       expect(find.text('今天學點什麼？'), findsOneWidget);
       expect(find.text('查詢可用教材'), findsNothing);
       expect(wordReads, 0);
+      expect(entryRefreshes, 0);
       expect(find.text('recent fixture'), findsWidgets);
       await t.tap(find.text('近七天'));
       await t.pumpAndSettle();
@@ -69,9 +75,11 @@ void main() {
       await t.pumpAndSettle();
       expect(find.text('我的單字庫'), findsOneWidget);
       expect(wordReads, 1);
+      expect(entryRefreshes, 1);
       expect(find.text('recent fixture'), findsWidgets);
       t.view.physicalSize = const Size(1280, 800);
       await t.pumpAndSettle();
+      expect(entryRefreshes, 1);
       expect(
         t.widget<NavigationRail>(find.byType(NavigationRail)).extended,
         isTrue,
@@ -94,9 +102,11 @@ void main() {
       await t.tap(find.widgetWithText(NavigationDestination, '單字庫'));
       await t.pumpAndSettle();
       expect(wordReads, 1);
+      expect(entryRefreshes, 2);
       container.read(testScope.notifier).change(AccountScope('other'));
       await t.pumpAndSettle();
       expect(find.text('recent fixture'), findsNothing);
+      expect(entryRefreshes, 2);
       expect(
         t.widget<ChoiceChip>(find.widgetWithText(ChoiceChip, '本日')).selected,
         isTrue,

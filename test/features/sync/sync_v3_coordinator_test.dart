@@ -307,6 +307,37 @@ void main() {
       revision: 0,
     ));
   });
+  test('narrow refresh cannot satisfy a concurrent full refresh', () async {
+    await coordinator.refresh();
+    remote.states[SyncV3Domain.wordBank] = makeState(
+      SyncV3Domain.wordBank,
+      1,
+      1,
+    );
+    final before = remote.manifestReads;
+    final narrow = coordinator.refresh(catalogOnly: true);
+    final full = coordinator.refresh();
+    final duplicate = coordinator.refresh();
+    expect(identical(full, duplicate), isTrue);
+    final result = await Future.wait([narrow, full, duplicate]);
+    expect(result[0].containsKey(SyncV3Domain.wordBank), isFalse);
+    expect(result[1][SyncV3Domain.wordBank], isTrue);
+    expect((await store.read(SyncV3Domain.wordBank))!.revision, 1);
+    expect(remote.manifestReads - before, 2);
+  });
+  test('failed narrow refresh does not start queued full pass', () async {
+    consent = false;
+    final narrow = coordinator.refresh(catalogOnly: true);
+    final full = coordinator.refresh();
+    await Future.wait([
+      expectLater(narrow, throwsA(isA<SyncFailure>())),
+      expectLater(full, throwsA(isA<SyncFailure>())),
+    ]);
+    expect(remote.manifestReads, 0);
+    consent = true;
+    await coordinator.refresh();
+    expect(remote.manifestReads, 1);
+  });
   test('concurrent pass joins and consent stops read', () async {
     await Future.wait([coordinator.refresh(), coordinator.refresh()]);
     expect(remote.manifestReads, 1);

@@ -27,11 +27,7 @@ final wordBankRepositoryProvider =
 
 final savedDictionaryWordsProvider =
     FutureProvider.autoDispose<List<SavedDictionaryWord>>((ref) async {
-      final scope = ref.watch(accountScopeProvider);
       final repository = await ref.watch(wordBankRepositoryProvider.future);
-      await repository.backfillContextsFromSubtitles(
-        queueForUpload: scope.ownerId == scope.cloudUid,
-      );
       return repository.list();
     }, retry: (_, _) => null);
 

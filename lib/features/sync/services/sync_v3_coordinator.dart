@@ -1,6 +1,7 @@
 import '../../../core/sync/sync_contracts.dart';
 import '../data/sqlite_sync_v3_store.dart';
 import '../domain/sync_v3.dart';
+import 'in_flight_sync_pass.dart';
 
 final class SyncV3Coordinator {
   SyncV3Coordinator({
@@ -17,17 +18,24 @@ final class SyncV3Coordinator {
   final Future<void> Function(SyncV3Domain, SyncV3Baseline) applyBaseline;
   final Future<void> Function(SyncV3Domain, List<SyncV3Event>) applyEvents;
   final Future<void> Function(SyncV3Domain)? onCaughtUp;
-  Future<Map<SyncV3Domain, bool>>? _inFlight;
-  // FirebaseSyncRuntime serializes catalog passes, including retrieval-only passes.
+  final _passes = ScopedSyncPass<Map<SyncV3Domain, bool>>();
   Future<Map<SyncV3Domain, bool>> refresh({
     bool catalogOnly = false,
+    Set<SyncV3Domain>? domains,
     void Function()? onCatalogChanged,
-  }) => _inFlight ??= _refresh(
-    catalogOnly: catalogOnly,
-    onCatalogChanged: onCatalogChanged,
-  ).whenComplete(() => _inFlight = null);
+  }) {
+    final selected = Set<SyncV3Domain>.unmodifiable(
+      domains ?? (catalogOnly ? [SyncV3Domain.catalog] : SyncV3Domain.values),
+    );
+    return _passes.runScope(
+      scope: selected.fold(0, (mask, domain) => mask | (1 << domain.index)),
+      action: () =>
+          _refresh(domains: selected, onCatalogChanged: onCatalogChanged),
+    );
+  }
+
   Future<Map<SyncV3Domain, bool>> _refresh({
-    required bool catalogOnly,
+    required Set<SyncV3Domain> domains,
     required void Function()? onCatalogChanged,
   }) async {
     await checkConsent();
@@ -35,8 +43,7 @@ final class SyncV3Coordinator {
     final result = <SyncV3Domain, bool>{};
     Object? first;
     StackTrace? trace;
-    for (final d
-        in catalogOnly ? [SyncV3Domain.catalog] : SyncV3Domain.values) {
+    for (final d in SyncV3Domain.values.where(domains.contains)) {
       try {
         result[d] = await _domain(d);
         // Publish committed catalog updates even if a later domain fails.

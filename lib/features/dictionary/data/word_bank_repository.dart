@@ -14,14 +14,8 @@ import 'dictionary_repository.dart';
 import 'mapper/word_mapper.dart';
 import 'model/word_response_dto.dart';
 import 'sqlite_word_context_projection.dart';
-
-typedef WordBankChange = ({
-  String word,
-  String payload,
-  int savedAtMs,
-  int revision,
-  String opId,
-});
+import 'word_bank_conflict_store.dart';
+export 'word_bank_conflict_store.dart' show WordBankChange, WordBankConflict;
 
 typedef WordBankContextChange = ({
   String word,
@@ -537,22 +531,10 @@ final class WordBankRepository {
         [revision, change.opId, change.word],
       );
 
+  WordBankConflictStore get conflicts =>
+      WordBankConflictStore(_database, ownerId);
   Future<void> acceptConflict(WordBankChange local, WordBankChange remote) =>
-      _database.customStatement(
-        '''
-        UPDATE dictionary_saved_words
-        SET revision = ?, pending = 0, op_id = ?, payload_json = ?, saved_at_ms = ?
-        WHERE word = ? AND op_id = ?
-        ''',
-        [
-          remote.revision,
-          remote.opId,
-          remote.payload,
-          remote.savedAtMs,
-          local.word,
-          local.opId,
-        ],
-      );
+      conflicts.accept(local, remote);
 
   /// A user edit waiting for upload wins over a pull. A v11 import only
   /// fills missing remote words, so a previous remote removal survives upgrade.

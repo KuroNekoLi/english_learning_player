@@ -23,6 +23,14 @@ final firebaseSyncViewModelProvider =
       FirebaseSyncViewModel.new,
     );
 
+/// Callback invoked only on a visible word-bank destination.
+final wordBankEntryRefreshProvider = Provider<Future<void> Function()>(
+  (ref) =>
+      () => ref
+          .read(firebaseSyncViewModelProvider.notifier)
+          .refreshWordBankOnDemand(),
+);
+
 final class FirebaseSyncViewState {
   const FirebaseSyncViewState({
     this.busy = false,
@@ -440,8 +448,47 @@ final class FirebaseSyncViewModel extends Notifier<FirebaseSyncViewState> {
         });
   }
 
+  /// Explicit page-entry pull; existing background queue uploads remain active.
+  Future<void> refreshWordBankOnDemand() async {
+    if (ref.read(localResetGateProvider)) return;
+    final scope = ref.read(accountScopeProvider);
+    bool currentAccount() =>
+        ref.mounted &&
+        !ref.read(localResetGateProvider) &&
+        ref.read(accountScopeProvider).ownerId == scope.ownerId &&
+        ref.read(accountScopeProvider).cloudUid == scope.cloudUid;
+    try {
+      final repository = await ref.read(wordBankRepositoryProvider.future);
+      if (!currentAccount() || repository.ownerId != scope.ownerId) return;
+      final expanded = await repository.backfillContextsFromSubtitles(
+        queueForUpload: scope.ownerId == scope.cloudUid,
+      );
+      if (!currentAccount()) return;
+      if (expanded) ref.invalidate(savedDictionaryWordsProvider);
+      if (_readCircuit.isOpen(DateTime.now())) return;
+      final runtime = await ref.read(firebaseSyncRuntimeProvider.future);
+      if (!currentAccount()) return;
+      if (runtime == null ||
+          runtime.scopeId != scope.ownerId ||
+          runtime.uid != scope.cloudUid ||
+          !await _canPresent(runtime)) {
+        return;
+      }
+      final changed = await runtime.refreshWordBankOnDemand();
+      if (changed && await _canPresent(runtime) && currentAccount()) {
+        // New remote favorites may match already-downloaded local transcripts.
+        await repository.backfillContextsFromSubtitles(
+          queueForUpload: scope.ownerId == scope.cloudUid,
+        );
+        if (currentAccount()) ref.invalidate(savedDictionaryWordsProvider);
+      }
+    } catch (_) {
+      // Keep the cached word bank available. Retry on the next visible entry.
+      FirebaseSyncLog.markFailure();
+    }
+  }
+
   /// Explicit local-library refresh: reuse the existing serialized catalog pass.
-  /// No separate discovery, media upload, or pending offline-download loop.
   Future<void> refreshCatalogForRetrieval() => FirebaseReadBudget.run(
     'manual_retrieval',
     () => _refreshCatalogForRetrieval(),

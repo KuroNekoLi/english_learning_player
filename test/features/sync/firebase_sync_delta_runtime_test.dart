@@ -43,6 +43,11 @@ import 'package:english_learning_player/features/sync/services/cloud_material_do
 import 'package:english_learning_player/features/sync/services/cloud_sync_coordinator.dart';
 import 'package:english_learning_player/features/sync/services/firebase_sync_runtime.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:english_learning_player/features/sync/data/sqlite_sync_v3_store.dart';
+import 'package:english_learning_player/features/sync/domain/sync_v3.dart';
+import 'package:english_learning_player/features/sync/services/sync_v3_coordinator.dart';
+
+import 'sync_v3_coordinator_test.dart' show FakeTransport, makeState;
 
 void main() {
   late LocalDatabase database;
@@ -131,6 +136,230 @@ void main() {
   });
 
   tearDown(() async => database.close());
+
+  test('runtime queues full refresh behind retrieval-only pass', () async {
+    final account = AccountScope(localUid, cloudUid: ownerUid);
+    final store = SqliteSyncV3Store(
+      database: database,
+      scope: account,
+      projectId: project,
+    );
+    final remote = FakeTransport();
+    final v3 = SyncV3Coordinator(
+      transport: remote,
+      store: store,
+      checkConsent: () async {},
+      applyBaseline: (_, _) async {},
+      applyEvents: (_, _) async {},
+    );
+    var deferredDrains = 0;
+    final v3Runtime = FirebaseSyncRuntime(
+      uid: ownerUid,
+      scopeId: localUid,
+      isReadOnly: true,
+      syncV3Coordinator: v3,
+      drainV3DeferredProgress: () async {
+        deferredDrains++;
+      },
+      hasDueMedia: (_) async => false,
+      transport: runtime.transport,
+      downloader: runtime.downloader,
+      consent: runtime.consent,
+      repository: runtime.repository,
+      subtitles: runtime.subtitles,
+      progress: runtime.progress,
+      progressTransport: null,
+      progressCoordinator: null,
+    );
+    await v3Runtime.refresh();
+    remote.states[SyncV3Domain.wordBank] = makeState(
+      SyncV3Domain.wordBank,
+      1,
+      1,
+    );
+    final narrow = v3Runtime.refresh(triggerSource: 'feed_visible');
+    final full = v3Runtime.refresh(triggerSource: 'automatic');
+    final duplicate = v3Runtime.refresh(triggerSource: 'automatic');
+    expect(identical(full, duplicate), isTrue);
+    await Future.wait([narrow, full, duplicate]);
+    expect((await store.read(SyncV3Domain.wordBank))!.revision, 1);
+    expect(v3Runtime.wordBankChanged, isTrue);
+    expect(deferredDrains, 2);
+    expect(remote.manifestReads, 3);
+  });
+
+  test(
+    'lazy word bank pulls only on entry, not periodic catalog refresh',
+    () async {
+      final account = AccountScope(localUid, cloudUid: ownerUid);
+      final store = SqliteSyncV3Store(
+        database: database,
+        scope: account,
+        projectId: project,
+      );
+      final remote = FakeTransport();
+      final v3 = SyncV3Coordinator(
+        transport: remote,
+        store: store,
+        checkConsent: () async {},
+        applyBaseline: (_, _) async {},
+        applyEvents: (_, _) async {},
+      );
+      var deferredDrains = 0;
+      final v3Runtime = FirebaseSyncRuntime(
+        uid: ownerUid,
+        scopeId: localUid,
+        isReadOnly: true,
+        syncV3Coordinator: v3,
+        lazyWordBankPull: true,
+        drainV3DeferredProgress: () async {
+          deferredDrains++;
+        },
+        hasDueMedia: (_) async => false,
+        transport: runtime.transport,
+        downloader: runtime.downloader,
+        consent: runtime.consent,
+        repository: runtime.repository,
+        subtitles: runtime.subtitles,
+        progress: runtime.progress,
+        progressTransport: null,
+        progressCoordinator: null,
+      );
+      await v3Runtime.refresh(triggerSource: 'automatic');
+      expect(remote.reads[SyncV3Domain.wordBank], isNull);
+      expect(await store.read(SyncV3Domain.wordBank), isNull);
+      final catalogReads = remote.reads[SyncV3Domain.catalog];
+      final progressReads = remote.reads[SyncV3Domain.progress];
+      expect(await v3Runtime.refreshWordBankOnDemand(), isTrue);
+      expect(remote.reads[SyncV3Domain.wordBank], 1);
+      expect(remote.reads[SyncV3Domain.catalog], catalogReads);
+      expect(remote.reads[SyncV3Domain.progress], progressReads);
+      remote.states[SyncV3Domain.wordBank] = makeState(
+        SyncV3Domain.wordBank,
+        1,
+        1,
+      );
+      await v3Runtime.refresh(triggerSource: 'automatic');
+      expect((await store.read(SyncV3Domain.wordBank))!.revision, 0);
+      await v3Runtime.refreshWordBankOnDemand();
+      expect((await store.read(SyncV3Domain.wordBank))!.revision, 1);
+      expect(remote.reads[SyncV3Domain.wordBank], 2);
+      expect(deferredDrains, 2);
+    },
+  );
+
+  test(
+    'deferred context discovery makes idle background word queue local only',
+    () async {
+      final bank = WordBankRepository(database, ownerId: localUid);
+      await database.customStatement(
+        'INSERT INTO dictionary_context_scan_state(owner_id,source_revision,processed_revision) VALUES (?,1,0)',
+        [localUid],
+      );
+      expect(await bank.hasDirtyContextScan(), isTrue);
+      final sync = FirebaseWordBankSync(
+        uid: ownerUid,
+        documents: runtime.transport.documents,
+        local: bank,
+        consent: runtime.consent,
+        readOnly: false,
+        deferContextDiscovery: true,
+      );
+      final before = http.requests.length;
+      expect(await sync.run(refresh: false), isFalse);
+      expect(http.requests.length, before);
+      expect(await bank.hasDirtyContextScan(), isTrue);
+    },
+  );
+
+  test('lazy context policy still uploads explicit save and removal without page pull', () async {
+    final bank = WordBankRepository(database, ownerId: localUid);
+    http.acceptAuditWordCommit = true;
+    final sync = FirebaseWordBankSync(
+      uid: ownerUid,
+      documents: runtime.transport.documents,
+      local: bank,
+      consent: runtime.consent,
+      readOnly: false,
+      deferContextDiscovery: true,
+    );
+    await bank.save(
+      const Word(
+        word: 'auditword',
+        pronunciations: WordPronunciations(),
+        entries: [],
+      ),
+    );
+    await sync.run(refresh: false);
+    expect(await bank.pending(), isEmpty);
+    expect(http.auditWord!['revision'], 1);
+    expect(http.auditWord!['payload'], isNotEmpty);
+    await bank.remove('auditword');
+    await sync.run(refresh: false);
+    expect(await bank.pending(), isEmpty);
+    expect(http.auditWord!['revision'], 2);
+    expect(http.auditWord!['payload'], '');
+    expect(
+      http.requests
+          .where(
+            (r) => r.$1 == 'POST' && r.$2.path.endsWith('/documents:commit'),
+          )
+          .length,
+      2,
+    );
+    expect(
+      http.requests.where(
+        (r) =>
+            r.$1 == 'GET' &&
+            (r.$2.path.endsWith('/wordBank') ||
+                r.$2.path.endsWith('/wordContexts')),
+      ),
+      isEmpty,
+    );
+  });
+
+  test('word queue reports point read attempts on conflict', () async {
+    final bank = WordBankRepository(database, ownerId: localUid);
+    await bank.save(
+      const Word(
+        word: 'auditword',
+        pronunciations: WordPronunciations(),
+        entries: [],
+      ),
+    );
+    final pending = (await bank.pending()).single.change;
+    http.auditWord = {
+      'schemaVersion': 1,
+      'ownerId': ownerUid,
+      'word': 'auditword',
+      'payload': '',
+      'savedAtMs': 100,
+      'opId': 'remote-delete',
+      'revision': pending.revision + 1,
+    };
+    final metrics = <FirebaseWordBankSyncMetrics>[];
+    final sync = FirebaseWordBankSync(
+      uid: ownerUid,
+      documents: runtime.transport.documents,
+      local: bank,
+      consent: runtime.consent,
+      readOnly: false,
+      onMetrics: metrics.add,
+    );
+    await sync.run(refresh: false);
+    expect(metrics.single.targetedDocumentReads, 1);
+    expect((await bank.conflicts.list()).single.local, pending);
+    expect(await bank.list(), isEmpty);
+    expect(await bank.pending(), isEmpty);
+    expect(
+      http.requests
+          .where(
+            (r) => r.$1 == 'GET' && r.$2.path.endsWith('/wordBank/auditword'),
+          )
+          .length,
+      1,
+    );
+  });
 
   test(
     'idle manual media pass skips the Firestore collection access query',
@@ -899,6 +1128,89 @@ void main() {
     expect(http.requests.length, lessThanOrEqualTo(3));
   });
 
+  for (final offline in [false, true]) {
+    test('40-minute progress benchmark offline=$offline', () async {
+      final scope = AccountScope(localUid, cloudUid: ownerUid);
+      await database.customStatement(
+        '''INSERT INTO media_assets
+      (owner_id, id, sha256, byte_length, media_type, relative_path, created_at_ms)
+      VALUES (?, 'progress-asset', ?, 1, 'audio/mp4', 'progress.m4a', 1)''',
+        [localUid, 'a' * 64],
+      );
+      await database.customStatement(
+        '''INSERT INTO materials
+      (owner_id, id, audio_asset_id, title, status, created_at_ms)
+      VALUES (?, 'progress-lesson', 'progress-asset', 'Progress', 'localReady', 1)''',
+        [localUid],
+      );
+      final localProgress = SqliteProgressRepository(
+        scope: scope,
+        db: database,
+      );
+      final remote = _CountingProgressTransport();
+      var syncClock = DateTime.utc(2026, 12, 4);
+      final coordinator = ProgressSyncCoordinator(
+        scope: scope,
+        repository: localProgress,
+        identityProvider: _Session(),
+        consentProvider: const _Consent(),
+        transport: remote,
+        clock: () => syncClock,
+        random: () => 0.5,
+      );
+      final progressRuntime = FirebaseSyncRuntime(
+        uid: ownerUid,
+        scopeId: localUid,
+        isReadOnly: false,
+        hasDueMedia: (_) async => false,
+        transport: runtime.transport,
+        coordinator: null,
+        downloader: runtime.downloader,
+        consent: runtime.consent,
+        repository: runtime.repository,
+        subtitles: runtime.subtitles,
+        progress: localProgress,
+        progressTransport: null,
+        progressCoordinator: coordinator,
+        clock: () => syncClock,
+      );
+      final stream = (
+        ownerId: localUid,
+        materialId: 'progress-lesson',
+        deviceId: 'device',
+        sessionId: 'session',
+      );
+
+      if (!offline) await progressRuntime.syncProgress(periodic: true);
+      for (var i = 1; i <= 160; i++) {
+        syncClock = syncClock.add(const Duration(seconds: 15));
+        await localProgress.recordCheckpoint(
+          stream: stream,
+          positionMs: i * 15000,
+          state: CheckpointState.playing,
+          nowMs: syncClock.millisecondsSinceEpoch,
+        );
+        if (!offline) await progressRuntime.syncProgress(periodic: true);
+      }
+      final queued =
+          (await database
+                  .customSelect(
+                    "SELECT COUNT(*) AS n FROM sync_outbox WHERE entity_type='progress' AND state='queued'",
+                  )
+                  .getSingle())
+              .read<int>('n');
+      final beforeFlush = remote.calls;
+      expect(beforeFlush, offline ? 0 : 20);
+      expect(queued, offline ? 1 : 0);
+      await progressRuntime.syncProgress(force: true);
+      expect(remote.calls, offline ? 1 : 20);
+      // ignore: avoid_print
+      print(
+        'PHASE3_PROGRESS_BENCHMARK offline=$offline checkpoints=160 queued=$queued beforeFlush=$beforeFlush totalCommits=${remote.calls}',
+      );
+    });
+  }
+
   test('automatic progress uploads are throttled to 120 seconds and priority flush bypasses the delay', () async {
     final scope = AccountScope(localUid, cloudUid: ownerUid);
     await database.customStatement(
@@ -1264,6 +1576,8 @@ final class _EmptyHttp extends FirebaseHttp {
   List<Map<String, Object?>> wordBankSnapshotChunks = [];
   bool failWordBankChunk = false;
   final contextRecords = <String, Map<String, Object?>>{};
+  Map<String, Object?>? auditWord;
+  bool acceptAuditWordCommit = false;
   bool failContextWrite = false;
 
   bool _materialEventReturned = false;
@@ -1288,6 +1602,34 @@ final class _EmptyHttp extends FirebaseHttp {
     int? length,
   }) async {
     requests.add((method, uri));
+    if (method == 'GET' &&
+        uri.path.endsWith('/wordBank/auditword') &&
+        (auditWord != null || acceptAuditWordCommit)) {
+      if (auditWord == null) return _response('', statusCode: 404);
+      return _response(
+        jsonEncode({
+          'fields': _structuredFields(auditWord!),
+          'updateTime': '2026-12-12T00:00:00Z',
+        }),
+      );
+    }
+    if (acceptAuditWordCommit &&
+        method == 'POST' &&
+        uri.path.endsWith('/documents:commit')) {
+      final writes = jsonDecode(utf8.decode(bytes!))['writes'] as List;
+      final update = writes.single['update'] as Map;
+      expect(update['name'], endsWith('/wordBank/auditword'));
+      final precondition = writes.single['currentDocument'] as Map;
+      if (auditWord == null) {
+        expect(precondition['exists'], false);
+      } else {
+        expect(precondition['updateTime'], '2026-12-12T00:00:00Z');
+      }
+      auditWord = FirebaseDocuments.decodeStructuredFields(
+        update['fields'] as Map<String, dynamic>,
+      );
+      return _response('{}');
+    }
     requestBytes += bytes?.length ?? 0;
     if (method == 'POST' && uri.path.endsWith('/catalogEvents:runQuery')) {
       final query = jsonDecode(utf8.decode(bytes!))['structuredQuery'];

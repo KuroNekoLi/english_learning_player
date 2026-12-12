@@ -1,13 +1,17 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/design_system/editorial_components.dart';
 import '../../../core/design_system/editorial_typography.dart';
 
+import '../../sync/firebase_sync_view_model.dart';
 import '../dictionary_dependencies.dart';
 import '../domain/saved_dictionary_word.dart';
 import '../domain/word.dart';
 import 'dictionary_lookup_panel.dart';
+import 'word_bank_conflict_banner.dart';
 
 final class OpenWordBankButton extends StatelessWidget {
   const OpenWordBankButton({super.key});
@@ -30,6 +34,21 @@ final class WordBankPage extends ConsumerStatefulWidget {
 
 final class _WordBankPageState extends ConsumerState<WordBankPage> {
   String _query = '';
+  bool _visible = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final visible = TickerMode.valuesOf(context).enabled;
+    if (visible && !_visible) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || !_visible) return;
+        unawaited(ref.read(wordBankEntryRefreshProvider)());
+      });
+    }
+    _visible = visible;
+  }
+
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(title: const Text('我的單字庫')),
@@ -81,6 +100,7 @@ final class _WordBankPageState extends ConsumerState<WordBankPage> {
                         onChanged: (v) => setState(() => _query = v),
                       ),
                     ),
+                    const WordBankConflictBanner(),
                     const SizedBox(height: 12),
                     Expanded(
                       child: words.isEmpty

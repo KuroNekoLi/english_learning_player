@@ -29,6 +29,8 @@ final class FirebaseWordBankSyncMetrics {
   final String mode;
   final int wordBankDocumentsReturned;
   final int wordContextDocumentsReturned;
+  // Point-read attempts for the operation, including publish preconditions.
+  // Not billable reads or subtitle hydration reads.
   final int targetedDocumentReads;
 }
 
@@ -40,6 +42,7 @@ final class FirebaseWordBankSync {
     required this.consent,
     required this.readOnly,
     this.subtitles,
+    this.deferContextDiscovery = false,
     this.onMetrics,
   });
 
@@ -49,6 +52,7 @@ final class FirebaseWordBankSync {
   final SyncConsentProvider consent;
   final bool readOnly;
   final FirebaseSubtitleSync? subtitles;
+  final bool deferContextDiscovery;
   final FirebaseWordBankMetricsSink? onMetrics;
   Future<bool>? _pass;
   DateTime? _retryAfter;
@@ -115,14 +119,15 @@ final class FirebaseWordBankSync {
         );
     }
     await local.backfillContextsFromSubtitles(queueForUpload: !readOnly);
-    await _publishPending();
+    var targetedDocumentReads = 1;
+    await _publishPending(onRead: () => targetedDocumentReads++);
     await _checkConsent();
     onMetrics?.call(
       FirebaseWordBankSyncMetrics(
         mode: 'delta_event',
         wordBankDocumentsReturned: wordBankReads,
         wordContextDocumentsReturned: contextReads,
-        targetedDocumentReads: 1,
+        targetedDocumentReads: targetedDocumentReads,
       ),
     );
   }
@@ -327,6 +332,7 @@ final class FirebaseWordBankSync {
   Future<bool> _run({required bool refresh}) async {
     var wordBankDocumentsReturned = 0;
     var wordContextDocumentsReturned = 0;
+    var targetedDocumentReads = 0;
     try {
       if (!refresh && (_retryAfter?.isAfter(DateTime.now()) ?? false)) {
         return false;
@@ -335,7 +341,9 @@ final class FirebaseWordBankSync {
       final pendingContexts = readOnly
           ? <WordBankContextChange>[]
           : await local.pendingContexts();
-      final contextScanRequired = await local.hasDirtyContextScan();
+      final contextScanRequired =
+          (!deferContextDiscovery || refresh) &&
+          await local.hasDirtyContextScan();
       if (pending.isEmpty &&
           pendingContexts.isEmpty &&
           !contextScanRequired &&
@@ -380,18 +388,22 @@ final class FirebaseWordBankSync {
         changed = await local.mergeContexts(contexts) || changed;
       }
 
-      changed =
-          await local.backfillContextsFromSubtitles(
-            queueForUpload: !readOnly,
-          ) ||
-          changed;
+      if (!deferContextDiscovery || refresh) {
+        changed =
+            await local.backfillContextsFromSubtitles(
+              queueForUpload: !readOnly,
+            ) ||
+            changed;
+      }
       final source = subtitles;
       if (refresh && source != null) {
         changed = await _refreshOriginalContexts(source) || changed;
       }
 
       // Re-read the queue because a pull can resolve a migrated favorite.
-      changed = await _publishPending() || changed;
+      changed =
+          await _publishPending(onRead: () => targetedDocumentReads++) ||
+          changed;
       _retryAfter = null;
       return changed;
     } catch (_) {
@@ -403,22 +415,26 @@ final class FirebaseWordBankSync {
           mode: refresh ? 'full_refresh' : 'local_queue',
           wordBankDocumentsReturned: wordBankDocumentsReturned,
           wordContextDocumentsReturned: wordContextDocumentsReturned,
-          targetedDocumentReads: 0,
+          targetedDocumentReads: targetedDocumentReads,
         ),
       );
       _pass = null;
     }
   }
 
-  Future<bool> _publishPending() async {
+  Future<bool> _publishPending({void Function()? onRead}) async {
     if (readOnly) return false;
     var changed = false;
     for (final item in await local.pending()) {
-      final reconciled = await _publish(item.change, migrated: item.migrated);
+      final reconciled = await _publish(
+        item.change,
+        migrated: item.migrated,
+        onRead: onRead,
+      );
       changed = changed || reconciled;
     }
     for (final context in await local.pendingContexts()) {
-      final published = await _publishContext(context);
+      final published = await _publishContext(context, onRead: onRead);
       changed = changed || published;
     }
     return changed;
@@ -533,7 +549,10 @@ final class FirebaseWordBankSync {
     return changed;
   }
 
-  Future<bool> _publishContext(WordBankContextChange change) async {
+  Future<bool> _publishContext(
+    WordBankContextChange change, {
+    void Function()? onRead,
+  }) async {
     final path = [..._contextCollection, change.contextId];
     final record = {
       'schemaVersion': 1,
@@ -542,10 +561,13 @@ final class FirebaseWordBankSync {
       'contextId': change.contextId,
       'payload': change.payload,
     };
+    onRead?.call();
     var current = await documents.readDocument(uid, path);
     if (current != null) {
       if (!await _canKeepExistingContext(current, change)) {
-        if (await _repairLegacyCollision(current, change)) return true;
+        if (await _repairLegacyCollision(current, change, onRead: onRead)) {
+          return true;
+        }
         throw const SyncFailure(
           SyncFailureKind.invalidData,
           'word_context_id_collision',
@@ -564,9 +586,11 @@ final class FirebaseWordBankSync {
       }.contains(error.code)) {
         rethrow;
       }
+      onRead?.call();
       current = await documents.readDocument(uid, path);
       if (current == null || !await _canKeepExistingContext(current, change)) {
-        if (current != null && await _repairLegacyCollision(current, change)) {
+        if (current != null &&
+            await _repairLegacyCollision(current, change, onRead: onRead)) {
           return true;
         }
         throw const SyncFailure(
@@ -582,8 +606,9 @@ final class FirebaseWordBankSync {
 
   Future<bool> _repairLegacyCollision(
     Map<String, Object> remote,
-    WordBankContextChange change,
-  ) async {
+    WordBankContextChange change, {
+    void Function()? onRead,
+  }) async {
     // A legacy context hash omitted the word. Only migrate a verified
     // same-cue collision belonging to another word, never arbitrary data.
     final WordBankContextChange existing;
@@ -611,7 +636,7 @@ final class FirebaseWordBankSync {
         word: change.word,
       ),
       payload: change.payload,
-    ));
+    ), onRead: onRead);
     return true;
   }
 
@@ -636,9 +661,14 @@ final class FirebaseWordBankSync {
     }
   }
 
-  Future<bool> _publish(WordBankChange change, {required bool migrated}) async {
+  Future<bool> _publish(
+    WordBankChange change, {
+    required bool migrated,
+    void Function()? onRead,
+  }) async {
     final path = [..._collection, change.word];
     for (var attempt = 0; attempt < 3; attempt++) {
+      onRead?.call();
       final current = await documents.readVersionedDocument(uid, path);
       final remote = current == null ? null : _decode(current.fields);
       if (remote != null) {

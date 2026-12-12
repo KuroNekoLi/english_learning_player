@@ -134,7 +134,9 @@ final firebaseSyncRuntimeProvider = FutureProvider<FirebaseSyncRuntime?>((
     local: SqliteLibraryChanges(db, account.ownerId),
     consent: consent,
   );
+  const useV3 = bool.fromEnvironment('ELP_SYNC_V3', defaultValue: true);
   final wordBankSync = FirebaseWordBankSync(
+    deferContextDiscovery: useV3,
     uid: account.cloudUid,
     documents: transport.documents,
     local: wordBank,
@@ -145,7 +147,8 @@ final firebaseSyncRuntimeProvider = FutureProvider<FirebaseSyncRuntime?>((
       if (!kDebugMode ||
           (metrics.mode == 'local_queue' &&
               metrics.wordBankDocumentsReturned == 0 &&
-              metrics.wordContextDocumentsReturned == 0)) {
+              metrics.wordContextDocumentsReturned == 0 &&
+              metrics.targetedDocumentReads == 0)) {
         return;
       }
       debugPrint(
@@ -157,7 +160,6 @@ final firebaseSyncRuntimeProvider = FutureProvider<FirebaseSyncRuntime?>((
     },
   );
   // Production has completed the V3 cutover. V2 is an explicit fixture-only opt-out.
-  const useV3 = bool.fromEnvironment('ELP_SYNC_V3', defaultValue: true);
   Future<void> checkConsent() async {
     if (!await consent.isCloudSyncEnabled(account.cloudUid)) {
       throw const SyncFailure(
@@ -236,6 +238,7 @@ final firebaseSyncRuntimeProvider = FutureProvider<FirebaseSyncRuntime?>((
     // Production uses only the snapshot + revision protocol. Missing remote
     // readiness must fail closed rather than re-enter legacy collection scans.
     syncV3Coordinator: v3,
+    lazyWordBankPull: useV3,
     drainV3DeferredProgress: useV3
         ? () => (progress as SqliteProgressRepository).drainV3DeferredProgress(
             projectId: endpoint.project,
