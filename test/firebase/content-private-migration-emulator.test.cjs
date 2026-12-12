@@ -150,7 +150,9 @@ test('Coordinator private projection verifies legacy readback, revokes fence, an
  const head=db.doc('users/'+nextUid+'/privateMaterials/'+nextMaterial);
  await assert.rejects(()=>run({target,readback:{...readback,learning_content:'0'.repeat(64)},readClaim:()=>claim}),/PROJECTION_READBACK_MISMATCH/);
  assert.equal((await head.get()).exists,false);
- const receipt=await run({target,readback,readClaim:()=>claim});
+ let probes=0;
+ const receipt=await run({target,readback,readClaim:async()=>{probes++;return claim;}});
+ assert.ok(probes>=4,'async live lease verified throughout publication');
  assert.equal(receipt.scope,'private');assert.equal(receipt.generation,1);
  assert.equal((await head.collection('publicationControl').doc('fence').get()).data().active,false);
  assert.equal((await head.get()).data().legacySourceVersions.length,8);
