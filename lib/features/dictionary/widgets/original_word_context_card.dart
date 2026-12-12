@@ -29,6 +29,7 @@ final class OriginalWordContextCard extends ConsumerStatefulWidget {
 final class _OriginalWordContextCardState
     extends ConsumerState<OriginalWordContextCard> {
   final Object _speechOwner = Object();
+  final Object _previewOwner = Object();
   OriginalContextPlayback? _playback;
   SpeechPlayback? _speech;
   bool _loading = false;
@@ -66,7 +67,7 @@ final class _OriginalWordContextCardState
     if (_playing) {
       _stopping = true;
       final playback = _playback;
-      if (playback != null) await playback.stop();
+      if (playback != null) await playback.stopIfOwned(_previewOwner);
       if (mounted) setState(() => _playing = false);
       return;
     }
@@ -87,6 +88,7 @@ final class _OriginalWordContextCardState
     setState(() => _loading = true);
     final task = playback.play(
       widget.originalContext,
+      owner: _previewOwner,
       onStarted: () {
         if (mounted) {
           setState(() {
@@ -112,7 +114,9 @@ final class _OriginalWordContextCardState
   Future<void> _speak() async {
     if (_speaking) return;
     final contextPlayback = _playback;
-    if (contextPlayback != null) await contextPlayback.stop();
+    if (contextPlayback != null) {
+      await contextPlayback.stopIfOwned(_previewOwner);
+    }
     final playback = ref.read(speechPlaybackProvider);
     _speech = playback;
     setState(() => _speaking = true);
@@ -135,7 +139,7 @@ final class _OriginalWordContextCardState
   void dispose() {
     final playback = _playback;
     if (playback != null && (_loading || _playing)) {
-      unawaited(playback.stop());
+      unawaited(playback.stopIfOwned(_previewOwner));
     }
     final speech = _speech;
     if (speech != null) unawaited(speech.stop(_speechOwner));

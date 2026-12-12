@@ -4,6 +4,7 @@ import 'package:crypto/crypto.dart';
 import 'package:drift/drift.dart';
 import 'package:uuid/uuid.dart';
 
+import '../content/content_cache_schema.dart';
 import 'word_bank_conflict_schema.dart';
 import '../sync/subtitle_outbox_entry.dart';
 import '../sync/learning_outbox_entry.dart';
@@ -12,7 +13,7 @@ class LocalDatabase extends GeneratedDatabase {
   LocalDatabase(super.executor);
 
   @override
-  int get schemaVersion => 33;
+  int get schemaVersion => 34;
 
   @override
   Iterable<TableInfo<Table, Object?>> get allSchemaEntities => const [];
@@ -98,6 +99,7 @@ class LocalDatabase extends GeneratedDatabase {
       await _createSyncV2Schema();
       await _createSyncV3Schema();
       await _createPersonalLearningSchema();
+      await createContentCacheSchema(this);
       await createWordBankConflictSchema(this);
     },
     onUpgrade: (migrator, from, to) async {
@@ -165,8 +167,14 @@ class LocalDatabase extends GeneratedDatabase {
       if (from < 29) await _createSyncV2Schema();
       if (from < 30) await transaction(_addProgressDispatchFence);
       if (from < 32) await _createSyncV3Schema();
-      if (from < 33) {
-        await transaction(() => createWordBankConflictSchema(this));
+      // Release A shipped v33 with the conflict journal only. Earlier
+      // VNext candidates used v33 for the content cache instead. Both
+      // schemas must exist after upgrading either predecessor.
+      if (from < 34) {
+        await transaction(() async {
+          await createContentCacheSchema(this);
+          await createWordBankConflictSchema(this);
+        });
       }
       if (from < 31) {
         await _ensureStandaloneSubtitleSourceColumn();

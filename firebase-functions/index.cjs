@@ -218,6 +218,36 @@ exports.journalWordContextChange = onDocumentWritten({
   document: 'users/{uid}/wordContexts/{contextId}', region: deltaRegion, retry: true,
 }, (event) => usesV3()?v3Recovery.run(event.params.uid,'wordBank',event.id,{scope:'wordContexts',id:event.params.contextId}):deltaWriter(event,'wordContexts',event.params.contextId));
 
+// Candidate only. Both server and client gates default off.
+const contentVNextEnabled=defineBoolean('ELP_CONTENT_VNEXT_ENABLED',{default:false});
+const {searchVocabulary}=require('./vocabulary-query.cjs');
+const {resolveVocabularySegment,resolveVocabularyAudio}=require('./vocabulary-segment.cjs');
+const {createContentStorage}=require('./content-storage.cjs');
+function vocabularyCallable(action){
+  return onCall({region:deltaRegion,timeoutSeconds:30,memory:'256MiB',invoker:'public'},async request=>{
+    if(!contentVNextEnabled.value())throw new HttpsError('failed-precondition','Content search disabled.');
+    if(!request.auth)throw new HttpsError('unauthenticated','Sign-in required.');
+    try{return await action(request);}catch(error){
+      const code=error?.message;
+      if(code==='CONTENT_ACCESS_DENIED')throw new HttpsError('permission-denied','Content unavailable.');
+      if(code==='CONTENT_QUERY_INVALID')throw new HttpsError('invalid-argument','Invalid content query.');
+      if(code==='CONTENT_NOT_CURRENT')throw new HttpsError('failed-precondition','Content changed.');
+      throw new HttpsError('unavailable','Content temporarily unavailable.');
+    }
+  });
+}
+exports.searchVocabularyVNext=vocabularyCallable(async request=>{
+  const result=await searchVocabulary(getFirestore(),request.auth,request.data);
+  return {matches:result.matches,nextCursor:result.nextCursor};
+});
+exports.readVocabularySegmentVNext=vocabularyCallable(request=>
+  resolveVocabularySegment(getFirestore(),request.auth,request.data,createContentStorage(getStorage().bucket()).read));
+
+exports.openVocabularyAudioVNext=vocabularyCallable(request=>{
+  const store=createContentStorage(getStorage().bucket());
+  return resolveVocabularyAudio(getFirestore(),request.auth,request.data,{loadArtifact:store.read,signRead:store.signRead});
+});
+
 exports.openMaterialPlayback = onCall({
   region: process.env.ELP_PROGRESS_REGION || 'us-central1',
   timeoutSeconds: 30,

@@ -12,6 +12,8 @@ import '../domain/saved_dictionary_word.dart';
 import '../domain/word.dart';
 import 'dictionary_lookup_panel.dart';
 import 'word_bank_conflict_banner.dart';
+import 'vocabulary_occurrences_panel.dart';
+import '../services/vocabulary_query_providers.dart';
 
 final class OpenWordBankButton extends StatelessWidget {
   const OpenWordBankButton({super.key});
@@ -199,6 +201,9 @@ final class _SavedWordPage extends ConsumerWidget {
                     word: saved?.word ?? word,
                     originalContexts: saved?.originalContexts ?? const [],
                     showOriginalContextCard: true,
+                    vnextContexts: ref.watch(vocabularyVNextEnabledProvider)
+                        ? VocabularyOccurrencesPanel(word: word.word)
+                        : null,
                   ),
                 ),
               ),

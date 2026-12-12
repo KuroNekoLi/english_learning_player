@@ -114,11 +114,13 @@ final class DictionaryWordDetails extends StatelessWidget {
     this.originalContext,
     this.originalContexts = const [],
     this.showOriginalContextCard = false,
+    this.vnextContexts,
   });
   final Word word;
   final OriginalWordContext? originalContext;
   final List<OriginalWordContext> originalContexts;
   final bool showOriginalContextCard;
+  final Widget? vnextContexts;
 
   @override
   Widget build(BuildContext context) {
@@ -162,11 +164,13 @@ final class DictionaryWordDetails extends StatelessWidget {
               ),
             ],
           ),
+          ?vnextContexts,
           if (showOriginalContextCard && orderedContexts.isNotEmpty) ...[
             Padding(
               padding: const EdgeInsets.only(top: 12),
               child: Text('原句 · ${orderedContexts.length} 段'),
             ),
+            if (vnextContexts != null) const Text("既有例句（離線資料）"),
             for (final context in orderedContexts)
               OriginalWordContextCard(
                 word: word.word,
@@ -174,7 +178,9 @@ final class DictionaryWordDetails extends StatelessWidget {
                 showHeading: false,
               ),
           ],
-          if (showOriginalContextCard && orderedContexts.isEmpty)
+          if (showOriginalContextCard &&
+              orderedContexts.isEmpty &&
+              vnextContexts == null)
             const _MissingOriginalContextNotice(),
           if (senseCount > 1)
             Padding(

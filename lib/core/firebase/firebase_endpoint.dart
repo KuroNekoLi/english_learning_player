@@ -113,6 +113,21 @@ final class FirebaseEndpoint {
     ], null);
   }
 
+  Uri get vocabularySearchFunction =>
+      _vocabularyFunction('searchVocabularyVNext');
+  Uri get vocabularySegmentFunction =>
+      _vocabularyFunction('readVocabularySegmentVNext');
+  Uri get vocabularyAudioFunction =>
+      _vocabularyFunction('openVocabularyAudioVNext');
+
+  Uri _vocabularyFunction(String name) {
+    final region = progressRegion ?? 'us-central1';
+    return _uri('$region-$project.cloudfunctions.net', _functionsEmulatorPort, [
+      if (isEmulator) ...[project, region],
+      name,
+    ], null);
+  }
+
   Uri get mediaPlaybackFunction {
     final region = progressRegion ?? 'us-central1';
     return _uri('$region-$project.cloudfunctions.net', _functionsEmulatorPort, [

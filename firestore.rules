@@ -363,6 +363,21 @@ service cloud.firestore {
       allow write: if false;
     }
 
+    // VNext candidate metadata, immutable releases, postings and grants are
+    // server-only. No client route is enabled before entitlement acceptance.
+    match /platformMaterials/{document=**} {
+      allow read, write: if false;
+    }
+    match /users/{uid}/privateMaterials/{document=**} {
+      allow read, write: if false;
+    }
+    match /users/{uid}/platformSearchAccess/{document=**} {
+      allow read, write: if false;
+    }
+    match /users/{uid}/platformContentGrants/{document=**} {
+      allow read, write: if false;
+    }
+
     match /{document=**} {
       allow read, write: if false;
     }

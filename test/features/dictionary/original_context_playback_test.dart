@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:english_learning_player/core/audio/audio_engine.dart';
 import 'package:english_learning_player/core/audio/speech_playback.dart';
 import 'package:english_learning_player/core/db/account_scope.dart';
@@ -45,6 +47,79 @@ void main() {
       expect(audio.snapshot.positionMs, 48000);
       expect(suspended, 1);
       expect(resumed, 1);
+    },
+  );
+
+  test(
+    'verified scoped preview plays exact range and unloads on completion',
+    () async {
+      final remote = Uri.parse('https://storage.googleapis.com/fixture/audio');
+      final audio = FakeAudioEngine({remote: 60000});
+      addTearDown(audio.dispose);
+      final material = _material();
+      final playback = OriginalContextPlayback(
+        audio,
+        _Materials(material, _asset()),
+        _Loader(material),
+        AccountScope('owner-1'),
+        SpeechPlayback(audio, _Speech()),
+        () async => null,
+        (_) async {},
+      );
+      addTearDown(playback.dispose);
+      final owner = Object();
+      final result = playback.playVerified(
+        owner: owner,
+        startMs: 1000,
+        endMs: 2000,
+        sourceLoader: () async =>
+            MediaSource(materialId: 'vnext:fixture', uri: remote),
+        accessCurrent: () => true,
+      );
+      for (var i = 0; i < 20 && !audio.snapshot.playing; i++) {
+        await Future<void>.delayed(Duration.zero);
+      }
+      expect(audio.snapshot.materialId, 'vnext:fixture');
+      expect(audio.snapshot.positionMs, 1000);
+      await playback.stopIfOwned(Object());
+      expect(audio.snapshot.playing, isTrue);
+      audio.advanceTo(2000);
+      expect(await result, isTrue);
+      expect(audio.snapshot.playing, isFalse);
+      expect(audio.snapshot.materialId, isNull);
+    },
+  );
+  test(
+    'verified preview cancellation during source loading prevents late audio',
+    () async {
+      final audio = FakeAudioEngine({_uri: 60000});
+      addTearDown(audio.dispose);
+      final material = _material();
+      final playback = OriginalContextPlayback(
+        audio,
+        _Materials(material, _asset()),
+        _Loader(material),
+        AccountScope('owner-1'),
+        SpeechPlayback(audio, _Speech()),
+        () async => null,
+        (_) async {},
+      );
+      addTearDown(playback.dispose);
+      final owner = Object(), gate = Completer<MediaSource>();
+      final result = playback.playVerified(
+        owner: owner,
+        startMs: 1000,
+        endMs: 2000,
+        sourceLoader: () => gate.future,
+        accessCurrent: () => true,
+      );
+      await Future<void>.delayed(Duration.zero);
+      final stopped = playback.stopIfOwned(owner);
+      gate.complete(MediaSource(materialId: 'vnext:late', uri: _uri));
+      await stopped;
+      expect(await result, isFalse);
+      expect(audio.snapshot.materialId, isNull);
+      expect(audio.snapshot.playing, isFalse);
     },
   );
 

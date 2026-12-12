@@ -1,0 +1,13 @@
+# Phase 3.3 — Publisher Integration & Shared Occurrence Index
+
+Candidate only. Existing production publisher remains private and unchanged unless an explicit optional shadow hook is supplied. No production hook caller, deploy, or writes.
+
+- CodePilot content-candidate.ts builds a deterministic index from SHA-verified bilingual SRT, existing structural validation, English-first projection, conservative tokens and optional reviewed alias mappings. Cue IDs are stable within the transcript digest, not across edited transcripts. Full lemmatizer and linguistic quality validation pending.
+- Canonical manifest binds content ref, artifact descriptors and occurrence bytes. Synthetic bilingual fixture produced by TypeScript round-trips byte-for-byte in Dart and imports into actual SQLite.
+- ELP server-only content-vnext.cjs stages immutable release manifest and term pages in bounded transactions (80 per batch), then CAS-activates a head. Current-release-only lookups require verified caller identity; private owner match and server-owned exact-release platform grant. Lookup for one material, one lemma and one page (50 postings). No global cross-material search, callable route or UI transport yet.
+- Firestore Rules explicitly deny direct client reads/writes for new namespaces. Two real emulator tests cover Alice/Bob/unauthenticated clients, authorization and revoke, competing publish, tombstone, stale writer. This does not validate production IAM or a live auth callable. Policy callbacks are injected fixture trust decisions; actual artifact bytes/rights authorization and lease fencing at the destination remain mandatory. Revocation window after policy check before final CAS is not solved. Staged orphan data/retention and query cost require benchmark.
+- No historical content reclassified as platform content. Shared distribution requires appropriate rights. No live migration.
+
+Validation: TS full project typecheck and tsc build PASS; existing Publisher 15/15 after configured FFmpeg; builder 3/3; server transaction double 5/5; Dart cross-language SQLite 1/1, analyzer clean for that test; actual Firestore emulator 2/2, shutdown confirmed. Earlier Phase 3.2 105/105 not rerun in full this phase. Optional shadow hook compiled but not exercised through actual production publication. Portable verified Temurin JRE 21.0.13.1 in audit test-tools only, no system PATH changes. Tests use demo-elp-content-vnext; no actual cloud data.
+
+Next: secure callable/remote search across authorized current releases (one word, bounded pagination), real artifact byte validation and target-side fencing, cost benchmark at representative corpus size, actual publisher shadow execution, then UI integration and migration acceptance.
