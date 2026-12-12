@@ -66,4 +66,21 @@ async function revokeCoordinatorFence(db,ref,claim){
   if(prior.active===true)tx.update(control,{active:false});
  });
 }
-module.exports={issueCoordinatorFence,revokeCoordinatorFence};
+async function revokeExpiredPredecessor(db,ref,claim,{clock=Date.now}={}){
+ validate(ref,claim,clock());
+ const control=db.doc(pathFor(ref)).collection('publicationControl').doc('fence');
+ await db.runTransaction(async tx=>{
+  const now=clock();validate(ref,claim,now);
+  const row=await tx.get(control);
+  if(!row.exists)return;
+  const prior=row.data();
+  if(!prior.coordinatorClaim)fail();
+  const order=compare(claim,prior.coordinatorClaim);
+  if(order<0||order===0&&!sameClaim(claim,prior.coordinatorClaim))fail();
+  if(order>0&&prior.active===true){
+   if(!positive(prior.expiresAtMs)||prior.expiresAtMs>now)fail();
+   tx.update(control,{active:false});
+  }
+ });
+}
+module.exports={issueCoordinatorFence,revokeCoordinatorFence,revokeExpiredPredecessor};

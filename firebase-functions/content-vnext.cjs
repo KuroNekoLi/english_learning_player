@@ -55,7 +55,7 @@ function same(a,b){return a?.sha256===b.sha256&&a?.payloadJson===b.payloadJson;}
 /** Staging never changes visibility. All clients are denied direct access.
  * The injected publisher policy must authorize scope and verify actual artifact
  * bytes/rights before writing. This candidate is not exported as a callable. */
-async function publishCandidate(db,bundle,{expectedGeneration,generation,authorizeAndVerify,targetFence,activationGuard,verifiedArtifacts}){
+async function publishCandidate(db,bundle,{expectedGeneration,generation,authorizeAndVerify,targetFence,activationGuard,verifiedArtifacts,legacySourceVersions}){
   const {m,idx,terms}=verifyBundle(bundle);
   if(!Number.isSafeInteger(expectedGeneration)||expectedGeneration<0||!Number.isSafeInteger(generation)||generation<=expectedGeneration)fail('CONTENT_GENERATION_INVALID');
   if(typeof authorizeAndVerify!=='function'||await authorizeAndVerify(m,bundle)!==true)fail('CONTENT_PUBLICATION_DENIED');
@@ -103,10 +103,11 @@ async function publishCandidate(db,bundle,{expectedGeneration,generation,authori
     const prior=current.exists?current.data():{generation:0,releaseId:null};
     if(prior.generation===generation&&prior.releaseId===m.releaseId&&prior.manifestSha256===bundle.manifestSha256){
       if(verifiedArtifacts&&(!Array.isArray(prior.verifiedArtifacts)||prior.verifiedArtifacts.length!==verifiedArtifacts.length||verifiedArtifacts.some((a,i)=>!['slot','sha256','generation','byteLength'].every(k=>a[k]===prior.verifiedArtifacts[i]?.[k]))))fail('CONTENT_ARTIFACT_GENERATION_CHANGED');
+      if(legacySourceVersions&&(!Array.isArray(prior.legacySourceVersions)||prior.legacySourceVersions.length!==legacySourceVersions.length||legacySourceVersions.some((v,i)=>!['path','seconds','nanoseconds'].every(k=>v[k]===prior.legacySourceVersions[i]?.[k]))))fail('MIGRATION_SOURCE_CHANGED');
       return;
     }
     if(prior.generation!==expectedGeneration)fail('CONTENT_STALE_GENERATION');
-    tx.set(head,{generation,releaseId:m.releaseId,manifestSha256:bundle.manifestSha256,...(verifiedArtifacts?{verifiedArtifacts}:{})});
+    tx.set(head,{generation,releaseId:m.releaseId,manifestSha256:bundle.manifestSha256,...(verifiedArtifacts?{verifiedArtifacts}:{}),...(legacySourceVersions?{legacySourceVersions}:{})});
   });
   return {generation,releaseId:m.releaseId,pageCount:pages.length};
 }
@@ -156,7 +157,7 @@ async function publishFencedCandidate(db,bundle,options){
   if(typeof authorize!=='function'||await authorize(m)!==true)fail('CONTENT_PUBLICATION_DENIED');
   const verifiedArtifacts=await verifyArtifacts(m,bundle,loadArtifact);
   return publishCandidate(db,bundle,{expectedGeneration,generation,targetFence,
-    authorizeAndVerify:()=>authorize(m),activationGuard:options.activationGuard,verifiedArtifacts});
+    authorizeAndVerify:()=>authorize(m),activationGuard:options.activationGuard,verifiedArtifacts,legacySourceVersions:options.legacySourceVersions});
 }
 async function removeFencedCandidate(db,ref,options){
   bindFence(options.targetFence,'remove',ref,null,options.expectedGeneration,options.generation);

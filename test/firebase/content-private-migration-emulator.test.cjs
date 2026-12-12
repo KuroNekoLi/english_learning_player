@@ -30,7 +30,7 @@ const sourceRows=()=>{
  const base={schemaVersion:1,ownerId:uid,materialId};
  const assetId='legacy-asset',audioHash=hash(audio),audioPath=root+'assets/'+assetId+'/'+audioHash;
  const subHash=hash(transcript),subPath=root+'subtitles/'+materialId+'/'+subHash;
- const learnHash=hash(learning),learnPath=root+'learning/'+materialId+'/'+learnHash;
+ const learnHash=hash(learning),learnPath=root+'learning/'+materialId+'/current';
  const sub={...base,sha256:subHash,byteLength:transcript.length,revision:1,offsetMs:0,cueProjection:'bilingual',storagePath:subPath};
  return [[materialPath,{...base,title:'Legacy lesson',status:'cloudReady',audioAssetId:assetId,assetSha256:audioHash,byteLength:audio.length,mediaType:'audio/mp4',storagePath:audioPath}],
  [root+'mediaAssets/'+assetId,{schemaVersion:1,ownerId:uid,assetId,sha256:audioHash,byteLength:audio.length,mediaType:'audio/mp4',storagePath:audioPath}],
@@ -133,4 +133,36 @@ test('legacy private migration uses deterministic release, preserves source reco
  await db.doc(root+'libraryChanges/materialDeleted_'+materialId).set({field:'materialDeleted',entityId:materialId,value:'true'});
  await assert.rejects(()=>preparePrivateMigration(db,bucket,input()),/MIGRATION_TOMBSTONED/);
  console.log('PRIVATE_MIGRATION_SOURCE_PARITY_PASS');
+});
+
+test('Coordinator private projection verifies legacy readback, revokes fence, and refuses deleted source',async()=>{
+ const {createPrivateProjection}=require('../../firebase-functions/content-private-projection.cjs');
+ const nextUid='projection-alice',nextMaterial='projection-lesson';
+ const mapped=sourceRows().map(([p,v])=>[p.replaceAll(uid,nextUid).replaceAll(materialId,nextMaterial),
+  JSON.parse(JSON.stringify(v).replaceAll(uid,nextUid).replaceAll(materialId,nextMaterial))]);
+ const batch=db.batch();for(const [p,v] of mapped)batch.set(db.doc(p),v);await batch.commit();
+ for(const [p,bytes] of [[mapped[0][1].storagePath,audio],[mapped[3][1].storagePath,transcript],[mapped[5][1].storagePath,learning]])await bucket.file(p).save(bytes,{resumable:false});
+ const target={project:projectId,bucket:bucket.name,uid:nextUid,material_id:nextMaterial};
+ const readback={media:hash(audio),subtitle:hash(transcript),learning_content:hash(learning)};
+ const now=Date.now(),claim={publicationId:'bridge-pub',publicationGeneration:1,executionAttempt:1,
+   ownerId:nextUid,materialId:nextMaterial,leaseUntilMs:now+120000,state:'PUBLISHING'};
+ const run=createPrivateProjection({db,bucket,project:projectId,buildCandidate});
+ const head=db.doc('users/'+nextUid+'/privateMaterials/'+nextMaterial);
+ await assert.rejects(()=>run({target,readback:{...readback,learning_content:'0'.repeat(64)},readClaim:()=>claim}),/PROJECTION_READBACK_MISMATCH/);
+ assert.equal((await head.get()).exists,false);
+ const receipt=await run({target,readback,readClaim:()=>claim});
+ assert.equal(receipt.scope,'private');assert.equal(receipt.generation,1);
+ assert.equal((await head.collection('publicationControl').doc('fence').get()).data().active,false);
+ assert.equal((await head.get()).data().legacySourceVersions.length,8);
+ const matches=await searchVocabulary(db,{uid:nextUid},{word:'inflation',scope:'private'});
+ assert.equal(matches.matches.length,1);
+ const q=matches.matches[0],request={content:q.content,transcriptSha256:q.transcriptSha256,segmentId:q.postings[0].segmentId};
+ assert.equal((await resolveVocabularySegment(db,{uid:nextUid},request,createContentStorage(bucket).read)).english,'Inflation increases. Inflation.');
+ // Deletion of the old source cannot keep serving the copied sentence/audio.
+ await db.doc('users/'+nextUid+'/libraryChanges/materialDeleted_'+nextMaterial).set({field:'materialDeleted',entityId:nextMaterial,value:'true'});
+ let loads=0;
+ await assert.rejects(()=>resolveVocabularySegment(db,{uid:nextUid},request,async()=>{loads++;return transcript}),/NOT_CURRENT/);
+ assert.equal(loads,0);
+ await assert.rejects(()=>run({target,readback,readClaim:()=>({...claim,executionAttempt:2})}),/MIGRATION_TOMBSTONED/);
+ console.log('COORDINATOR_PRIVATE_PROJECTION_SOURCE_GUARD_PASS');
 });

@@ -1,5 +1,6 @@
 'use strict';
 const {createHash}=require('node:crypto');
+const {assertLegacySourceCurrent}=require('./content-legacy-source-guard.cjs');
 const hash=v=>createHash('sha256').update(v).digest('hex');
 const id=v=>typeof v==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(v);
 const digest=v=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v);
@@ -21,6 +22,7 @@ async function authorizeSegment(db,auth,r,sha,{includeAudio=false}={}){
    [db.doc('users/'+auth.uid+'/platformSearchAccess/state'),db.doc('users/'+auth.uid+'/platformContentGrants/'+r.materialId)]:[]));
   if(!current.exists||current.data().releaseId!==r.releaseId||!manifest.exists)fail('CONTENT_NOT_CURRENT');
   if(r.scope==='platform'&&(!grants[0]?.exists||grants[0].data().allowed!==true||!grants[1]?.exists||grants[1].data().allowed!==true||grants[1].data().releaseId!==r.releaseId))fail('CONTENT_ACCESS_DENIED');
+  await assertLegacySourceCurrent(tx,db,r,current.data().legacySourceVersions);
   const row=manifest.data();
   if(typeof row.payloadJson!=='string'||hash(row.payloadJson)!==row.sha256)fail('CONTENT_PAGE_CORRUPT');
   const outer=JSON.parse(row.payloadJson);

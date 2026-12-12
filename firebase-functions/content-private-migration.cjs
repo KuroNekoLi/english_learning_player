@@ -41,7 +41,7 @@ async function preparePrivateMigration(db,bucket,{uid,materialId,buildCandidate}
     !sha(en.sha256)||en.sha256!==zh.sha256||en.byteLength!==zh.byteLength||!length(en.byteLength,2*1024*1024)||
     en.storagePath!==root+'subtitles/'+materialId+'/'+en.sha256||zh.storagePath!==en.storagePath)fail('MIGRATION_TRANSCRIPT_UNSUPPORTED');
   if(!common(learning,uid,materialId)||!sha(learning.sha256)||!length(learning.byteLength,2*1024*1024)||
-    learning.storagePath!==root+'learning/'+materialId+'/'+learning.sha256)fail('MIGRATION_LEARNING_UNSUPPORTED');
+    ![root+'learning/'+materialId+'/'+learning.sha256,root+'learning/'+materialId+'/current'].includes(learning.storagePath))fail('MIGRATION_LEARNING_UNSUPPORTED');
   if(title&&(title.ownerId!==uid||title.entityId!==materialId||title.field!=='materialTitle'))fail('MIGRATION_TITLE_INVALID');
   const name=title?.value??m.title;
   if(typeof name!=='string'||!name.trim()||name.length>1024)fail('MIGRATION_TITLE_INVALID');
@@ -82,7 +82,8 @@ async function preparePrivateMigration(db,bucket,{uid,materialId,buildCandidate}
   if(now.some((s,i)=>s.exists!==(capture.observations[i].version!==null)||
     (s.exists&&!s.updateTime.isEqual(capture.observations[i].version))))fail('MIGRATION_SOURCE_CHANGED');
  };
- return {ref,bundle,manifest,bytes,sourceGuard};
+ const legacySourceVersions=capture.observations.map(o=>({path:o.path,seconds:o.version?.seconds??null,nanoseconds:o.version?.nanoseconds??null}));
+ return {ref,bundle,manifest,bytes,sourceGuard,legacySourceVersions};
 }
 /** Caller supplies independently issued target fence; never issues its own.
  * Legacy paths are read only. Staged objects may remain on interrupted migration. */
@@ -103,6 +104,6 @@ async function stagePrivateMigration(db,bucket,plan,options){
   const object='users/'+plan.ref.ownerId+'/contentArtifacts/'+plan.ref.materialId+'/'+a.sha256;
   await store.stage(object,plan.bytes.get(a.slot),a.mediaType);
  }
- return publishFencedCandidate(db,plan.bundle,{...options,loadArtifact:store.load,activationGuard:plan.sourceGuard});
+ return publishFencedCandidate(db,plan.bundle,{...options,loadArtifact:store.load,activationGuard:plan.sourceGuard,legacySourceVersions:plan.legacySourceVersions});
 }
 module.exports={preparePrivateMigration,stagePrivateMigration};
