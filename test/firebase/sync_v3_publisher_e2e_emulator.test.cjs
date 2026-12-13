@@ -166,7 +166,11 @@ for(const lane of ['manual','scheduled'])test(lane+' CodePilot publisher uses re
       const {doc,getDoc}=require('firebase/firestore');
       const {ref,getBytes}=require('firebase/storage');
       const {createMaterialTextReader}=require('../../firebase-functions/material-text-reader.cjs');
+      const {createMediaPlaybackHandler,verifiedMediaPath}=require('../../firebase-functions/media-playback.cjs');
       const {searchVocabulary}=require('../../firebase-functions/vocabulary-query.cjs');
+      const {resolveVocabularyAudio,resolveVocabularySegment}=require('../../firebase-functions/vocabulary-segment.cjs');
+      const {removeCandidate}=require('../../firebase-functions/content-vnext.cjs');
+      const {createContentStorage}=require('../../firebase-functions/content-storage.cjs');
       const head=await db.doc(root+'privateMaterials/'+materialId).get();
       assert.equal(head.data().scheduledDecisionId,decision.pointer.decisionId);
       const owner=readerEnvironment.authenticatedContext(uid);
@@ -185,6 +189,40 @@ for(const lane of ['manual','scheduled'])test(lane+' CodePilot publisher uses re
       const vocabulary=await searchVocabulary(db,auth,{word:'today',scope:'private'});
       assert.deepEqual(vocabulary.matches.map(row=>row.content.materialId),[materialId]);
       assert.equal(vocabulary.readPositions,3);
+      const selected=vocabulary.matches[0];
+      const selection={content:selected.content,transcriptSha256:selected.transcriptSha256,segmentId:selected.postings[0].segmentId};
+      const store=createContentStorage(bucket);
+      const segment=await resolveVocabularySegment(db,auth,selection,store.read);
+      assert.match(segment.english,/today/);
+      let signatures=0;
+      const playback=createMediaPlaybackHandler({
+        verifyMaterial:(owner,id,sha)=>verifiedMediaPath(db,owner,id,sha),
+        signRead:async path=>{
+          signatures++;
+          assert.equal(path,material.storagePath);
+          return 'https://offline-signer.example.test/playback';
+        }
+      });
+      await assert.rejects(playback({auth,data:{materialId,sha256:'0'.repeat(64)}}),{code:'failed-precondition'});
+      assert.equal(signatures,0);
+      assert.equal((await playback({auth,data:{materialId,sha256:mediaHash}})).url,'https://offline-signer.example.test/playback');
+      const signRead=async audio=>{
+        signatures++;
+        const [bytes]=await bucket.file(audio.objectPath,{generation:audio.objectGeneration}).download();
+        assert.equal(digest(bytes),mediaHash);
+        return 'https://offline-signer.example.test/vocabulary?generation='+audio.objectGeneration;
+      };
+      const audio=await resolveVocabularyAudio(db,auth,selection,{loadArtifact:store.read,signRead});
+      assert.equal(audio.audioSha256,mediaHash);
+      const repaired=await scheduledOptions.projectSharedContent({target:{...target,material_id:materialId},
+        readback:result.readback,scheduledDecisionId:decision.pointer.decisionId});
+      assert.equal(repaired.releaseId,head.data().releaseId);
+      assert.equal(repaired.generation,head.data().generation);
+      await removeCandidate(db,selection.content,{expectedGeneration:head.data().generation,
+        generation:head.data().generation+1,authorize:async()=>true});
+      await assert.rejects(resolveVocabularyAudio(db,auth,selection,{loadArtifact:store.read,signRead}),/CONTENT_NOT_CURRENT/);
+      assert.equal(signatures,2);
+      assert.deepEqual((await searchVocabulary(db,auth,{word:'today',scope:'private'})).matches,[]);
     }
   }finally{
     await db.terminate();
