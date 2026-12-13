@@ -1,5 +1,5 @@
 'use strict';
-const {scheduledPointer}=require('./scheduled-publication-reader.cjs');
+const {scheduledDecisionPath,scheduledPointer}=require('./scheduled-publication-reader.cjs');
 const {createHash}=require('node:crypto');
 const hash=v=>createHash('sha256').update(v).digest('hex');
 const id=v=>typeof v==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(v);
@@ -63,7 +63,7 @@ async function searchVocabulary(db,auth,data){
     }
     const snapshots=refs.size?await tx.getAll(...refs.values()):[];
     const byPath=new Map([...refs.keys()].map((k,i)=>[k,snapshots[i]]));
-    const matches=[], decisions=new Map();
+    const eligible=[],decisionRefs=new Map();
     for(const {headPath,p} of pages){
       const head=byPath.get(headPath);
       if(!head?.exists||head.data().releaseId!==p.content.releaseId||head.data().manifestSha256!==p.manifestSha256)continue;
@@ -71,15 +71,22 @@ async function searchVocabulary(db,auth,data){
         const grant=byPath.get('users/'+uid+'/platformContentGrants/'+p.content.materialId);
         if(!grant?.exists||grant.data().allowed!==true||grant.data().releaseId!==p.content.releaseId)continue;
       }
-      if(head.data().scheduledDecisionId!==undefined||head.data().scheduledBinding!==undefined){
-        if(!decisions.has(headPath))decisions.set(headPath,await scheduledPointer(path=>tx.get(db.doc(path)),head.data(),p.content.ownerId,p.content.materialId));
-        if(decisions.get(headPath)?.subtitle!==p.transcriptSha256)continue;
-      }
+      const row=head.data(), path=scheduledDecisionPath(row);
+      if(path&&!decisionRefs.has(path))decisionRefs.set(path,db.doc(path));
+      eligible.push({p,row,path});
+    }
+    // Read each decision once in this transaction's snapshot. Every match
+    // still checks its own owner, material, binding and transcript digest.
+    const decisions=decisionRefs.size?await tx.getAll(...decisionRefs.values()):[];
+    const byDecision=new Map([...decisionRefs.keys()].map((path,i)=>[path,decisions[i]]));
+    const matches=[];
+    for(const {p,row,path} of eligible){
+      if(path&&(await scheduledPointer(key=>byDecision.get(key),row,p.content.ownerId,p.content.materialId)).subtitle!==p.transcriptSha256)continue;
       matches.push({content:p.content,title:p.title,transcriptSha256:p.transcriptSha256,postings:p.postings});
     }
     return {matches,nextCursor:pages.length===PAGE_BUDGET?pages.at(-1).key:null,
       // Internal diagnostic, never equate to billed reads.
-      readPositions:accessRead+pages.length+refs.size+decisions.size};
+      readPositions:accessRead+pages.length+refs.size+decisionRefs.size};
   },{readOnly:true});
 }
 module.exports={searchVocabulary,PAGE_BUDGET,queryArgs};

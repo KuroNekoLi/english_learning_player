@@ -27,7 +27,7 @@ function uniqueTargets(targets){
   return [...map.values()];
 }
 function empty(g){return {schemaVersion:1,epoch:g,revision:0,highWater:0,materials:[],folders:[],standaloneSubtitles:[],tombstones:[]};}
-async function authoritativeRecord({read,uid,target,generation,sequence}){
+async function authoritativeRecord({read,readDecision=read,uid,target,generation,sequence}){
   const {scope,id}=target,root='users/'+uid+'/';
   const source=async path=>{
     const d=await read(root+path);if(!d.exists)return null;
@@ -47,7 +47,7 @@ async function authoritativeRecord({read,uid,target,generation,sequence}){
       source('materials/'+id+'/subtitleTracks/en'),source('materials/'+id+'/subtitleTracks/zh'),
       source('materials/'+id+'/learningDocuments/current')]);
     if(!material||deleted)return null;
-    const pointer=await scheduledPointer(read,material,uid,id);
+    const pointer=await scheduledPointer(readDecision,material,uid,id);
     if(pointer){
       verifyProjectedArtifact(pointer,material,'media',material.assetSha256);
       for(const track of [en,zh])verifyProjectedArtifact(pointer,track,'subtitle',track?.sha256);
@@ -103,7 +103,7 @@ function buildCatalogPlan({uid,state,list,parts,records}){
 function createV3CatalogProjector({db,FieldValue,logger=console}){
   return async ({uid,eventId,targets,publicationId,sourceRecoveryToken})=>runDomainProjection({
     db,FieldValue,uid,domain:'catalog',eventId,operation:publicationId?'publication':'catalog_change',logger,publicationId,sourceRecoveryToken,
-    prepare:async({read,state})=>{
+    prepare:async({read,readDecision,state})=>{
       const list=uniqueTargets(targets),count=state.partitionCount;
       const indexes=[...new Set(list.map(t=>partitionIndex(t.scope,t.id,count)))];
       const parts=new Map(await Promise.all(indexes.map(async index=>{
@@ -113,7 +113,7 @@ function createV3CatalogProjector({db,FieldValue,logger=console}){
         if(part.index!==index)throw new Error('Partition index mismatch.');
         return [index,{path,part}];
       })));
-      const records=await Promise.all(list.map(target=>authoritativeRecord({read,uid,target,generation:state.generation,sequence:0})));
+      const records=await Promise.all(list.map(target=>authoritativeRecord({read,readDecision,uid,target,generation:state.generation,sequence:0})));
       return buildCatalogPlan({uid,state,list,parts,records});
     }});
 }

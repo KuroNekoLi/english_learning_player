@@ -1,4 +1,5 @@
 'use strict';
+const {collection:scheduledDecisions}=require('./scheduled-publication-view.cjs');
 const {createHash}=require('node:crypto');
 const {firestoreDocumentSizeBytes,SNAPSHOT_SAFE_BYTES}=require('./account-snapshot.cjs');
 const DOMAINS=['catalog','progress','wordBank'];
@@ -60,7 +61,15 @@ async function runDomainProjection({db,FieldValue,uid,domain,eventId,operation,l
           throw new Error('Cross-domain or unauthorized projection read.');
         return get(path);
       };
-      const plan=await prepare({read,state:structuredClone(state),paths});
+      const decisionReads=new Map();
+      const readDecision=path=>{
+        const prefix=scheduledDecisions+'/';
+        if(domain!=='catalog'||typeof path!=='string'||!path.startsWith(prefix)||
+          !/^[a-f0-9]{64}$/.test(path.slice(prefix.length)))throw new Error('Unauthorized publication decision read.');
+        if(!decisionReads.has(path))decisionReads.set(path,get(path));
+        return decisionReads.get(path);
+      };
+      const plan=await prepare({read,readDecision,state:structuredClone(state),paths});
       const {events=[],snapshots=[],markers=[]}=plan??{};
       if(!Array.isArray(events)||!Array.isArray(snapshots)||!Array.isArray(markers)||
         events.length+snapshots.length+markers.length>200)throw new TypeError('Invalid projection plan.');

@@ -11,17 +11,19 @@ const {buildV3Backfill}=require('../../firebase-functions/sync-v3-backfill.cjs')
 const {domainPaths}=require('../../firebase-functions/sync-v3-domain.cjs');
 const {routePath}=require('../../firebase-functions/sync-v3-publication-inbox.cjs');
 const digest=bytes=>createHash('sha256').update(bytes).digest('hex');
-test('compiled CodePilot publisher uses real Storage, Firestore commit, Functions inbox and V3 readback',
+for(const lane of ['manual','scheduled'])test(lane+' CodePilot publisher uses real Storage, Firestore commit, Functions inbox and V3 readback',
  {skip:process.env.ELP_RUN_V3_PUBLISHER_E2E!=='1',timeout:120000},async()=>{
   for(const name of ['FIRESTORE_EMULATOR_HOST','FIREBASE_STORAGE_EMULATOR_HOST'])
     assert.match(process.env[name]??'',/^(127\.0\.0\.1|localhost):\d+$/);
   const cp=process.env.WP37_CODEPILOT_ROOT;
   assert.ok(cp,'Explicit CodePilot source root required');
-  const {publishBbcArtifacts}=await import(pathToFileURL(join(cp,'dist/workflows/bbc-firebase-sync.js')).href);
-  const {Firestore}=require('@google-cloud/firestore');
+  const importCodePilot=path=>import(pathToFileURL(join(cp,'dist',path)).href);
+  const {publishBbcArtifacts,FirebaseOwnerClient,canonicalLearningPublication}=await importCodePilot('workflows/bbc-firebase-sync.js');
+  const {Firestore,FieldValue}=require('@google-cloud/firestore');
   const db=new Firestore({projectId:'demo-elp-wp37'}),uid='publisher-'+randomUUID(),root='users/'+uid+'/';
   const c=domainPaths(uid,'catalog'),video='DemoBbc01AA',materialId='bbc_'+video,fixture=join(cp,'test','fixtures','coordinator-publication');
   const dir=await mkdtemp(join(tmpdir(),'wp37-publisher-'));
+  let app,readerEnvironment;
   try{
     const media=join(dir,'BBC ['+video+'].m4a'),subtitle=join(dir,'BBC ['+video+'].srt'),learning=join(dir,'BBC ['+video+'].learning.json');
     execFileSync(process.env.FFMPEG_PATH??'ffmpeg',['-nostdin','-hide_banner','-loglevel','error','-f','lavfi','-i','sine=frequency=440:sample_rate=44100:duration=8','-c:a','aac','-b:a','64k','-movflags','+faststart','-y',media]);
@@ -39,17 +41,92 @@ test('compiled CodePilot publisher uses real Storage, Firestore commit, Function
     for(const row of rows)seed.create(db.doc(root+row.path),row.fields);
     await seed.commit();
     const storageBase='http://'+process.env.FIREBASE_STORAGE_EMULATOR_HOST,firestoreBase='http://'+process.env.FIRESTORE_EMULATOR_HOST;
-    let seenBefore=false,seenAfter=false;
-    const result=await publishBbcArtifacts({
+    const target={project:'demo-elp-wp37',bucket:'demo-elp-wp37.appspot.com',uid,firestoreBase,storageApiBase:storageBase+'/storage/v1',storageUploadBase:storageBase};
+    let seenBefore=false,seenAfter=false,scheduledOptions={},decision,bucket;
+    const job={
       video_id:video,title:'Synthetic BBC publication',category:'國際局勢與戰爭',media_path:media,subtitle_path:subtitle,learning_content_path:learning,
       media_hash:mediaHash,subtitle_hash:subtitleHash,learning_content_hash:learningHash,quality_review_status:'PASSED',
       checkpoint_json:JSON.stringify({quality_gate:{subtitle_reviewed:true,learning_reviewed:true,content_validation:true}})
-    },{
-      target:{project:'demo-elp-wp37',bucket:'demo-elp-wp37.appspot.com',uid,firestoreBase,storageApiBase:storageBase+'/storage/v1',storageUploadBase:storageBase},
-      catalogProtocol:3,requireCategory:true,publisherIdentity:{service:'local-fixture',publication_id:'fixture-pub',generation:1},
-      // Standard emulator-only identity, not a production credential.
-      credentialProvider:()=> 'owner',
+    };
+    const publicationContext={
+      target,catalogProtocol:3,requireCategory:true,credentialProvider:()=> 'owner',
       artifactProvider:{root:dir,resolve:async()=>({media_path:media,subtitle_path:subtitle,learning_content_path:learning})},
+    };
+    if(lane==='scheduled'){
+      const {initializeApp}=require('firebase-admin/app'),{getStorage}=require('firebase-admin/storage');
+      const {initializeTestEnvironment,assertFails}=require('@firebase/rules-unit-testing');
+      const {doc,getDoc}=require('firebase/firestore');
+      const {ref,getBytes}=require('firebase/storage');
+      const {openScheduledPublication}=await importCodePilot('publisher/scheduled-publication.js');
+      const {CATALOG_PROTOCOL_3_DIGEST}=await importCodePilot('publisher/catalog-contract.js');
+      const {p41Scope}=await importCodePilot('coordinator/staging-scope.js');
+      const {commandDigest,dayWindow,taipeiBusinessDate}=await importCodePilot('coordinator/schedule-policy.js');
+      const {prepareContentCandidate}=await importCodePilot('publisher/content-candidate.js');
+      const {createPrivateProjection}=require('../../firebase-functions/content-private-projection.cjs');
+      app=initializeApp({projectId:target.project,storageBucket:target.bucket},uid);
+      bucket=getStorage(app).bucket();
+      const api=new FirebaseOwnerClient(target,'owner');
+      const authority=openScheduledPublication(api,target);
+      const sourceEpoch='p41-local-0123456789ab',qualityDigest=digest('fixture-quality');
+      const manifest=Buffer.from(JSON.stringify({schema:'validated-elp-artifact-v1',video_id:video,
+        hashes:{media:mediaHash,subtitle:subtitleHash,learning_content:learningHash}}));
+      const canonical=canonicalLearningPublication(await readFile(learning),learningHash);
+      const bytes=[await readFile(media),await readFile(subtitle),await readFile(learning),canonical.bytes,manifest];
+      const objects=['media','subtitle','reviewedLearning','canonicalLearning','manifest'].map((role,i)=>
+        ({role,key:digest(bytes[i]),sha256:digest(bytes[i]),generation:1,sizeBytes:bytes[i].length}));
+      const receipt=Buffer.from(JSON.stringify({kind:'p41-private-candidate',scope:p41Scope(sourceEpoch),
+        jobId:'fixture-job',manifestSha:digest(manifest),qualityDigest,objects}));
+      const vault=new Map([...bytes,receipt].map(b=>[digest(b),b]));
+      const pins={sourceEpoch,jobId:'fixture-job',receiptKey:digest(receipt),binding:{
+        publicationId:'fixture-pub',generation:1,videoId:video,manifestHash:digest(manifest),mediaHash,subtitleHash,
+        learningHash,catalogProtocol:3,catalogHash:CATALOG_PROTOCOL_3_DIGEST,publisherContract:'fixture',
+        qualityReceiptId:'fixture-receipt',qualityDigest,target:{project:target.project,bucket:target.bucket,ownerUid:uid,database:'(default)'}}};
+      const prepared=await authority.prepare(pins,key=>vault.get(key));
+      const [privateMetadata]=await bucket.file('private-candidates/sha256/'+mediaHash).getMetadata();
+      assert.ok(/^\d+$/.test(String(privateMetadata.generation)));
+      assert.equal(digest((await bucket.file('private-candidates/sha256/'+mediaHash,
+        {generation:privateMetadata.generation}).download())[0]),mediaHash);
+      const privateUrl=storageBase+'/v0/b/'+target.bucket+'/o/'+encodeURIComponent('private-candidates/sha256/'+mediaHash)+'?alt=media';
+      assert.ok([401,403].includes((await fetch(privateUrl)).status));
+      assert.equal((await db.doc(root+'materials/'+materialId).get()).exists,false);
+      readerEnvironment=await initializeTestEnvironment({projectId:target.project,
+        firestore:{host:'127.0.0.1',port:Number(new URL(firestoreBase).port)},
+        storage:{host:'127.0.0.1',port:Number(new URL(storageBase).port)}});
+      const owner=readerEnvironment.authenticatedContext(uid);
+      assert.equal((await getDoc(doc(owner.firestore(),root+'materials/'+materialId))).exists(),false);
+      await assertFails(getBytes(ref(owner.storage('gs://'+target.bucket),'private-candidates/sha256/'+mediaHash)));
+      const day=taipeiBusinessDate(Date.now()),{startMs:start,deadlineMs:end}=dayWindow(day);
+      const authorize=async (candidate,date,from,to,permit)=>
+        authority.replaceAuthority({grantRevision:1,active:true,canceled:false,manualDemand:false,run:'fixture-run',
+          day:date,due:from,deadline:to,leaseOwner:'fixture-worker',fence:1,leaseUntil:to,permit,
+          publication:candidate.binding.publicationId,permitUntil:to,candidateBinding:commandDigest(candidate)},await authority.version());
+      assert.equal(prepared.bindingDigest,commandDigest(pins));
+      const projectSharedContent=createPrivateProjection({db,bucket,project:target.project,buildCandidate:prepareContentCandidate});
+      const scheduledPublish=async publication=>publishBbcArtifacts(job,{...publicationContext,
+        publisherIdentity:{service:'local-fixture',publication_id:publication,generation:1},
+        scheduledPublication:publication,projectSharedContent});
+      await assert.rejects(scheduledPublish('no-decision'),/P422_SCHEDULED_PROJECTION_REFUSED/);
+      const expired={...pins,binding:{...pins.binding,publicationId:'expired-pub'}};
+      await authority.prepare(expired,key=>vault.get(key));
+      await authorize(expired,taipeiBusinessDate(start-1),start-86_400_000,start,'expired-permit');
+      assert.deepEqual(await (await authority.reserve(expired))(),{status:'INVALID'});
+      await assert.rejects(scheduledPublish('expired-pub'),/P422_SCHEDULED_PROJECTION_REFUSED/);
+      await authorize(pins,day,start,end,'fixture-permit');
+      const send=await authority.reserve(pins);
+      decision=await send();
+      assert.equal(decision.status,'VALID');
+      assert.deepEqual(decision.pointer,decision.debit);
+      assert.deepEqual(await openScheduledPublication(new FirebaseOwnerClient(target,'owner'),target).reconcile('fixture-pub'),decision);
+      assert.equal((await db.doc(root+'materials/'+materialId).get()).exists,false);
+      scheduledOptions={scheduledPublication:'fixture-pub',projectSharedContent};
+      await assert.rejects(publishBbcArtifacts(job,{...publicationContext,
+        publisherIdentity:{service:'local-fixture',publication_id:'manual-loser',generation:1}}),/P422_PROJECTION_LANE_CONFLICT/);
+      assert.deepEqual((await bucket.getFiles({prefix:root+'assets/'}))[0],[]);
+      await assert.rejects(send,/PERMIT_CONSUMED/);
+    }
+    const result=await publishBbcArtifacts(job,{
+      ...publicationContext,...scheduledOptions,
+      publisherIdentity:{service:'local-fixture',publication_id:'fixture-pub',generation:1},
       hooks:{
         beforeFirestoreCommit:async()=>{
           assert.equal((await db.doc(root+'publicationGenerations/'+materialId).get()).exists,true);
@@ -65,6 +142,14 @@ test('compiled CodePilot publisher uses real Storage, Firestore commit, Function
             assert.ok(source.exists&&route.exists&&source.updateTime.isEqual(route.updateTime));
           }
           seenAfter=true;
+          if(process.env.ELP_RUN_V3_DIRECT_INBOX==='1'){
+            const {createPublicationInboxWorker}=require('../../firebase-functions/sync-v3-publication-inbox.cjs');
+            const {createV3CatalogProjector}=require('../../firebase-functions/sync-v3-catalog.cjs');
+            const projectCatalog=createV3CatalogProjector({db,FieldValue});
+            const inbox=createPublicationInboxWorker({db,FieldValue,projectCatalog});
+            assert.equal((await inbox.process(uid,page.docs[0].id)).status,'COMPLETED');
+            assert.equal((await inbox.process(uid,page.docs[0].id)).status,'COMPLETED');
+          }
         }
       }
     });
@@ -76,5 +161,35 @@ test('compiled CodePilot publisher uses real Storage, Firestore commit, Function
     const page=await db.collection(root+'publicationProjectionInbox').get();
     assert.equal(page.docs[0].data().status,'COMPLETED');
     assert.equal((await db.doc(c.state).get()).data().revision,1);
-  }finally{await db.terminate();await rm(dir,{recursive:true,force:true});}
+    if(decision){
+      const {assertFails}=require('@firebase/rules-unit-testing');
+      const {doc,getDoc}=require('firebase/firestore');
+      const {ref,getBytes}=require('firebase/storage');
+      const {createMaterialTextReader}=require('../../firebase-functions/material-text-reader.cjs');
+      const {searchVocabulary}=require('../../firebase-functions/vocabulary-query.cjs');
+      const head=await db.doc(root+'privateMaterials/'+materialId).get();
+      assert.equal(head.data().scheduledDecisionId,decision.pointer.decisionId);
+      const owner=readerEnvironment.authenticatedContext(uid);
+      const foreign=readerEnvironment.authenticatedContext('foreign-owner');
+      const material=(await getDoc(doc(owner.firestore(),root+'materials/'+materialId))).data();
+      assert.equal(material.scheduledDecisionId,decision.pointer.decisionId);
+      assert.equal(digest(Buffer.from(await getBytes(ref(owner.storage('gs://'+target.bucket),material.storagePath)))),mediaHash);
+      await assertFails(getDoc(doc(foreign.firestore(),root+'materials/'+materialId)));
+      await assertFails(getBytes(ref(foreign.storage('gs://'+target.bucket),material.storagePath)));
+      const reader=createMaterialTextReader({db,bucket});
+      const auth={uid,token:{}};
+      const read=async(kind,sha256)=>reader({auth,data:{kind,sha256,materialId}});
+      assert.equal(digest((await read('learning',decision.pointer.learning)).text),decision.pointer.learning);
+      assert.equal(digest((await read('subtitle',subtitleHash)).text),subtitleHash);
+      await assert.rejects(()=>reader({auth:{uid:'foreign-owner',token:{}},data:{kind:'subtitle',sha256:subtitleHash,materialId}}));
+      const vocabulary=await searchVocabulary(db,auth,{word:'today',scope:'private'});
+      assert.deepEqual(vocabulary.matches.map(row=>row.content.materialId),[materialId]);
+      assert.equal(vocabulary.readPositions,3);
+    }
+  }finally{
+    await db.terminate();
+    if(readerEnvironment)await readerEnvironment.cleanup();
+    if(app)await require('firebase-admin/app').deleteApp(app);
+    await rm(dir,{recursive:true,force:true});
+  }
 });
