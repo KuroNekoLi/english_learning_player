@@ -183,6 +183,9 @@ final class JustAudioPlayerPort
 
   @override
   Future<void> setClip(TimeRange? range) async {
+    // Web keeps the complete source; the adapter enforces loop boundaries
+    // from absolute playback positions instead of the browser clip backend.
+    if (kIsWeb) return;
     // Clearing a clip before the first load is already satisfied.
     if (range == null && _player.audioSource == null) return;
     final gateway = _gateway;
@@ -226,7 +229,7 @@ final class JustAudioPlayerPort
     final previous = _clip;
     // Native just_audio reports clip-relative time; the port exposes the
     // original media timeline to subtitles, seeks and system controls.
-    _clip = kIsWeb ? null : range;
+    _clip = range;
     try {
       await _player.setClip(
         start: range == null ? null : Duration(milliseconds: range.startMs),
@@ -239,8 +242,9 @@ final class JustAudioPlayerPort
   }
 
   @override
-  Future<void> setLoopEnabled(bool enabled) =>
-      _player.setLoopMode(enabled ? ja.LoopMode.one : ja.LoopMode.off);
+  Future<void> setLoopEnabled(bool enabled) => _player.setLoopMode(
+    enabled && !kIsWeb ? ja.LoopMode.one : ja.LoopMode.off,
+  );
 
   Future<void> _bindAudioSession() async {
     if (kIsWeb ||

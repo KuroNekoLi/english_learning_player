@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:flutter/foundation.dart' show kDebugMode;
+import 'package:flutter/foundation.dart' show kDebugMode, kIsWeb;
 
 import '../diagnostics/playback_diagnostics.dart';
 
@@ -54,6 +54,7 @@ final class JustAudioAdapter implements AudioEngine {
   int _loadGeneration = 0;
   bool _loading = false;
   bool _configuringLoop = false;
+  bool _webLoopRewindPending = false;
   bool _disposed = false;
   MediaSource? _loadedSource;
 
@@ -436,8 +437,51 @@ final class JustAudioAdapter implements AudioEngine {
   void _onPosition(Duration value) {
     if (_materialId == null || _loadedSource?.materialId != _materialId) return;
     if (_loading || _configuringLoop || _disposed) return;
-    _positionMs = _clampPosition(value.inMilliseconds);
+    final position = _clampPosition(value.inMilliseconds);
+    final loop = _loopRange;
+    if (kIsWeb && _playing && loop != null && position >= loop.endMs) {
+      _rewindWebLoop(loop);
+      return;
+    }
+    _positionMs = position;
     _publish();
+  }
+
+  void _rewindWebLoop(TimeRange loop) {
+    if (_webLoopRewindPending) return;
+    final generation = _loadGeneration;
+    _webLoopRewindPending = true;
+    unawaited(
+      _enqueue(() async {
+            if (generation != _loadGeneration ||
+                _loading ||
+                !_playing ||
+                !identical(loop, _loopRange)) {
+              return;
+            }
+            _configuringLoop = true;
+            try {
+              final completed =
+                  _player.processingState == AudioPortProcessingState.completed;
+              if (completed) await _player.pause();
+              await _player.seekTo(loop.startMs);
+              if (completed) await _player.play();
+              _positionMs = loop.startMs;
+              _processingState = AudioProcessingState.ready;
+              _publish();
+            } finally {
+              _configuringLoop = false;
+            }
+          })
+          .catchError((Object error) {
+            if (!_disposed && generation == _loadGeneration) {
+              _onBackendError(error);
+            }
+          })
+          .whenComplete(() {
+            _webLoopRewindPending = false;
+          }),
+    );
   }
 
   void _onDuration(Duration? value) {
@@ -484,6 +528,14 @@ final class JustAudioAdapter implements AudioEngine {
       });
     }
     if (_loading || _configuringLoop || _disposed) return;
+    final loop = _loopRange;
+    if (kIsWeb &&
+        value == AudioPortProcessingState.completed &&
+        _playing &&
+        loop != null) {
+      _rewindWebLoop(loop);
+      return;
+    }
     _processingState = _mapProcessingState(value);
     if (_processingState == AudioProcessingState.error) {
       _playing = false;
