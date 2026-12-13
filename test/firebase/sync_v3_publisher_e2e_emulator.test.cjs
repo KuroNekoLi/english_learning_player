@@ -4,12 +4,14 @@ const assert=require('node:assert/strict');
 const {randomUUID,createHash}=require('node:crypto');
 const {execFileSync}=require('node:child_process');
 const {mkdtemp,readFile,copyFile,rm}=require('node:fs/promises');
+const {setTimeout:delay}=require('node:timers/promises');
 const {join}=require('node:path');
 const {tmpdir}=require('node:os');
 const {pathToFileURL}=require('node:url');
 const {buildV3Backfill}=require('../../firebase-functions/sync-v3-backfill.cjs');
 const {domainPaths}=require('../../firebase-functions/sync-v3-domain.cjs');
 const {routePath}=require('../../firebase-functions/sync-v3-publication-inbox.cjs');
+const {partitionIndex,partitionPath}=require('../../firebase-functions/sync-v3-catalog-partitions.cjs');
 const digest=bytes=>createHash('sha256').update(bytes).digest('hex');
 for(const lane of ['manual','scheduled'])test(lane+' CodePilot publisher uses real Storage, Firestore commit, Functions inbox and V3 readback',
  {skip:process.env.ELP_RUN_V3_PUBLISHER_E2E!=='1',timeout:120000},async()=>{
@@ -159,8 +161,36 @@ for(const lane of ['manual','scheduled'])test(lane+' CodePilot publisher uses re
     assert.deepEqual(result.uploaded.sort(),['learning_content','media','subtitle']);
     assert.equal((await db.doc(root+'syncV2/state').get()).exists,false);
     const page=await db.collection(root+'publicationProjectionInbox').get();
-    assert.equal(page.docs[0].data().status,'COMPLETED');
-    assert.equal((await db.doc(c.state).get()).data().revision,1);
+    const inbox=page.docs[0],completed=inbox.data(),state=await db.doc(c.state).get();
+    assert.equal(completed.status,'COMPLETED');
+    assert.equal(state.data().revision,1);
+    if(process.env.ELP_RUN_V3_DIRECT_INBOX!=='1'){
+      const {generation,partitionCount}=state.data();
+      const index=partitionIndex('materials',materialId,partitionCount);
+      const part=db.doc(partitionPath(uid,generation,index,partitionCount));
+      const receipt=db.doc(c.receipt('publication:'+inbox.id));
+      const [beforePart,beforeReceipt]=await Promise.all([part.get(),receipt.get()]);
+      assert.ok(beforePart.data().snapshot.materials.some(row=>row.id===materialId));
+      assert.equal(beforeReceipt.data().sequence,completed.projectionSequence);
+      // A fresh onCreate notification for the same semantic event reaches the
+      // actual Functions trigger. Keep the durable projector receipt intact.
+      const {completedAt,projectionSequence,projectionGeneration,leaseToken,...payload}=completed;
+      await inbox.ref.delete();
+      await inbox.ref.create({...payload,status:'PENDING',attempts:0,dueAtMs:0});
+      const cutoff=Date.now()+10_000;
+      let replayed;
+      do{
+        await delay(200);
+        replayed=(await inbox.ref.get()).data();
+      }while(replayed?.status!=='COMPLETED'&&Date.now()<cutoff);
+      assert.equal(replayed?.status,'COMPLETED');
+      assert.equal(replayed.projectionSequence,projectionSequence);
+      assert.equal(replayed.projectionGeneration,projectionGeneration);
+      const [afterState,afterPart,afterReceipt]=await Promise.all([db.doc(c.state).get(),part.get(),receipt.get()]);
+      assert.ok(afterState.updateTime.isEqual(state.updateTime));
+      assert.ok(afterPart.updateTime.isEqual(beforePart.updateTime));
+      assert.ok(afterReceipt.updateTime.isEqual(beforeReceipt.updateTime));
+    }
     if(decision){
       const {assertFails}=require('@firebase/rules-unit-testing');
       const {doc,getDoc}=require('firebase/firestore');
@@ -223,6 +253,31 @@ for(const lane of ['manual','scheduled'])test(lane+' CodePilot publisher uses re
       await assert.rejects(resolveVocabularyAudio(db,auth,selection,{loadArtifact:store.read,signRead}),/CONTENT_NOT_CURRENT/);
       assert.equal(signatures,2);
       assert.deepEqual((await searchVocabulary(db,auth,{word:'today',scope:'private'})).matches,[]);
+      if(process.env.ELP_RUN_V3_DIRECT_INBOX!=='1'){
+        // Retain the original Catalog version and cause a normal concurrent
+        // Catalog update through the Firestore source trigger.
+        const title=db.doc(root+'libraryChanges/materialTitle_'+materialId);
+        const previous=(await title.get()).data();
+        await title.update({value:'Concurrent fixture title',revision:previous.revision+1,opId:randomUUID()});
+        const cutoff=Date.now()+10_000,stateRef=db.doc(c.state);
+        let advanced;
+        do{
+          await delay(200);
+          advanced=await stateRef.get();
+        }while(advanced.data().revision===state.data().revision&&Date.now()<cutoff);
+        assert.equal(advanced.data().revision,state.data().revision+1);
+        // Demonstrate the same-database CAS boundary with an isolated receipt
+        // fixture. This collection is never read by the Coordinator.
+        const fixtureReceipt=db.doc(root+'catalogQualification/'+inbox.id);
+        const recognition=db.batch();
+        recognition.update(stateRef,{revision:state.data().revision},{lastUpdateTime:state.updateTime});
+        recognition.create(fixtureReceipt,{publicationId:decision.pointer.publication,revision:state.data().revision});
+        await assert.rejects(recognition.commit(),error=>error.code===9);
+        assert.equal((await fixtureReceipt.get()).exists,false);
+        assert.equal((await stateRef.get()).data().revision,advanced.data().revision);
+        console.info(JSON.stringify({event:'p424_stale_catalog_revision_rejected',observedRevision:state.data().revision,
+          currentRevision:advanced.data().revision,fixtureReceiptCreated:false}));
+      }
     }
   }finally{
     await db.terminate();
