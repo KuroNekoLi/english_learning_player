@@ -9,9 +9,17 @@ const sameAttempt=(a,b)=>a.publicationId===b.publicationId&&a.publicationGenerat
  * No credential or fence is returned to a worker. */
 function createPrivateProjection({db,bucket,project,buildCandidate}){
  if(db.projectId!==project||bucket.name.length===0||typeof buildCandidate!=='function')fail('CONTENT_PROJECTION_CONFIG_INVALID');
- return async ({target,readback,readClaim})=>{
-  if(target.project!==project||target.bucket!==bucket.name||typeof readClaim!=='function'||
+ return async ({target,readback,readClaim,scheduledDecisionId})=>{
+  if(target.project!==project||target.bucket!==bucket.name||
     !['media','subtitle','learning_content'].every(k=>sha(readback?.[k])))fail('CONTENT_PROJECTION_INPUT_INVALID');
+  if(scheduledDecisionId!==undefined){
+   const plan=await preparePrivateMigration(db,bucket,{uid:target.uid,materialId:target.material_id,buildCandidate});
+   const decision=plan.scheduled;
+   if(!decision||decision.decisionId!==scheduledDecisionId||decision.media!==readback.media||
+      decision.subtitle!==readback.subtitle||decision.learning!==readback.learning_content)fail('CONTENT_PROJECTION_READBACK_MISMATCH');
+   return stagePrivateMigration(db,bucket,plan,{authorize:async()=>true});
+  }
+  if(typeof readClaim!=='function')fail('CONTENT_PROJECTION_INPUT_INVALID');
   const claim=await readClaim();
   if(!claim||claim.state!=='PUBLISHING'||!Number.isSafeInteger(claim.leaseUntilMs)||claim.leaseUntilMs<=Date.now()||claim.ownerId!==target.uid||claim.materialId!==target.material_id)fail('CONTENT_PROJECTION_TARGET_INVALID');
   const current=async()=>{const now=await readClaim();if(!now||now.state!=='PUBLISHING'||!sameAttempt(claim,now)||now.leaseUntilMs<=Date.now())fail('CONTENT_PROJECTION_LEASE_LOST');return now;};
@@ -20,6 +28,7 @@ function createPrivateProjection({db,bucket,project,buildCandidate}){
    const artifact=plan.manifest.artifacts.find(x=>x.kind===kind);
    if(artifact?.sha256!==readback[key])fail('CONTENT_PROJECTION_READBACK_MISMATCH');
   }
+  if(plan.scheduled)fail('CONTENT_PROJECTION_TARGET_INVALID');
   const fresh=await current();
   // Recovery is explicit and only for an expired older target grant. A live
   // predecessor cannot be displaced; it needs a confirmed revoke.

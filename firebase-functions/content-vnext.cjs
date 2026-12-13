@@ -1,4 +1,5 @@
 'use strict';
+const {scheduledPointer}=require('./scheduled-publication-reader.cjs');
 const {createHash}=require('node:crypto');
 const {assertFence,bindFence,verifyArtifacts}=require('./content-publication-fence.cjs');
 const hash=v=>createHash('sha256').update(v).digest('hex');
@@ -55,7 +56,7 @@ function same(a,b){return a?.sha256===b.sha256&&a?.payloadJson===b.payloadJson;}
 /** Staging never changes visibility. All clients are denied direct access.
  * The injected publisher policy must authorize scope and verify actual artifact
  * bytes/rights before writing. This candidate is not exported as a callable. */
-async function publishCandidate(db,bundle,{expectedGeneration,generation,authorizeAndVerify,targetFence,activationGuard,verifiedArtifacts,legacySourceVersions}){
+async function publishCandidate(db,bundle,{expectedGeneration,generation,authorizeAndVerify,targetFence,activationGuard,verifiedArtifacts,legacySourceVersions,scheduledPublication}){
   const {m,idx,terms}=verifyBundle(bundle);
   if(!Number.isSafeInteger(expectedGeneration)||expectedGeneration<0||!Number.isSafeInteger(generation)||generation<=expectedGeneration)fail('CONTENT_GENERATION_INVALID');
   if(typeof authorizeAndVerify!=='function'||await authorizeAndVerify(m,bundle)!==true)fail('CONTENT_PUBLICATION_DENIED');
@@ -99,15 +100,18 @@ async function publishCandidate(db,bundle,{expectedGeneration,generation,authori
     const [current,staged]=await tx.getAll(head,release);
     if(targetFence)await assertFence(tx,db,m,targetFence);
     if(activationGuard)await activationGuard(tx);
+    const scheduled=scheduledPublication?{scheduledDecisionId:scheduledPublication.decisionId,scheduledBinding:scheduledPublication.binding}:{};
+    if(scheduledPublication)await scheduledPointer(path=>tx.get(db.doc(path)),scheduled,m.ownerId,m.materialId);
     if(!staged.exists||!same(staged.data(),releaseValue))fail('CONTENT_STAGE_INVALID');
     const prior=current.exists?current.data():{generation:0,releaseId:null};
     if(prior.generation===generation&&prior.releaseId===m.releaseId&&prior.manifestSha256===bundle.manifestSha256){
+      if(prior.scheduledDecisionId!==scheduled.scheduledDecisionId||prior.scheduledBinding!==scheduled.scheduledBinding)fail('CONTENT_PUBLICATION_DENIED');
       if(verifiedArtifacts&&(!Array.isArray(prior.verifiedArtifacts)||prior.verifiedArtifacts.length!==verifiedArtifacts.length||verifiedArtifacts.some((a,i)=>!['slot','sha256','generation','byteLength'].every(k=>a[k]===prior.verifiedArtifacts[i]?.[k]))))fail('CONTENT_ARTIFACT_GENERATION_CHANGED');
       if(legacySourceVersions&&(!Array.isArray(prior.legacySourceVersions)||prior.legacySourceVersions.length!==legacySourceVersions.length||legacySourceVersions.some((v,i)=>!['path','seconds','nanoseconds'].every(k=>v[k]===prior.legacySourceVersions[i]?.[k]))))fail('MIGRATION_SOURCE_CHANGED');
       return;
     }
     if(prior.generation!==expectedGeneration)fail('CONTENT_STALE_GENERATION');
-    tx.set(head,{generation,releaseId:m.releaseId,manifestSha256:bundle.manifestSha256,...(verifiedArtifacts?{verifiedArtifacts}:{}),...(legacySourceVersions?{legacySourceVersions}:{})});
+    tx.set(head,{generation,releaseId:m.releaseId,manifestSha256:bundle.manifestSha256,...scheduled,...(verifiedArtifacts?{verifiedArtifacts}:{}),...(legacySourceVersions?{legacySourceVersions}:{})});
   });
   return {generation,releaseId:m.releaseId,pageCount:pages.length};
 }
@@ -139,12 +143,13 @@ async function lookupCandidate(db,auth,ref,lemma,{page=0}={}){
       const grant=await tx.get(db.doc('users/'+auth.uid+'/platformContentGrants/'+ref.materialId));
       if(!grant.exists||grant.data().releaseId!==ref.releaseId||grant.data().allowed!==true)fail('CONTENT_ACCESS_DENIED');
     }
+    const scheduled=await scheduledPointer(path=>tx.get(db.doc(path)),current.data(),ref.ownerId,ref.materialId);
     const doc=await tx.get(head.collection('releases').doc(ref.releaseId).collection('occurrencePages').doc(pageId(lemma,page)));
     if(!doc.exists)return {postings:[],nextPage:null};
     const data=doc.data();
     if(hash(data.payloadJson)!==data.sha256)fail('CONTENT_PAGE_CORRUPT');
     const value=JSON.parse(data.payloadJson);
-    if(value.lemma!==lemma||value.page!==page||value.postings.length>PAGE)fail('CONTENT_PAGE_CORRUPT');
+    if(value.lemma!==lemma||value.page!==page||value.postings.length>PAGE||(scheduled&&scheduled.subtitle!==value.transcriptSha256))fail('CONTENT_PAGE_CORRUPT');
     return value;
   });
 }
@@ -157,10 +162,23 @@ async function publishFencedCandidate(db,bundle,options){
   if(typeof authorize!=='function'||await authorize(m)!==true)fail('CONTENT_PUBLICATION_DENIED');
   const verifiedArtifacts=await verifyArtifacts(m,bundle,loadArtifact);
   return publishCandidate(db,bundle,{expectedGeneration,generation,targetFence,
-    authorizeAndVerify:()=>authorize(m),activationGuard:options.activationGuard,verifiedArtifacts,legacySourceVersions:options.legacySourceVersions});
+    authorizeAndVerify:()=>authorize(m),activationGuard:options.activationGuard,verifiedArtifacts,legacySourceVersions:options.legacySourceVersions,scheduledPublication:options.scheduledPublication});
+}
+async function publishScheduledCandidate(db,bundle,options){
+  const {m}=verifyBundle(bundle);
+  const decision=options.scheduledPublication;
+  if(!decision||m.scope!=='private'||m.ownerId!==decision.owner||m.materialId!==decision.material)
+    fail('CONTENT_PUBLICATION_DENIED');
+  const descriptor=slot=>m.artifacts.find(row=>row.slot===slot)?.sha256;
+  if(descriptor('audio')!==decision.media||descriptor('transcript-en')!==decision.subtitle||descriptor('learning')!==decision.learning)
+    fail('CONTENT_PUBLICATION_DENIED');
+  const verifiedArtifacts=await verifyArtifacts(m,bundle,options.loadArtifact);
+  return publishCandidate(db,bundle,{expectedGeneration:decision.generation-1,generation:decision.generation,
+    authorizeAndVerify:()=>options.authorize(m),activationGuard:options.activationGuard,verifiedArtifacts,
+    legacySourceVersions:options.legacySourceVersions,scheduledPublication:decision});
 }
 async function removeFencedCandidate(db,ref,options){
   bindFence(options.targetFence,'remove',ref,null,options.expectedGeneration,options.generation);
   return removeCandidate(db,ref,options);
 }
-module.exports={verifyBundle,publishCandidate,removeCandidate,lookupCandidate,publishFencedCandidate,removeFencedCandidate};
+module.exports={verifyBundle,publishCandidate,removeCandidate,lookupCandidate,publishFencedCandidate,publishScheduledCandidate,removeFencedCandidate};

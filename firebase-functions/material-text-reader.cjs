@@ -1,4 +1,5 @@
 const { createHash } = require('node:crypto');
+const {scheduledPointer,verifyProjectedArtifact}=require('./scheduled-publication-reader.cjs');
 const { TextDecoder } = require('node:util');
 const { HttpsError } = require('firebase-functions/v2/https');
 const { isReadOnlyLogin } = require('./access.cjs');
@@ -59,6 +60,8 @@ function createMaterialTextReader({ db, bucket }) {
     }
 
     try {
+      const pointer=await scheduledPointer(path=>db.doc(path).get(),material,owner,input.materialId);
+      verifyProjectedArtifact(pointer,manifest,input.kind,input.sha256);
       const [bytes] = await bucket.file(manifest.storagePath).download({ validation: 'crc32c' });
       if (bytes.length !== manifest.byteLength ||
           createHash('sha256').update(bytes).digest('hex') !== input.sha256) {

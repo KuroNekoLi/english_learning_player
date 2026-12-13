@@ -1,4 +1,5 @@
 'use strict';
+const {scheduledPointer,verifyProjectedArtifact}=require('./scheduled-publication-reader.cjs');
 const {isDeepStrictEqual}=require('node:util');
 const {applyCatalogMutation}=require('./catalog-projector.cjs');
 const {runDomainProjection}=require('./sync-v3-domain.cjs');
@@ -46,6 +47,12 @@ async function authoritativeRecord({read,uid,target,generation,sequence}){
       source('materials/'+id+'/subtitleTracks/en'),source('materials/'+id+'/subtitleTracks/zh'),
       source('materials/'+id+'/learningDocuments/current')]);
     if(!material||deleted)return null;
+    const pointer=await scheduledPointer(read,material,uid,id);
+    if(pointer){
+      verifyProjectedArtifact(pointer,material,'media',material.assetSha256);
+      for(const track of [en,zh])verifyProjectedArtifact(pointer,track,'subtitle',track?.sha256);
+      verifyProjectedArtifact(pointer,learning,'learning',learning?.sha256);
+    }
     apply('materials',id,material);
     if(title)apply('library',id,title);
     if(folders)apply('library',id,folders);

@@ -1,7 +1,8 @@
 'use strict';
+const {scheduledPointer,verifyProjectedArtifact}=require('./scheduled-publication-reader.cjs');
 const {createHash}=require('node:crypto');
 const {createContentStorage}=require('./content-storage.cjs');
-const {publishFencedCandidate,verifyBundle}=require('./content-vnext.cjs');
+const {publishFencedCandidate,publishScheduledCandidate,verifyBundle}=require('./content-vnext.cjs');
 const {assertFence,bindFence}=require('./content-publication-fence.cjs');
 const hash=b=>createHash('sha256').update(b).digest('hex');
 const id=v=>typeof v==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(v);
@@ -42,6 +43,10 @@ async function preparePrivateMigration(db,bucket,{uid,materialId,buildCandidate}
     en.storagePath!==root+'subtitles/'+materialId+'/'+en.sha256||zh.storagePath!==en.storagePath)fail('MIGRATION_TRANSCRIPT_UNSUPPORTED');
   if(!common(learning,uid,materialId)||!sha(learning.sha256)||!length(learning.byteLength,2*1024*1024)||
     ![root+'learning/'+materialId+'/'+learning.sha256,root+'learning/'+materialId+'/current'].includes(learning.storagePath))fail('MIGRATION_LEARNING_UNSUPPORTED');
+  const scheduled=await scheduledPointer(path=>tx.get(db.doc(path)),m,uid,materialId);
+  verifyProjectedArtifact(scheduled,asset,'media',m.assetSha256);
+  for(const track of [en,zh])verifyProjectedArtifact(scheduled,track,'subtitle',track.sha256);
+  verifyProjectedArtifact(scheduled,learning,'learning',learning.sha256);
   if(title&&(title.ownerId!==uid||title.entityId!==materialId||title.field!=='materialTitle'))fail('MIGRATION_TITLE_INVALID');
   const name=title?.value??m.title;
   if(typeof name!=='string'||!name.trim()||name.length>1024)fail('MIGRATION_TITLE_INVALID');
@@ -51,7 +56,7 @@ async function preparePrivateMigration(db,bucket,{uid,materialId,buildCandidate}
    {slot:'learning',kind:'learning',sha256:learning.sha256,byteLength:learning.byteLength,mediaType:'application/json',schemaVersion:1,path:learning.storagePath}];
   if(sources.reduce((n,a)=>n+a.byteLength,0)>MAX_BUFFERED)fail('MIGRATION_BUFFER_LIMIT');
   const observations=[mSnap,...snaps].map(s=>({path:s.ref.path,version:s.exists?s.updateTime:null}));
-  return {name,sources,observations};
+  return {name,sources,observations,scheduled};
  },{readOnly:true});
  const bytes=new Map();
  for(const a of capture.sources){
@@ -83,7 +88,7 @@ async function preparePrivateMigration(db,bucket,{uid,materialId,buildCandidate}
     (s.exists&&!s.updateTime.isEqual(capture.observations[i].version))))fail('MIGRATION_SOURCE_CHANGED');
  };
  const legacySourceVersions=capture.observations.map(o=>({path:o.path,seconds:o.version?.seconds??null,nanoseconds:o.version?.nanoseconds??null}));
- return {ref,bundle,manifest,bytes,sourceGuard,legacySourceVersions};
+ return {ref,bundle,manifest,bytes,sourceGuard,legacySourceVersions,scheduled:capture.scheduled};
 }
 /** Caller supplies independently issued target fence; never issues its own.
  * Legacy paths are read only. Staged objects may remain on interrupted migration. */
@@ -92,11 +97,11 @@ async function stagePrivateMigration(db,bucket,plan,options){
  if(typeof options.authorize!=='function'||await options.authorize(plan.manifest)!==true)fail('CONTENT_PUBLICATION_DENIED');
  const {m}=verifyBundle(plan.bundle);
  if(m.scope!=='private'||m.ownerId!==plan.ref.ownerId||m.materialId!==plan.ref.materialId||m.releaseId!==plan.ref.releaseId)fail('MIGRATION_CANDIDATE_SCOPE');
- bindFence(options.targetFence,'publish',m,plan.bundle.manifestSha256,options.expectedGeneration,options.generation);
+ if(!plan.scheduled)bindFence(options.targetFence,'publish',m,plan.bundle.manifestSha256,options.expectedGeneration,options.generation);
  // Reject revoked/invalid permits and changed source before incurring copy cost.
  // Final activation repeats both checks inside the visibility transaction.
  await db.runTransaction(async tx=>{
-  await assertFence(tx,db,m,options.targetFence);
+  if(!plan.scheduled)await assertFence(tx,db,m,options.targetFence);
   await plan.sourceGuard(tx);
  },{readOnly:true});
  const store=createContentStorage(bucket);
@@ -104,6 +109,7 @@ async function stagePrivateMigration(db,bucket,plan,options){
   const object='users/'+plan.ref.ownerId+'/contentArtifacts/'+plan.ref.materialId+'/'+a.sha256;
   await store.stage(object,plan.bytes.get(a.slot),a.mediaType);
  }
- return publishFencedCandidate(db,plan.bundle,{...options,loadArtifact:store.load,activationGuard:plan.sourceGuard,legacySourceVersions:plan.legacySourceVersions});
+ const projected={...options,loadArtifact:store.load,activationGuard:plan.sourceGuard,legacySourceVersions:plan.legacySourceVersions,scheduledPublication:plan.scheduled};
+ return plan.scheduled?publishScheduledCandidate(db,plan.bundle,projected):publishFencedCandidate(db,plan.bundle,projected);
 }
 module.exports={preparePrivateMigration,stagePrivateMigration};

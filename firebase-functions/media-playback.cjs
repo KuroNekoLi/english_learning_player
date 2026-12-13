@@ -1,4 +1,5 @@
 const { HttpsError } = require('firebase-functions/v2/https');
+const {scheduledPointer,verifyProjectedArtifact}=require('./scheduled-publication-reader.cjs');
 const { isReadOnlyLogin } = require('./access.cjs');
 
 const id = (value) => typeof value === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(value);
@@ -58,6 +59,8 @@ async function verifiedMediaPath(db, owner, materialId, sha256) {
         !mediaTypes.has(material.mediaType) || asset.mediaType !== material.mediaType) {
       throw new HttpsError('failed-precondition', 'Invalid media asset.');
     }
+    const pointer=await scheduledPointer(ref=>tx.get(db.doc(ref)),material,owner,materialId);
+    verifyProjectedArtifact(pointer,asset,'media',sha256);
     return path;
   }, { readOnly: true });
 }

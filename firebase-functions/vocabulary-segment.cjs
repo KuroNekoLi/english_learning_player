@@ -1,4 +1,5 @@
 'use strict';
+const {scheduledPointer}=require('./scheduled-publication-reader.cjs');
 const {createHash}=require('node:crypto');
 const {assertLegacySourceCurrent}=require('./content-legacy-source-guard.cjs');
 const hash=v=>createHash('sha256').update(v).digest('hex');
@@ -22,6 +23,7 @@ async function authorizeSegment(db,auth,r,sha,{includeAudio=false}={}){
    [db.doc('users/'+auth.uid+'/platformSearchAccess/state'),db.doc('users/'+auth.uid+'/platformContentGrants/'+r.materialId)]:[]));
   if(!current.exists||current.data().releaseId!==r.releaseId||!manifest.exists)fail('CONTENT_NOT_CURRENT');
   if(r.scope==='platform'&&(!grants[0]?.exists||grants[0].data().allowed!==true||!grants[1]?.exists||grants[1].data().allowed!==true||grants[1].data().releaseId!==r.releaseId))fail('CONTENT_ACCESS_DENIED');
+  const scheduled=await scheduledPointer(path=>tx.get(db.doc(path)),current.data(),r.ownerId,r.materialId);
   await assertLegacySourceCurrent(tx,db,r,current.data().legacySourceVersions);
   const row=manifest.data();
   if(typeof row.payloadJson!=='string'||hash(row.payloadJson)!==row.sha256)fail('CONTENT_PAGE_CORRUPT');
@@ -30,13 +32,13 @@ async function authorizeSegment(db,auth,r,sha,{includeAudio=false}={}){
   const m=JSON.parse(outer.manifestJson);
   if(m.scope!==r.scope||m.ownerId!==r.ownerId||m.materialId!==r.materialId||m.releaseId!==r.releaseId)fail('CONTENT_PAGE_CORRUPT');
   const a=m.artifacts.find(x=>x.slot==='transcript-en'&&x.kind==='transcript');
-  if(!a||a.sha256!==sha||!Number.isSafeInteger(a.byteLength)||a.byteLength<1||a.byteLength>2*1024*1024)fail('CONTENT_QUERY_INVALID');
+  if((scheduled&&scheduled.subtitle!==sha)||!a||a.sha256!==sha||!Number.isSafeInteger(a.byteLength)||a.byteLength<1||a.byteLength>2*1024*1024)fail('CONTENT_QUERY_INVALID');
   const objectPath=r.scope==='platform'?'platform-content/'+r.materialId+'/artifacts/'+sha:'users/'+auth.uid+'/contentArtifacts/'+r.materialId+'/'+sha;
   let audio;
   if(includeAudio){
     const descriptor=m.artifacts.find(x=>x.slot==='audio'&&x.kind==='audio');
     const verified=current.data().verifiedArtifacts;
-    if(!descriptor||!digest(descriptor.sha256)||!Number.isSafeInteger(descriptor.byteLength)||
+    if((scheduled&&scheduled.media!==descriptor?.sha256)||!descriptor||!digest(descriptor.sha256)||!Number.isSafeInteger(descriptor.byteLength)||
        descriptor.byteLength<1||descriptor.byteLength>200*1024*1024||
        !['audio/mp4','audio/mpeg'].includes(descriptor.mediaType)||!Array.isArray(verified))
       fail('CONTENT_AUDIO_UNVERIFIED');

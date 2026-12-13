@@ -1,4 +1,5 @@
 'use strict';
+const {scheduledPointer}=require('./scheduled-publication-reader.cjs');
 const {createHash,randomUUID}=require('node:crypto');
 const {domainPaths,MAX_ATTEMPTS}=require('./sync-v3-domain.cjs');
 const {sourceTarget,uniqueTargets}=require('./sync-v3-catalog.cjs');
@@ -44,6 +45,9 @@ function createPublicationInboxWorker({db,FieldValue,projectCatalog,now=Date.now
       if(!doc.exists)return {status:'MISSING'};
       const v=doc.data();validateQueue(v);
       if(['COMPLETED','FAILED'].includes(v.status)||v.dueAtMs>now())return {status:v.status};
+      const pointer=await scheduledPointer(path=>tx.get(db.doc(path)),v,uid,v.materialId);
+      if(pointer&&(pointer.publication!==v.publicationId||pointer.generation!==v.publicationGeneration))
+        throw Error('SCHEDULED_PUBLICATION_UNVERIFIED');
       const receipt=await tx.get(receiptRef);
       if(receipt.exists){
         const q=receipt.data();
