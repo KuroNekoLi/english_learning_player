@@ -56,4 +56,42 @@ void main() {
     await load('b', b, 2000);
     await load('a', a, 6000);
   }, timeout: const Timeout(Duration(seconds: 30)));
+  test('real Chrome repeats a non-zero cue on the original timeline', () async {
+    final engine = JustAudioAdapter();
+    final audio = makeAudio(8);
+    addTearDown(() async {
+      await engine.dispose();
+      web.URL.revokeObjectURL(audio);
+    });
+    await engine.load(MediaSource(materialId: 'loop', uri: Uri.parse(audio)));
+    await engine.setSentenceLoop(TimeRange(3000, 4300));
+    await engine.seekTo(const Duration(milliseconds: 3000));
+    final observed = <int>[];
+    final sub = engine.snapshots.listen((s) {
+      if (s.playing) observed.add(s.positionMs);
+    });
+    addTearDown(sub.cancel);
+    await engine.play();
+    await Future<void>.delayed(const Duration(milliseconds: 3800));
+    await engine.pause();
+    expect(observed, isNotEmpty);
+    expect(
+      observed.where((ms) => ms < 2980 || ms > 4550),
+      isEmpty,
+      reason: 'playing positions: $observed',
+    );
+    expect(
+      Iterable<int>.generate(observed.length - 1)
+          .any((i) => observed[i] - observed[i + 1] > 600),
+      isTrue,
+      reason: 'expected a full repeat, observed $observed',
+    );
+    await engine.setSentenceLoop(null);
+    await engine.seekTo(const Duration(milliseconds: 4600));
+    await engine.play();
+    await engine.snapshots
+        .firstWhere((s) => s.positionMs > 4700)
+        .timeout(const Duration(seconds: 3));
+    await engine.pause();
+  }, timeout: const Timeout(Duration(seconds: 30)));
 }

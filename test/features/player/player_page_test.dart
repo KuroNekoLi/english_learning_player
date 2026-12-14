@@ -368,6 +368,33 @@ void main() {
     },
   );
 
+  testWidgets(
+    'split notes empty cue can show vocabulary for the entire lesson',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1600, 900);
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      await loadLearningFixture(tester);
+      await tester.tap(find.byTooltip('雙欄學習'));
+      await tester.pumpAndSettle();
+      final action = find.text('看本課單字片語');
+      expect(action, findsOneWidget);
+      final seeks = audio.seekCalls;
+      await tester.tap(action);
+      await tester.pumpAndSettle();
+      final lessonTerms = learningNotes.filter(
+        LearningNotesCategory.vocabulary,
+      );
+      final expected = lessonTerms.isNotEmpty
+          ? lessonTerms.first
+          : learningNotes.filter(LearningNotesCategory.expression).first;
+      expect(find.text(expected.displayText), findsWidgets);
+      expect(find.text('這段字幕沒有此類學習重點。'), findsNothing);
+      expect(audio.seekCalls, seeks);
+    },
+  );
+
   testWidgets('follow control restores visible cue without seeking audio', (
     tester,
   ) async {

@@ -497,6 +497,24 @@ final class _LearningNotesPageState extends ConsumerState<LearningNotesPage> {
             ...allNotes.where((n) => n.id == focusedId),
             ...allNotes.where((n) => n.id != focusedId),
           ];
+    final lessonVocabularyCategory =
+        widget.embedded &&
+            _followCurrentCue &&
+            data.isCurrent &&
+            _historicalId == null &&
+            (cueFilter != null || noCue) &&
+            notes.isEmpty &&
+            _level == LearningNotesLevel.all &&
+            _studyFilter == StudyFilter.all
+        ? widget.categories
+              .where(
+                (category) =>
+                    (category == LearningNotesCategory.vocabulary ||
+                        category == LearningNotesCategory.expression) &&
+                    data.filter(category).isNotEmpty,
+              )
+              .firstOrNull
+        : null;
     int count(LearningNotesCategory category) => filtered(category).length;
     final deep = _deepDocument == data.documentId
         ? data.notes
@@ -733,9 +751,20 @@ final class _LearningNotesPageState extends ConsumerState<LearningNotesPage> {
                                 ? '沒有符合學習狀態篩選的重點。'
                                 : _level != LearningNotesLevel.all
                                 ? '沒有符合難度篩選的學習重點。'
-                                : cueFilter == null
+                                : cueFilter == null && !noCue
                                 ? '此分類尚無學習重點。'
                                 : '這段字幕沒有此類學習重點。',
+                          ),
+                        if (lessonVocabularyCategory != null)
+                          TextButton(
+                            onPressed: () => setState(() {
+                              _followCurrentCue = false;
+                              _onlyInitialCue = false;
+                              _focusedItem = null;
+                              _category = lessonVocabularyCategory;
+                              _categoryManuallySelected = true;
+                            }),
+                            child: const Text('看本課單字片語'),
                           ),
                       ],
                     ),

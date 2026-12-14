@@ -25,8 +25,10 @@ final class CloudMaterialFeedPage extends ConsumerStatefulWidget {
     super.key,
     required this.scope,
     required this.openPlayer,
+    this.onSignIn,
   });
   final AccountScope scope;
+  final VoidCallback? onSignIn;
   final void Function(BuildContext, LearningMaterial) openPlayer;
 
   @override
@@ -44,7 +46,7 @@ class _FeedState extends ConsumerState<CloudMaterialFeedPage>
 
   void _refreshVisibleFeed() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (_current && _visible) {
+      if (_current && _visible && widget.onSignIn == null) {
         unawaited(
           ref
               .read(firebaseSyncViewModelProvider.notifier)
@@ -155,6 +157,7 @@ class _FeedState extends ConsumerState<CloudMaterialFeedPage>
       criteria: criteria,
       sources: sources,
       openPlayer: widget.openPlayer,
+      onSignIn: widget.onSignIn,
       titleQuery: _search.text,
       onClearFilters: _clearFilters,
       onBroaden: () => setState(() => _period = CloudMaterialPeriod.sevenDays),

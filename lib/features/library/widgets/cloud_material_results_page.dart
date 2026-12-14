@@ -24,6 +24,7 @@ final class CloudMaterialResultsPage extends ConsumerStatefulWidget {
     this.feedHeader,
     this.titleQuery = '',
     this.onClearFilters,
+    this.onSignIn,
     this.onBroaden,
   }) : assert(feedHeader == null || onClearFilters != null);
   final AccountScope scope;
@@ -31,6 +32,7 @@ final class CloudMaterialResultsPage extends ConsumerStatefulWidget {
   final Map<String, String> sources;
   final Widget? feedHeader;
   final String titleQuery;
+  final VoidCallback? onSignIn;
   final VoidCallback? onClearFilters, onBroaden;
   bool get isFeed => feedHeader != null;
   final void Function(BuildContext, LearningMaterial) openPlayer;
@@ -143,19 +145,20 @@ class _ResultsState extends ConsumerState<CloudMaterialResultsPage> {
       appBar: AppBar(
         title: const Text('雲端教材'),
         actions: [
-          IconButton(
-            tooltip: '重新整理教材索引',
-            onPressed: sync.syncing || sync.busy
-                ? null
-                : () {
-                    if (_current()) {
-                      ref
-                          .read(firebaseSyncViewModelProvider.notifier)
-                          .refreshCatalogForRetrieval();
-                    }
-                  },
-            icon: const Icon(Icons.refresh),
-          ),
+          if (widget.onSignIn == null)
+            IconButton(
+              tooltip: '重新整理教材索引',
+              onPressed: sync.syncing || sync.busy
+                  ? null
+                  : () {
+                      if (_current()) {
+                        ref
+                            .read(firebaseSyncViewModelProvider.notifier)
+                            .refreshCatalogForRetrieval();
+                      }
+                    },
+              icon: const Icon(Icons.refresh),
+            ),
           if (hasResults && matches.isNotEmpty)
             TextButton(
               onPressed: queued.isNotEmpty
@@ -185,7 +188,11 @@ class _ResultsState extends ConsumerState<CloudMaterialResultsPage> {
                           crossAxisAlignment: WrapCrossAlignment.center,
                           children: [
                             Text(
-                              hasResults
+                              widget.onSignIn != null &&
+                                      matches.isEmpty &&
+                                      hasResults
+                                  ? '雲端索引未連線'
+                                  : hasResults
                                   ? '找到 ${matches.length} 部教材'
                                   : results.hasError
                                   ? '無法讀取教材索引'
@@ -207,12 +214,13 @@ class _ResultsState extends ConsumerState<CloudMaterialResultsPage> {
                             '${widget.criteria.channelIds.map((id) => widget.sources[id] ?? id).join('、')} · ${cloudCriteriaLabel(widget.criteria)}',
                       ),
               ),
-              SliverToBoxAdapter(
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-                  child: CloudCatalogNotice(sync: sync),
+              if (widget.onSignIn == null)
+                SliverToBoxAdapter(
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                    child: CloudCatalogNotice(sync: sync),
+                  ),
                 ),
-              ),
               SliverToBoxAdapter(
                 child: Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 16),
@@ -258,6 +266,7 @@ class _ResultsState extends ConsumerState<CloudMaterialResultsPage> {
                     verified:
                         sync.catalogVerifiedAt != null &&
                         sync.catalogRefreshIssue == null,
+                    onSignIn: widget.onSignIn,
                     onRetry: () => ref.invalidate(libraryViewModelProvider),
                     onModify: widget.isFeed
                         ? widget.onClearFilters!
@@ -395,64 +404,87 @@ final class _EmptyResults extends StatelessWidget {
     required this.onModify,
     this.onBroaden,
     this.onRefresh,
+    this.onSignIn,
     this.modifyLabel = '調整日期或來源',
   });
   final bool loading, error, filtered, verified;
   final VoidCallback onRetry, onModify;
   final String modifyLabel;
-  final VoidCallback? onRefresh, onBroaden;
+  final VoidCallback? onRefresh, onBroaden, onSignIn;
   @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.all(32),
-    child: Column(
-      children: [
-        if (loading)
-          const CircularProgressIndicator()
-        else
-          Icon(error ? Icons.error_outline : Icons.search_off, size: 40),
-        const SizedBox(height: 12),
-        Text(
-          loading
-              ? '讀取本機教材索引…'
-              : error
-              ? '本機教材索引讀取失敗'
-              : filtered
-              ? '沒有可離線下載的教材'
-              : verified
-              ? '目前索引沒有符合條件的教材'
-              : '本機索引尚未找到符合條件的教材',
-          style: Theme.of(context).textTheme.titleMedium,
-          textAlign: TextAlign.center,
+  Widget build(BuildContext context) {
+    final showSignIn = onSignIn != null && !loading && !error && !filtered;
+    if (showSignIn) {
+      return Padding(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          children: [
+            Text(
+              '登入後查看雲端教材',
+              style: Theme.of(context).textTheme.titleMedium,
+              textAlign: TextAlign.center,
+            ),
+            const SizedBox(height: 8),
+            FilledButton.tonal(onPressed: onSignIn, child: const Text('前往登入')),
+            TextButton(onPressed: onModify, child: Text(modifyLabel)),
+          ],
         ),
-        if (!loading) ...[
-          const SizedBox(height: 8),
+      );
+    }
+    return Padding(
+      padding: const EdgeInsets.all(32),
+      child: Column(
+        children: [
+          if (loading)
+            const CircularProgressIndicator()
+          else
+            Icon(error ? Icons.error_outline : Icons.search_off, size: 40),
+          const SizedBox(height: 12),
           Text(
-            error
-                ? '請重試本機讀取。'
+            loading
+                ? '讀取本機教材索引…'
+                : error
+                ? '本機教材索引讀取失敗'
                 : filtered
-                ? '可關閉篩選以查看全部教材。'
-                : '請修改條件，或重新整理以確認最新雲端索引。',
+                ? '沒有可離線下載的教材'
+                : verified
+                ? '目前索引沒有符合條件的教材'
+                : '本機索引尚未找到符合條件的教材',
+            style: Theme.of(context).textTheme.titleMedium,
             textAlign: TextAlign.center,
           ),
-          if (error) TextButton(onPressed: onRetry, child: const Text('重試讀取')),
-          if (!error && !filtered) ...[
-            const SizedBox(height: 12),
-            if (onBroaden != null)
-              FilledButton.tonal(
-                onPressed: onBroaden,
-                child: const Text('改查近七天'),
-              ),
-            Wrap(
-              alignment: WrapAlignment.center,
-              spacing: 8,
-              children: [
-                TextButton(onPressed: onModify, child: Text(modifyLabel)),
-                TextButton(onPressed: onRefresh, child: const Text('重新整理')),
-              ],
+          if (!loading) ...[
+            const SizedBox(height: 8),
+            Text(
+              error
+                  ? '請重試本機讀取。'
+                  : filtered
+                  ? '可關閉篩選以查看全部教材。'
+                  : '請修改條件，或重新整理以確認最新雲端索引。',
+              textAlign: TextAlign.center,
             ),
+            if (error)
+              TextButton(onPressed: onRetry, child: const Text('重試讀取')),
+            if (!error && !filtered) ...[
+              const SizedBox(height: 12),
+              if (onBroaden != null)
+                FilledButton.tonal(
+                  onPressed: onBroaden,
+                  child: const Text('改查近七天'),
+                ),
+              Wrap(
+                alignment: WrapAlignment.center,
+                spacing: 8,
+                children: [
+                  TextButton(onPressed: onModify, child: Text(modifyLabel)),
+                  if (onSignIn == null)
+                    TextButton(onPressed: onRefresh, child: const Text('重新整理')),
+                ],
+              ),
+            ],
           ],
         ],
-      ],
-    ),
-  );
+      ),
+    );
+  }
 }

@@ -34,6 +34,7 @@ Future<void> mount(
   Size size = const Size(1280, 800),
   bool dark = false,
   double scale = 1,
+  VoidCallback? onSignIn,
 }) async {
   t.view.devicePixelRatio = 1;
   t.view.physicalSize = size;
@@ -62,6 +63,7 @@ Future<void> mount(
         theme: dark ? EditorialTheme.dark : EditorialTheme.light,
         home: CloudMaterialFeedPage(
           scope: scope,
+          onSignIn: onSignIn,
           openPlayer: (context, m) => Navigator.of(context).push(
             MaterialPageRoute<void>(
               builder: (_) =>
@@ -122,6 +124,24 @@ Future<void> tap(WidgetTester t, String label) async {
 
 void main() {
   WidgetController.hitTestWarningShouldBeFatal = true;
+  testWidgets('signed-out empty feed offers sign-in instead of cloud refresh', (
+    t,
+  ) async {
+    var signIns = 0;
+    final c = fixture([]);
+    await mount(
+      t,
+      c,
+      size: const Size(320, 700),
+      scale: 1.3,
+      onSignIn: () => signIns++,
+    );
+    expect(find.byTooltip('重新整理教材索引'), findsNothing);
+    await tap(t, '前往登入');
+    expect(signIns, 1);
+    expect(find.text('登入後查看雲端教材'), findsOneWidget);
+    expect(t.takeException(), isNull);
+  });
   test(
     'today includes both production canary publication timestamps in Taipei',
     () {
