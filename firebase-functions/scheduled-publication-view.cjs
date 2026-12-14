@@ -51,4 +51,4 @@ function publicationView(doc,lookup){
     learning:body.learning,day:body.day,effectTimeNanos:created.toString()};
   return {status:"VALID",pointer,debit:pointer};
 }
-module.exports={collection,scopeKey,decisionId,dayStart,pin,publicationView};
+module.exports={collection,scopeKey,decisionId,dayStart,logicalTime,pin,publicationView};

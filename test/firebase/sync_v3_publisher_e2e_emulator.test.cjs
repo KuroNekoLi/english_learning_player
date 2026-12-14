@@ -14,7 +14,7 @@ const {routePath}=require('../../firebase-functions/sync-v3-publication-inbox.cj
 const {partitionIndex,partitionPath}=require('../../firebase-functions/sync-v3-catalog-partitions.cjs');
 const digest=bytes=>createHash('sha256').update(bytes).digest('hex');
 for(const lane of ['manual','scheduled'])test(lane+' CodePilot publisher uses real Storage, Firestore commit, Functions inbox and V3 readback',
- {skip:process.env.ELP_RUN_V3_PUBLISHER_E2E!=='1',timeout:120000},async()=>{
+ {skip:process.env.ELP_RUN_V3_PUBLISHER_E2E!=='1',timeout:160000},async()=>{
   for(const name of ['FIRESTORE_EMULATOR_HOST','FIREBASE_STORAGE_EMULATOR_HOST'])
     assert.match(process.env[name]??'',/^(127\.0\.0\.1|localhost):\d+$/);
   const cp=process.env.WP37_CODEPILOT_ROOT;
@@ -25,7 +25,7 @@ for(const lane of ['manual','scheduled'])test(lane+' CodePilot publisher uses re
   const db=new Firestore({projectId:'demo-elp-wp37'}),uid='publisher-'+randomUUID(),root='users/'+uid+'/';
   const c=domainPaths(uid,'catalog'),video='DemoBbc01AA',materialId='bbc_'+video,fixture=join(cp,'test','fixtures','coordinator-publication');
   const dir=await mkdtemp(join(tmpdir(),'wp37-publisher-'));
-  let app,readerEnvironment;
+  let app,readerEnvironment,coordinator;
   try{
     const media=join(dir,'BBC ['+video+'].m4a'),subtitle=join(dir,'BBC ['+video+'].srt'),learning=join(dir,'BBC ['+video+'].learning.json');
     execFileSync(process.env.FFMPEG_PATH??'ffmpeg',['-nostdin','-hide_banner','-loglevel','error','-f','lavfi','-i','sine=frequency=440:sample_rate=44100:duration=8','-c:a','aac','-b:a','64k','-movflags','+faststart','-y',media]);
@@ -108,14 +108,72 @@ for(const lane of ['manual','scheduled'])test(lane+' CodePilot publisher uses re
         publisherIdentity:{service:'local-fixture',publication_id:publication,generation:1},
         scheduledPublication:publication,projectSharedContent});
       await assert.rejects(scheduledPublish('no-decision'),/P422_SCHEDULED_PROJECTION_REFUSED/);
-      const expired={...pins,binding:{...pins.binding,publicationId:'expired-pub'}};
-      await authority.prepare(expired,key=>vault.get(key));
-      await authorize(expired,taipeiBusinessDate(start-1),start-86_400_000,start,'expired-permit');
-      assert.deepEqual(await (await authority.reserve(expired))(),{status:'INVALID'});
-      await assert.rejects(scheduledPublish('expired-pub'),/P422_SCHEDULED_PROJECTION_REFUSED/);
-      await authorize(pins,day,start,end,'fixture-permit');
-      const send=await authority.reserve(pins);
-      decision=await send();
+      if(process.env.ELP_RUN_V3_COORDINATOR==='1'){
+        const {openScheduledCoordinator}=require('./scheduled-coordinator-fixture.cjs');
+        coordinator=await openScheduledCoordinator({cp,dir,target,epoch:sourceEpoch});
+        const grant={type:'GRANT'},commandKey='fixture-grant';
+        const source={videoId:video,channelId:'fixture-channel',publishedAtMs:start,
+          precision:'ACTUAL',provenanceVerified:true,playback:'VOD'};
+        const bind=run=>({type:'BIND',run,day,startMinute:0,pins,source});
+        const lease=async()=>{
+          const assigned=await coordinator.command({type:'LEASE',owner:coordinator.owner,until:end-1});
+          await coordinator.command({type:'PERMIT',fence:assigned.fence,until:end-1});
+          return assigned.fence;
+        };
+        coordinator.loseACK('scheduledPublicationCommands');
+        const first=await coordinator.command(grant,{key:commandKey,expected:0});
+        assert.deepEqual(await coordinator.command(grant,{key:commandKey,expected:0}),first);
+        await coordinator.command({type:'REVOKE'},{key:commandKey,expected:0,error:'PUBLICATION_COMMAND_CONFLICT'});
+        const raceVideo='RaceDemo01A';
+        const raceManifest=Buffer.from(JSON.stringify({...JSON.parse(manifest),video_id:raceVideo}));
+        const raceManifestSha=digest(raceManifest);
+        const raceObjects=objects.map(item=>item.role==="manifest"?
+          {...item,key:raceManifestSha,sha256:raceManifestSha,sizeBytes:raceManifest.length}:item);
+        const raceReceipt=Buffer.from(JSON.stringify({...JSON.parse(receipt),manifestSha:raceManifestSha,objects:raceObjects}));
+        const racePins={...pins,receiptKey:digest(raceReceipt),binding:{...pins.binding,videoId:raceVideo,
+          publicationId:'fixture-cancel-race',manifestHash:raceManifestSha}};
+        for(const value of [raceManifest,raceReceipt])vault.set(digest(value),value);
+        await authority.prepare(racePins,key=>vault.get(key));
+        await coordinator.command({...bind('fixture-in-flight'),pins:racePins,source:{...source,videoId:raceVideo}});
+        const racedFence=await lease();
+        coordinator.beforeDecisionCAS(()=>coordinator.measured('cancel-before-decision',
+          ()=>coordinator.command({type:'CANCEL',run:'fixture-in-flight'})));
+        assert.deepEqual(await coordinator.dispatch('fixture-cancel-race',racedFence),{status:'UNKNOWN'});
+        assert.deepEqual(await authority.reconcile('fixture-cancel-race'),{status:'UNKNOWN'});
+        assert.equal((await db.doc(root+'publicationGenerations/bbc_'+raceVideo).get()).exists,false);
+        await coordinator.command(bind('fixture-canceled-run'));
+        const stale=await lease();
+        await coordinator.command({type:'REVOKE'});
+        await coordinator.dispatch('fixture-pub',stale,'P422_AUTHORITY_REFUSED');
+        await coordinator.command(grant);
+        await coordinator.command({type:'PERMIT',fence:stale,until:end-1});
+        await coordinator.command({type:'MANUAL_DEMAND',pending:true});
+        await coordinator.dispatch('fixture-pub',stale,'P422_AUTHORITY_REFUSED');
+        await coordinator.command({type:'MANUAL_DEMAND',pending:false});
+        await coordinator.command({type:'FENCE',fence:stale});
+        await coordinator.dispatch('fixture-pub',stale,'P422_AUTHORITY_REFUSED');
+        await coordinator.command({type:'CANCEL',run:'fixture-canceled-run'});
+        await coordinator.dispatch('fixture-pub',stale,'P422_AUTHORITY_REFUSED');
+        await coordinator.command(bind('fixture-canceled-run'),{error:'PUBLICATION_RUN_BINDING_INVALID'});
+        await coordinator.command(bind('fixture-active-run'));
+        const current=await lease();
+        coordinator.loseACK('scheduledPublicationDecisions');
+        assert.deepEqual(await coordinator.measured('publication-decision',()=>coordinator.dispatch('fixture-pub',current)),{status:'UNKNOWN'});
+        decision=await coordinator.measured('decision-ack-recovery',()=>coordinator.dispatch('fixture-pub',current));
+        await coordinator.measured('cancel-after-decision',()=>coordinator.command({type:'CANCEL',run:'fixture-active-run'}));
+        assert.deepEqual(await coordinator.dispatch('fixture-pub',current),decision);
+        console.info(JSON.stringify({event:'p425_coordinator_publication_budget',...coordinator.meter()}));
+      }else{
+        const expired={...pins,binding:{...pins.binding,publicationId:'expired-pub'}};
+        await authority.prepare(expired,key=>vault.get(key));
+        await authorize(expired,taipeiBusinessDate(start-1),start-86_400_000,start,'expired-permit');
+        assert.deepEqual(await (await authority.reserve(expired))(),{status:'INVALID'});
+        await assert.rejects(scheduledPublish('expired-pub'),/P422_SCHEDULED_PROJECTION_REFUSED/);
+        await authorize(pins,day,start,end,'fixture-permit');
+        const send=await authority.reserve(pins);
+        decision=await send();
+        await assert.rejects(send,/PERMIT_CONSUMED/);
+      }
       assert.equal(decision.status,'VALID');
       assert.deepEqual(decision.pointer,decision.debit);
       assert.deepEqual(await openScheduledPublication(new FirebaseOwnerClient(target,'owner'),target).reconcile('fixture-pub'),decision);
@@ -124,7 +182,6 @@ for(const lane of ['manual','scheduled'])test(lane+' CodePilot publisher uses re
       await assert.rejects(publishBbcArtifacts(job,{...publicationContext,
         publisherIdentity:{service:'local-fixture',publication_id:'manual-loser',generation:1}}),/P422_PROJECTION_LANE_CONFLICT/);
       assert.deepEqual((await bucket.getFiles({prefix:root+'assets/'}))[0],[]);
-      await assert.rejects(send,/PERMIT_CONSUMED/);
     }
     const result=await publishBbcArtifacts(job,{
       ...publicationContext,...scheduledOptions,
@@ -244,6 +301,47 @@ for(const lane of ['manual','scheduled'])test(lane+' CodePilot publisher uses re
       };
       const audio=await resolveVocabularyAudio(db,auth,selection,{loadArtifact:store.read,signRead});
       assert.equal(audio.audioSha256,mediaHash);
+      if(coordinator){
+        const oldFence=await coordinator.observe('fixture-pub','old-reader');
+        const changing=await coordinator.observe('fixture-pub','revision-race');
+        await coordinator.accept('fixture-pub',oldFence.observationId,'CATALOG_READER_FENCE_CONFLICT');
+        coordinator.beforeCreditCAS(async()=>{
+          const catalog=db.doc(c.state),before=(await catalog.get()).data().revision;
+          await db.doc(root+'libraryChanges/folderName_unrelated').create({
+            schemaVersion:1,ownerId:uid,field:'folderName',entityId:'unrelated',value:'Concurrent folder',revision:1,opId:randomUUID(),
+          });
+          const cutoff=Date.now()+10_000;
+          let revision=before;
+          do{await delay(100);revision=(await catalog.get()).data().revision;}while(revision===before&&Date.now()<cutoff);
+          assert.equal(revision,before+1);
+        });
+        await coordinator.accept('fixture-pub',changing.observationId,'CATALOG_REVISION_CONFLICT');
+        assert.deepEqual(coordinator.projection('fixture-pub'),[]);
+        const stale=await coordinator.observe('fixture-pub','slow-reader');
+        await delay(30_080);
+        assert.equal((await coordinator.accept('fixture-pub',stale.observationId)).status,'STALE');
+        assert.deepEqual(coordinator.projection('fixture-pub'),[]);
+        const finalRead=await coordinator.observe('fixture-pub','fresh-reader');
+        const before=coordinator.meter();
+        coordinator.loseACK('scheduledCatalogAttempts');
+        coordinator.interruptProjection();
+        await coordinator.measured('catalog-acceptance',()=>coordinator.accept('fixture-pub',finalRead.observationId,'FIXTURE_PROJECTION_INTERRUPTED'));
+        assert.deepEqual(coordinator.projection('fixture-pub'),[]);
+        await coordinator.restart();
+        const recovered=await coordinator.measured('restart-recovery',()=>coordinator.closeout('fixture-pub'));
+        assert.equal(recovered.status,'CREDIT');
+        assert.equal(recovered.decisionId,decision.pointer.decisionId);
+        assert.deepEqual(await coordinator.measured('duplicate-credit-replay',
+          ()=>coordinator.accept('fixture-pub',finalRead.observationId)),recovered);
+        const [projection]=coordinator.projection('fixture-pub');
+        assert.equal(projection.accepted_at,recovered.acceptedAt);
+        assert.equal(projection.classification,'CREDIT');
+        assert.equal(projection.receipt_digest,recovered.proofDigest);
+        assert.equal(coordinator.projection('fixture-pub').length,1);
+        const after=coordinator.meter();
+        console.info(JSON.stringify({event:'p425_durable_credit',decisionId:recovered.decisionId,acceptedAt:recovered.acceptedAt,
+          revision:recovered.revision,cost:Object.fromEntries(Object.keys(after).map(key=>[key,after[key]-before[key]]))}));
+      }
       const repaired=await scheduledOptions.projectSharedContent({target:{...target,material_id:materialId},
         readback:result.readback,scheduledDecisionId:decision.pointer.decisionId});
       assert.equal(repaired.releaseId,head.data().releaseId);
@@ -253,7 +351,7 @@ for(const lane of ['manual','scheduled'])test(lane+' CodePilot publisher uses re
       await assert.rejects(resolveVocabularyAudio(db,auth,selection,{loadArtifact:store.read,signRead}),/CONTENT_NOT_CURRENT/);
       assert.equal(signatures,2);
       assert.deepEqual((await searchVocabulary(db,auth,{word:'today',scope:'private'})).matches,[]);
-      if(process.env.ELP_RUN_V3_DIRECT_INBOX!=='1'){
+      if(!coordinator&&process.env.ELP_RUN_V3_DIRECT_INBOX!=='1'){
         // Retain the original Catalog version and cause a normal concurrent
         // Catalog update through the Firestore source trigger.
         const title=db.doc(root+'libraryChanges/materialTitle_'+materialId);
@@ -280,6 +378,7 @@ for(const lane of ['manual','scheduled'])test(lane+' CodePilot publisher uses re
       }
     }
   }finally{
+    if(coordinator)await coordinator.stop();
     await db.terminate();
     if(readerEnvironment)await readerEnvironment.cleanup();
     if(app)await require('firebase-admin/app').deleteApp(app);
