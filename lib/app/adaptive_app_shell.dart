@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -32,10 +33,11 @@ final class AdaptiveAppShell extends ConsumerWidget {
     return _ShellBody(
       key: ValueKey((scope.ownerId, scope.cloudUid)),
       initialIndex: signedIn ? 1 : 0,
-      pages: [
+      pages: (openSettings) => [
         library,
         CloudMaterialFeedPage(
           scope: scope,
+          onSignIn: kIsWeb && !signedIn ? openSettings : null,
           openPlayer: openCloudMaterialPlayer,
         ),
         const WordBankPage(),
@@ -52,7 +54,7 @@ class _ShellBody extends StatefulWidget {
     required this.pages,
   });
   final int initialIndex;
-  final List<Widget> pages;
+  final List<Widget> Function(VoidCallback openSettings) pages;
 
   @override
   State<_ShellBody> createState() => _ShellBodyState();
@@ -81,6 +83,7 @@ class _ShellBodyState extends State<_ShellBody> {
   @override
   Widget build(BuildContext context) {
     final colors = EditorialColors.of(context);
+    final pages = widget.pages(() => _select(3));
     return LayoutBuilder(
       builder: (context, constraints) {
         final compact = constraints.maxWidth < EditorialSize.compact;
@@ -135,13 +138,13 @@ class _ShellBodyState extends State<_ShellBody> {
                 child: IndexedStack(
                   index: _selected,
                   children: [
-                    for (var i = 0; i < widget.pages.length; i++)
+                    for (var i = 0; i < pages.length; i++)
                       TickerMode(
                         enabled: i == _selected,
                         child: ExcludeFocus(
                           excluding: i != _selected,
                           child: _visited.contains(i)
-                              ? _DestinationScrollScope(child: widget.pages[i])
+                              ? _DestinationScrollScope(child: pages[i])
                               : const SizedBox.shrink(),
                         ),
                       ),
