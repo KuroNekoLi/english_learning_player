@@ -64,6 +64,10 @@ function applyCatalogMutation(snapshot, mutation, sequence) {
         const value = entity[key] ?? previous?.[key];
         if (typeof value === 'string' && value.length > 0) item[key] = value;
       }
+      const storagePath = entity.storagePath ?? previous?.storagePath;
+      if (typeof storagePath === 'string' && storagePath.length > 0) {
+        item.storagePath = storagePath;
+      }
       if (index < 0) next.materials.push(item);
       else next.materials[index] = item;
       removeTombstone(next, 'materials', id);

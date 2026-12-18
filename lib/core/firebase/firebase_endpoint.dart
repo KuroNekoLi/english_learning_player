@@ -136,6 +136,22 @@ final class FirebaseEndpoint {
     ], null);
   }
 
+  Uri get materialTextFunction {
+    final region = progressRegion ?? 'us-central1';
+    return _uri('$region-$project.cloudfunctions.net', _functionsEmulatorPort, [
+      if (isEmulator) ...[project, region],
+      'readMaterialText',
+    ], null);
+  }
+
+  Uri get bootstrapSyncV3Function {
+    final region = progressRegion ?? 'us-central1';
+    return _uri('$region-$project.cloudfunctions.net', _functionsEmulatorPort, [
+      if (isEmulator) ...[project, region],
+      'bootstrapUserSyncV3',
+    ], null);
+  }
+
   Uri firestore(List<String> path, [Map<String, String>? query]) => _uri(
     'firestore.googleapis.com',
     _firestoreEmulatorPort,

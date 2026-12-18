@@ -30,7 +30,8 @@ int _partition(String scope, String id, int count) {
   return ((b[0] * 16777216 + b[1] * 65536 + b[2] * 256 + b[3]) % count);
 }
 
-final class FirebaseSyncV3Transport implements SyncV3Transport {
+final class FirebaseSyncV3Transport
+    implements SyncV3Transport, DualScopeSyncV3Transport {
   const FirebaseSyncV3Transport({
     required this.documents,
     required this.uid,
@@ -39,8 +40,10 @@ final class FirebaseSyncV3Transport implements SyncV3Transport {
   final FirebaseDocuments documents;
   final String uid;
   final Future<void> Function() checkConsent;
-  List<String> get _root => ['users', uid, 'syncV3'];
-  List<String> _path(SyncV3Domain d) => [..._root, '${d.name}State'];
+  List<String> _root(SyncV3Domain d) => d.isPlatform
+      ? const ['platformCatalog', 'v1', 'syncV3']
+      : ['users', uid, 'syncV3'];
+  List<String> _path(SyncV3Domain d) => [..._root(d), '${d.wireName}State'];
   Future<void> _guard() async {
     if (documents.session.cloudUid != uid || documents.session.uid == null) {
       throw const SyncFailure(
@@ -51,10 +54,20 @@ final class FirebaseSyncV3Transport implements SyncV3Transport {
     await checkConsent();
   }
 
-  Future<Map<String, Object?>> _read(List<String> path) async {
+  Future<Map<String, Object?>?> _readNullable(
+    SyncV3Domain d,
+    List<String> path,
+  ) async {
     await _guard();
-    final v = await documents.readStructuredDocument(uid, path);
+    final v = d.isPlatform
+        ? await documents.readPlatformStructuredDocument(path)
+        : await documents.readStructuredDocument(uid, path);
     await _guard();
+    return v;
+  }
+
+  Future<Map<String, Object?>> _read(SyncV3Domain d, List<String> path) async {
+    final v = await _readNullable(d, path);
     if (v == null) {
       gapV3();
     }
@@ -63,26 +76,84 @@ final class FirebaseSyncV3Transport implements SyncV3Transport {
 
   @override
   Future<void> requireActive() async {
-    final m = await _read([..._root, 'manifest']);
+    await requirePlatformActive();
+    await requirePersonalActive();
+  }
+
+  @override
+  Future<void> requirePlatformActive() async {
+    final m = await _readNullable(
+      SyncV3Domain.platformCatalog,
+      const ['platformCatalog', 'v1', 'syncV3', 'manifest'],
+    );
+    if (m == null || m['protocolVersion'] != 3 || m['status'] != 'ACTIVE') {
+      throw const SyncFailure(
+        SyncFailureKind.transient,
+        'platform_catalog_not_ready',
+      );
+    }
+  }
+
+  @override
+  Future<void> requirePersonalActive() async {
+    final path = ['users', uid, 'syncV3', 'manifest'];
+    var m = await _readNullable(SyncV3Domain.catalog, path);
+    if (m == null && !documents.session.isReadOnly) {
+      try {
+        await documents.bootstrapUserSyncV3();
+        m = await _readNullable(SyncV3Domain.catalog, path);
+      } on SyncFailure catch (error) {
+        if (error.kind == SyncFailureKind.unauthenticated ||
+            error.kind == SyncFailureKind.permissionDenied) {
+          rethrow;
+        }
+        throw const SyncFailure(
+          SyncFailureKind.transient,
+          'personal_sync_bootstrap_failed',
+        );
+      }
+    }
+    if (m == null) {
+      throw const SyncFailure(
+        SyncFailureKind.transient,
+        'personal_sync_not_initialized',
+      );
+    }
     if (m['protocolVersion'] != 3 || m['status'] != 'ACTIVE') {
       throw const SyncFailure(SyncFailureKind.transient, 'sync_v3_not_active');
     }
   }
 
   @override
-  Future<SyncV3State> state(SyncV3Domain domain) async =>
-      SyncV3State.fromDocument(domain, await _read(_path(domain)));
+  Future<SyncV3State> state(SyncV3Domain domain) async {
+    final doc = await _readNullable(domain, _path(domain));
+    if (doc == null) {
+      throw SyncFailure(
+        SyncFailureKind.transient,
+        domain.isPlatform
+            ? 'platform_catalog_not_ready'
+            : 'personal_sync_not_initialized',
+      );
+    }
+    return SyncV3State.fromDocument(domain, doc);
+  }
+
   @override
   Future<SyncV3Baseline> baseline(SyncV3State s) async {
     if (!s.ready) {
       gapV3();
     }
     switch (s.domain) {
+      case SyncV3Domain.platformCatalog:
       case SyncV3Domain.catalog:
         return _catalog(s);
       case SyncV3Domain.progress:
         final p = SparseProgressSnapshot.fromDocument(
-          await _read([..._path(s.domain), 'snapshots', 'g${s.generation}']),
+          await _read(s.domain, [
+            ..._path(s.domain),
+            'snapshots',
+            'g${s.generation}',
+          ]),
         );
         if (p.epoch != s.generation ||
             p.revision != s.revision ||
@@ -114,7 +185,7 @@ final class FirebaseSyncV3Transport implements SyncV3Transport {
     for (var start = 0; start < count; start += 4) {
       final docs = await Future.wait([
         for (var i = start; i < math.min(start + 4, count); i++)
-          _read([
+          _read(s.domain, [
             ..._path(s.domain),
             'snapshots',
             'g${s.generation}-p${i.toString().padLeft(2, '0')}',
@@ -201,7 +272,7 @@ final class FirebaseSyncV3Transport implements SyncV3Transport {
     final id = s.baselineId!,
         revision = s.baselineRevision!,
         path = [..._path(s.domain), 'baselines', id];
-    final m = await _read(path),
+    final m = await _read(s.domain, path),
         count = m['chunkCount'],
         entryCount = m['entryCount'];
     if (m['schemaVersion'] != 1 ||
@@ -224,7 +295,11 @@ final class FirebaseSyncV3Transport implements SyncV3Transport {
     for (var start = 0; start < count; start += 4) {
       final docs = await Future.wait([
         for (var i = start; i < math.min(start + 4, count); i++)
-          _read([...path, 'chunks', '$id-${i.toString().padLeft(6, '0')}']),
+          _read(s.domain, [
+            ...path,
+            'chunks',
+            '$id-${i.toString().padLeft(6, '0')}',
+          ]),
       ]);
       for (var j = 0; j < docs.length; j++) {
         final c = docs[j], raw = c['entries'];

@@ -139,6 +139,7 @@ final class AccountSnapshot {
         'sha256',
         'byteLength',
         'mediaType',
+        'storagePath',
         'revision',
         'folderIds',
         'libraryFields',
@@ -151,6 +152,7 @@ final class AccountSnapshot {
       final hash = material['sha256'];
       final length = material['byteLength'];
       final mime = material['mediaType'];
+      final storagePath = material['storagePath'];
       final revision = material['revision'];
       final source = material['sourceFileName'];
       for (final key in const [
@@ -180,6 +182,10 @@ final class AccountSnapshot {
           length <= 0 ||
           mime is! String ||
           !const {'audio/mpeg', 'audio/mp4', 'video/webm'}.contains(mime) ||
+          (storagePath != null &&
+              (storagePath is! String ||
+                  storagePath.isEmpty ||
+                  utf8.encode(storagePath).length > 1024)) ||
           revision is! int ||
           revision < 0 ||
           (source != null &&

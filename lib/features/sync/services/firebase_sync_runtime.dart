@@ -111,8 +111,11 @@ final class FirebaseSyncRuntime {
     try {
       await joinSyncPass(_subtitlePasses, id, () async {
         try {
+          final isPlatform =
+              (await repository.readCloudMaterial(id))?.isPlatform ?? false;
           await subtitles.download(
             id,
+            isPlatform: isPlatform,
             onDownload: () {
               _downloadingSubtitleIds.add(id);
               for (final observer in List.of(
@@ -153,7 +156,7 @@ final class FirebaseSyncRuntime {
   /// Local catalog manifests are the revision authority for playback
   /// hydration. Missing or unverified evidence falls back to the cloud.
   Future<bool> _hasVerifiedPlaybackSidecar(String id, String scope) async {
-    final before = await _catalogCursor();
+    final before = await _catalogCursorFor(id);
     if (before == null) return false;
     final manifests = await repository.playbackManifests(id, scope);
     if (manifests.isEmpty) return false;
@@ -205,13 +208,18 @@ final class FirebaseSyncRuntime {
       final bytes = await service.repository.exportRevision(id, documentId);
       if (bytes == null || !matchesBytes(bytes, manifest)) return false;
     }
-    final after = await _catalogCursor();
+    final after = await _catalogCursorFor(id);
     return after == before && await _canPrepare(id);
   }
 
-  Future<SyncV3Cursor?> _catalogCursor() async {
+  Future<SyncV3Cursor?> _catalogCursorFor(String id) async {
     if (syncV3Coordinator case final v3?) {
-      return v3.store.read(SyncV3Domain.catalog);
+      final item = await repository.readCloudMaterial(id);
+      return v3.store.read(
+        item?.isPlatform == true
+            ? SyncV3Domain.platformCatalog
+            : SyncV3Domain.catalog,
+      );
     }
     final v2 = await syncV2Store?.read();
     return v2 == null
@@ -279,7 +287,9 @@ final class FirebaseSyncRuntime {
     final service = learning;
     if (service == null) return true;
     try {
-      final report = await service.download(materialId);
+      final isPlatform =
+          (await repository.readCloudMaterial(materialId))?.isPlatform ?? false;
+      final report = await service.download(materialId, isPlatform: isPlatform);
       _learningPending += report.pending;
       _learningInvalid += report.invalid;
       return true;
@@ -319,9 +329,10 @@ final class FirebaseSyncRuntime {
 
   Set<SyncV3Domain> _v3Domains(String trigger) {
     if (const {'manual_retrieval', 'feed_visible'}.contains(trigger)) {
-      return {SyncV3Domain.catalog};
+      return {SyncV3Domain.platformCatalog, SyncV3Domain.catalog};
     }
     return {
+      SyncV3Domain.platformCatalog,
       SyncV3Domain.catalog,
       SyncV3Domain.progress,
       if (!lazyWordBankPull || trigger == 'manual') SyncV3Domain.wordBank,

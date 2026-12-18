@@ -32,6 +32,7 @@ final class LearningMaterial {
     this.subtitleTracks = const [],
     this.cloudSubtitleLanguages = const [],
     this.hasCloudLearning = false,
+    this.isPlatform = false,
   });
 
   final String id;
@@ -57,6 +58,7 @@ final class LearningMaterial {
   /// Cloud manifests are availability evidence, not downloaded content.
   final List<String> cloudSubtitleLanguages;
   final bool hasCloudLearning;
+  final bool isPlatform;
 }
 
 /// Lightweight track metadata for library rows; cue bodies remain in the

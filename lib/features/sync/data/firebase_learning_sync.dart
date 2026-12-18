@@ -45,19 +45,31 @@ final class FirebaseLearningSync {
   static final _hash = RegExp(r'^[a-f0-9]{64}$');
   static final _segment = RegExp(r'^[A-Za-z0-9_-]{1,128}$');
 
-  List<String> _collection(String materialId) => [
-    'users',
-    uid,
-    'materials',
-    materialId,
-    'learningDocuments',
-  ];
+  List<String> _collection(String materialId, {bool isPlatform = false}) =>
+      isPlatform
+      ? ['platformCatalog', 'v1', 'materials', materialId, 'learningDocuments']
+      : ['users', uid, 'materials', materialId, 'learningDocuments'];
   String _path(String materialId, String objectId) =>
       'users/$uid/learning/$materialId/$objectId';
   bool _validPath(String materialId, String digest, Object? path) =>
       path == _path(materialId, digest) || path == _path(materialId, 'current');
-  List<String> _current(String materialId) => [
-    ..._collection(materialId),
+  bool _validPlatformPath(String materialId, String digest, Object? path) {
+    if (path is! String) return false;
+    if (path == 'platform/learning/$materialId/$digest' ||
+        path == 'platform/learning/$materialId/current') {
+      return true;
+    }
+    final parts = path.split('/');
+    return parts.length == 5 &&
+        parts[0] == 'users' &&
+        _segment.hasMatch(parts[1]) &&
+        parts[2] == 'learning' &&
+        parts[3] == materialId &&
+        (parts[4] == digest || parts[4] == 'current');
+  }
+
+  List<String> _current(String materialId, {bool isPlatform = false}) => [
+    ..._collection(materialId, isPlatform: isPlatform),
     'current',
   ];
 
@@ -274,15 +286,20 @@ final class FirebaseLearningSync {
   /// Only current is authoritative; previously stored hash-path manifests are
   /// retained remotely but cannot resurrect deleted or superseded content.
   Future<({int cached, int pending, int invalid})> download(
-    String materialId,
-  ) => _serial(materialId, () => _download(materialId));
+    String materialId, {
+    bool isPlatform = false,
+  }) => _serial(materialId, () => _download(materialId, isPlatform: isPlatform));
 
   Future<({int cached, int pending, int invalid})> _download(
-    String materialId,
-  ) async {
+    String materialId, {
+    bool isPlatform = false,
+  }) async {
     await _check();
     if (!_segment.hasMatch(materialId)) _invalid();
-    final manifest = await documents.readDocument(uid, _current(materialId));
+    final currentPath = _current(materialId, isPlatform: isPlatform);
+    final manifest = isPlatform
+        ? await documents.readPlatformDocument(currentPath)
+        : await documents.readDocument(uid, currentPath);
     if (manifest == null) {
       await repository.observeCloudCurrentMissing(
         materialId,
@@ -293,9 +310,21 @@ final class FirebaseLearningSync {
     final id = manifest['documentId'],
         digest = manifest['sha256'],
         size = manifest['byteLength'];
-    if (manifest.length != 7 ||
+    final expectedOwner = isPlatform ? 'platform' : uid;
+    final allowedKeys = const {
+      'schemaVersion',
+      'ownerId',
+      'materialId',
+      'documentId',
+      'sha256',
+      'byteLength',
+      'storagePath',
+      'scheduledDecisionId',
+      'scheduledBinding',
+    };
+    if (manifest.keys.any((k) => !allowedKeys.contains(k)) ||
         manifest['schemaVersion'] != 1 ||
-        manifest['ownerId'] != uid ||
+        manifest['ownerId'] != expectedOwner ||
         manifest['materialId'] != materialId ||
         id is! String ||
         !_hash.hasMatch(id) ||
@@ -304,7 +333,9 @@ final class FirebaseLearningSync {
         size is! int ||
         size <= 0 ||
         size > maxLearningBytes ||
-        !_validPath(materialId, digest, manifest['storagePath'])) {
+        !(isPlatform
+            ? _validPlatformPath(materialId, digest, manifest['storagePath'])
+            : _validPath(materialId, digest, manifest['storagePath']))) {
       return (cached: 0, pending: 0, invalid: 1);
     }
     List<int>? verified;
@@ -321,13 +352,17 @@ final class FirebaseLearningSync {
           ? local!
           : matches(saved)
           ? saved!
+          : isPlatform
+          ? await _verifiedPlatformRead(materialId, digest, size)
           : await _verifiedRead(
               manifest['storagePath'] as String,
               digest,
               size,
             );
       await _check();
-      final latest = await documents.readDocument(uid, _current(materialId));
+      final latest = isPlatform
+          ? await documents.readPlatformDocument(currentPath)
+          : await documents.readDocument(uid, currentPath);
       if (latest == null || !_same(latest, manifest)) _conflict();
       // Verify raw Storage identity before converting legacy presentation bytes.
       // The repository still enforces canonical identity and subtitle anchors.
@@ -382,10 +417,29 @@ final class FirebaseLearningSync {
       if (e.kind != SyncFailureKind.invalidData) rethrow;
       // Storage and Firestore are not a distributed transaction. Recheck the
       // manifest; a racing write must be retried rather than activated.
-      final latest = await documents.readDocument(uid, _current(materialId));
+      final latest = isPlatform
+          ? await documents.readPlatformDocument(currentPath)
+          : await documents.readDocument(uid, currentPath);
       if (latest == null || !_same(latest, manifest)) _conflict();
       return (cached: 0, pending: 0, invalid: 1);
     }
+  }
+
+  Future<Uint8List> _verifiedPlatformRead(
+    String materialId,
+    String digest,
+    int size,
+  ) async {
+    final bytes = await documents.readMaterialText(
+      kind: 'learning',
+      materialId: materialId,
+      sha256: digest,
+      scope: 'platform',
+    );
+    if (bytes.length != size || sha256.convert(bytes).toString() != digest) {
+      _conflict();
+    }
+    return bytes;
   }
 
   Future<Uint8List> _verifiedRead(String path, String digest, int size) async {

@@ -49,10 +49,13 @@ final class LibraryFolderViewModel extends AsyncNotifier<List<LibraryFolder>> {
   Future<void> create(String title) =>
       _write((repository) => repository.createFolder(title));
 
-  Future<void> add(String folderId, LearningMaterial material) => _write(
-    (repository) => repository.addMaterial(folderId, material.id),
-    expectedOwner: material.ownerId,
-  );
+  Future<void> add(String folderId, LearningMaterial material) {
+    if (material.isPlatform) return Future.value();
+    return _write(
+      (repository) => repository.addMaterial(folderId, material.id),
+      expectedOwner: material.ownerId,
+    );
+  }
 
   Future<void> renameFolder(String id, String title) =>
       _write((repository) => repository.renameFolder(id, title));
@@ -63,39 +66,50 @@ final class LibraryFolderViewModel extends AsyncNotifier<List<LibraryFolder>> {
   Future<void> deleteFolder(String id) =>
       _write((repository) => repository.deleteFolder(id));
 
-  Future<void> renameMaterial(LearningMaterial item, String title) => _write(
-    (repository) => repository.renameMaterial(item.id, title),
-    expectedOwner: item.ownerId,
-  );
+  Future<void> renameMaterial(LearningMaterial item, String title) {
+    if (item.isPlatform) return Future.value();
+    return _write(
+      (repository) => repository.renameMaterial(item.id, title),
+      expectedOwner: item.ownerId,
+    );
+  }
 
   Future<void> moveMaterial(
     LearningMaterial item,
     String? destination, {
     String? sourceFolderId,
-  }) => _write(
-    (repository) => repository.moveMaterial(
-      item.id,
-      destination,
-      sourceFolderId: sourceFolderId,
-    ),
-    expectedOwner: item.ownerId,
-  );
+  }) {
+    if (item.isPlatform) return Future.value();
+    return _write(
+      (repository) => repository.moveMaterial(
+        item.id,
+        destination,
+        sourceFolderId: sourceFolderId,
+      ),
+      expectedOwner: item.ownerId,
+    );
+  }
 
-  Future<void> deleteMaterial(LearningMaterial item) => _write(
-    (repository) => repository.deleteMaterial(item.id),
-    expectedOwner: item.ownerId,
-  );
+  Future<void> deleteMaterial(LearningMaterial item) {
+    if (item.isPlatform) return Future.value();
+    return _write(
+      (repository) => repository.deleteMaterial(item.id),
+      expectedOwner: item.ownerId,
+    );
+  }
 
   Future<void> deleteMaterials(List<LearningMaterial> items) async {
     final scope = ref.read(accountScopeProvider);
-    if (items.isEmpty ||
+    final privateItems = items.where((item) => !item.isPlatform).toList();
+    if (privateItems.isEmpty ||
         scope.ownerId != scope.cloudUid ||
-        items.any((item) => item.ownerId != scope.ownerId)) {
+        privateItems.any((item) => item.ownerId != scope.ownerId)) {
       return;
     }
     await _write(
-      (repository) =>
-          repository.deleteMaterials({for (final item in items) item.id}),
+      (repository) => repository.deleteMaterials({
+        for (final item in privateItems) item.id,
+      }),
       expectedOwner: scope.ownerId,
     );
   }

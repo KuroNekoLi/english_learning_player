@@ -21,9 +21,9 @@ final class SqliteLibraryChanges {
     final rows = await db
         .customSelect(
           'SELECT * FROM library_changes WHERE owner_id = ? '
-          '${pendingOnly ? 'AND pending = 1 ' : ''}'
+          "${pendingOnly ? "AND catalog_scope = 'private' AND pending = 1 " : ''}"
           "${materialDisplayOnly ? "AND field IN ('materialTitle', 'materialDeleted') " : ''}"
-          'ORDER BY revision, op_id '
+          "ORDER BY CASE WHEN catalog_scope = 'platform' THEN 0 ELSE 1 END, revision, op_id "
           '${limit == null ? '' : 'LIMIT ?'}',
           variables: [
             Variable.withString(owner),
@@ -80,9 +80,9 @@ final class SqliteLibraryChanges {
   Future<int> _save(LibraryChange change, {required bool pending}) =>
       db.customUpdate(
         '''
-        INSERT INTO library_changes (owner_id, field, entity_id, value, revision, op_id, pending)
-        VALUES (?, ?, ?, ?, ?, ?, ?)
-        ON CONFLICT (owner_id, field, entity_id) DO UPDATE SET
+        INSERT INTO library_changes (owner_id, catalog_scope, field, entity_id, value, revision, op_id, pending)
+        VALUES (?, 'private', ?, ?, ?, ?, ?, ?)
+        ON CONFLICT (owner_id, catalog_scope, field, entity_id) DO UPDATE SET
           value = excluded.value, revision = excluded.revision, op_id = excluded.op_id,
           pending = excluded.pending
         WHERE excluded.revision > library_changes.revision OR
@@ -100,7 +100,7 @@ final class SqliteLibraryChanges {
       );
 
   Future<void> acknowledge(LibraryChange change) => db.customStatement(
-    'UPDATE library_changes SET pending = 0 WHERE owner_id = ? AND field = ? AND entity_id = ? AND op_id = ?',
+    "UPDATE library_changes SET pending = 0 WHERE owner_id = ? AND catalog_scope = 'private' AND field = ? AND entity_id = ? AND op_id = ?",
     [owner, change.field.name, change.id, change.opId],
   );
 

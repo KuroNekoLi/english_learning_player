@@ -30,6 +30,19 @@ abstract interface class CloudMaterialVersionReader {
   Future<bool> isCurrentAudio(String uid, CloudMaterialMetadata metadata);
 }
 
+abstract interface class PlatformMaterialDownloadTransport {
+  Stream<List<int>> readPlatformAudio(
+    String uid,
+    CloudMaterialMetadata metadata,
+  );
+
+  Future<BackgroundDownloadRequest> platformBackgroundDownloadRequest({
+    required String uid,
+    required CloudMaterialMetadata metadata,
+    required String extension,
+  });
+}
+
 final class CloudMaterialDownloadService {
   const CloudMaterialDownloadService({
     required this._scope,
@@ -81,14 +94,21 @@ final class CloudMaterialDownloadService {
       'video/webm' => 'webm',
       _ => throw const SyncFailure(SyncFailureKind.invalidData, 'invalid_mime'),
     };
+    final validPath = metadata.isPlatform
+        ? CloudMaterialMetadata.isValidPlatformStoragePath(
+            metadata.storagePath,
+            metadata.assetId,
+            metadata.sha256,
+          )
+        : metadata.storagePath ==
+            'users/$uid/assets/${metadata.assetId}/${metadata.sha256}';
     if (!_segment(uid) ||
         !_segment(metadata.materialId) ||
         !_segment(metadata.assetId) ||
         metadata.byteLength <= 0 ||
         metadata.byteLength > maxMediaAssetBytes ||
         !RegExp(r'^[a-f0-9]{64}$').hasMatch(metadata.sha256) ||
-        metadata.storagePath !=
-            'users/$uid/assets/${metadata.assetId}/${metadata.sha256}') {
+        !validPath) {
       throw const SyncFailure(SyncFailureKind.invalidData, 'invalid_metadata');
     }
     await _checkAccess();
@@ -102,7 +122,24 @@ final class CloudMaterialDownloadService {
     try {
       final transport = _transport;
       final port = backgroundDownloads;
-      if (port != null &&
+      if (port != null && metadata.isPlatform && transport is PlatformMaterialDownloadTransport) {
+        final platformTransport =
+            transport as PlatformMaterialDownloadTransport;
+        final request = await platformTransport.platformBackgroundDownloadRequest(
+          uid: _ownerUid,
+          metadata: metadata,
+          extension: extension,
+        );
+        await _checkAccess();
+        backgroundFile = await port.download(
+          request,
+          onProgress: (progress) => onProgress?.call(
+            (progress * metadata.byteLength).round(),
+            metadata.byteLength,
+          ),
+        );
+      } else if (port != null &&
+          !metadata.isPlatform &&
           transport is BackgroundCloudMaterialDownloadTransport) {
         final backgroundTransport =
             transport as BackgroundCloudMaterialDownloadTransport;
@@ -188,11 +225,19 @@ final class CloudMaterialDownloadService {
   Stream<List<int>> _boundedRead(
     CloudMaterialMetadata metadata,
     void Function(int bytesDownloaded, int totalBytes)? onProgress,
-  ) => _boundedReadStream(
-    metadata,
-    _transport.readAudio(uid: _ownerUid, storagePath: metadata.storagePath),
-    onProgress,
-  );
+  ) {
+    final source =
+        metadata.isPlatform && _transport is PlatformMaterialDownloadTransport
+        ? (_transport as PlatformMaterialDownloadTransport).readPlatformAudio(
+            _ownerUid,
+            metadata,
+          )
+        : _transport.readAudio(
+            uid: _ownerUid,
+            storagePath: metadata.storagePath,
+          );
+    return _boundedReadStream(metadata, source, onProgress);
+  }
 
   Stream<List<int>> _boundedReadStream(
     CloudMaterialMetadata metadata,

@@ -118,6 +118,21 @@ service firebase.storage {
       allow delete: if objectId == 'current' && canWriteLearning();
     }
 
+    // Shared platform cloud catalog media/subtitles/learning artifacts:
+    // read-only for any authenticated user; writes are server-only.
+    match /platform/assets/{assetId}/{sha256} {
+      allow read: if request.auth != null;
+      allow write: if false;
+    }
+    match /platform/subtitles/{materialId}/{sha256} {
+      allow read: if request.auth != null;
+      allow write: if false;
+    }
+    match /platform/learning/{materialId}/{objectId} {
+      allow read: if request.auth != null;
+      allow write: if false;
+    }
+
     match /{allPaths=**} {
       allow read, write: if false;
     }

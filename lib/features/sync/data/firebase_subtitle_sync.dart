@@ -32,16 +32,29 @@ final class FirebaseSubtitleSync {
   final CloudSubtitleCacheRepository repository;
   final SyncConsentProvider consent;
 
-  List<String> _collection(String materialId) => [
-    'users',
-    uid,
-    'materials',
-    materialId,
-    'subtitleTracks',
-  ];
+  List<String> _collection(String materialId, {bool isPlatform = false}) =>
+      isPlatform
+      ? ['platformCatalog', 'v1', 'materials', materialId, 'subtitleTracks']
+      : ['users', uid, 'materials', materialId, 'subtitleTracks'];
 
   String _object(String materialId, String digest) =>
       'users/$uid/subtitles/$materialId/$digest';
+
+  bool _isValidPlatformSubtitlePath(
+    String materialId,
+    String digest,
+    Object? path,
+  ) {
+    if (path is! String) return false;
+    if (path == 'platform/subtitles/$materialId/$digest') return true;
+    final parts = path.split('/');
+    return parts.length == 5 &&
+        parts[0] == 'users' &&
+        RegExp(r'^[A-Za-z0-9_-]{1,128}$').hasMatch(parts[1]) &&
+        parts[2] == 'subtitles' &&
+        parts[3] == materialId &&
+        parts[4] == digest;
+  }
 
   Future<void> publish(String materialId) async {
     await _checkConsent();
@@ -222,16 +235,23 @@ final class FirebaseSubtitleSync {
   Future<void> download(
     String materialId, {
     void Function()? onDownload,
+    bool isPlatform = false,
   }) async {
     await _checkConsent();
-    final manifests = await documents.listDocuments(
-      uid,
-      _collection(materialId),
-    );
+    final manifests = isPlatform
+        ? await documents.listPlatformDocuments(
+            _collection(materialId, isPlatform: true),
+          )
+        : await documents.listDocuments(uid, _collection(materialId));
     final tracks = await repository.listSubtitleTracks(materialId);
     final objectsByDigest = <String, Uint8List>{};
     for (final manifest in manifests) {
-      final source = _source(materialId, manifest, manifests);
+      final source = _source(
+        materialId,
+        manifest,
+        manifests,
+        isPlatform: isPlatform,
+      );
       final cached = tracks.where((track) => track.id == source.id).firstOrNull;
       if (cached != null) {
         final languageKey = source.language.split('-').first;
@@ -241,7 +261,12 @@ final class FirebaseSubtitleSync {
               track.isDownloadedReplica &&
               track.languageTag.toLowerCase().split('-').first == languageKey,
         );
-        if (hasObsoleteReplica && await _isCurrentTrack(materialId, manifest)) {
+        if (hasObsoleteReplica &&
+            await _isCurrentTrack(
+              materialId,
+              manifest,
+              isPlatform: isPlatform,
+            )) {
           await repository.saveDownloadedSubtitleTrack(cached);
         }
         continue;
@@ -259,14 +284,26 @@ final class FirebaseSubtitleSync {
       }
       final bytes = objectsByDigest[source.digest] ??= await (() async {
         onDownload?.call();
-        return _verifiedRead(
-          _object(materialId, source.digest),
-          source.digest,
-          source.size,
-        );
+        return isPlatform
+            ? _verifiedPlatformRead(
+                materialId,
+                source.digest,
+                source.size,
+              )
+            : _verifiedRead(
+                _object(materialId, source.digest),
+                source.digest,
+                source.size,
+              );
       })();
       final track = await _readTrack(materialId, source, bytes: bytes);
-      if (!await _isCurrentTrack(materialId, manifest)) continue;
+      if (!await _isCurrentTrack(
+        materialId,
+        manifest,
+        isPlatform: isPlatform,
+      )) {
+        continue;
+      }
       await repository.saveDownloadedSubtitleTrack(track);
     }
   }
@@ -331,8 +368,9 @@ final class FirebaseSubtitleSync {
   _Source _source(
     String materialId,
     Map<String, Object> manifest,
-    List<Map<String, Object>> manifests,
-  ) {
+    List<Map<String, Object>> manifests, {
+    bool isPlatform = false,
+  }) {
     final rawLanguage = manifest['languageTag'];
     final language = rawLanguage is String ? rawLanguage.toLowerCase() : null;
     final digest = manifest['sha256'];
@@ -340,14 +378,23 @@ final class FirebaseSubtitleSync {
     final revision = manifest['revision'];
     final offsetMs = manifest['offsetMs'];
     final projection = manifest['cueProjection'];
+    final expectedOwner = isPlatform ? 'platform' : uid;
+    final validStoragePath = digest is String &&
+        (isPlatform
+            ? _isValidPlatformSubtitlePath(
+                materialId,
+                digest,
+                manifest['storagePath'],
+              )
+            : manifest['storagePath'] == _object(materialId, digest));
     if (manifest['schemaVersion'] != 1 ||
-        manifest['ownerId'] != uid ||
+        manifest['ownerId'] != expectedOwner ||
         manifest['materialId'] != materialId ||
         language is! String ||
         !RegExp(r'^(en|zh)(?:-[a-z0-9]{2,8})*$').hasMatch(language) ||
         digest is! String ||
         !RegExp(r'^[a-f0-9]{64}$').hasMatch(digest) ||
-        manifest['storagePath'] != _object(materialId, digest) ||
+        !validStoragePath ||
         size is! int ||
         size <= 0 ||
         size > maxBytes ||
@@ -375,7 +422,7 @@ final class FirebaseSubtitleSync {
             ));
     final id = const Uuid().v5(
       Namespace.url.value,
-      'firebase-subtitle:$uid/$materialId/$language/$digest/$revision/$offsetMs'
+      'firebase-subtitle:$expectedOwner/$materialId/$language/$digest/$revision/$offsetMs'
       '${wantsProjection ? '/bilingual' : ''}',
     );
     return (
@@ -431,18 +478,39 @@ final class FirebaseSubtitleSync {
 
   Future<bool> _isCurrentTrack(
     String materialId,
-    Map<String, Object> manifest,
-  ) async {
+    Map<String, Object> manifest, {
+    bool isPlatform = false,
+  }) async {
     final language = (manifest['languageTag'] as String).toLowerCase();
     await _checkConsent();
-    final current = await documents.readDocument(uid, [
-      ..._collection(materialId),
+    final path = [
+      ..._collection(materialId, isPlatform: isPlatform),
       language.split('-').first,
-    ]);
+    ];
+    final current = isPlatform
+        ? await documents.readPlatformDocument(path)
+        : await documents.readDocument(uid, path);
     await _checkConsent();
     return current != null &&
         manifest.length == current.length &&
         manifest.entries.every((field) => current[field.key] == field.value);
+  }
+
+  Future<Uint8List> _verifiedPlatformRead(
+    String materialId,
+    String digest,
+    int size,
+  ) async {
+    final bytes = await documents.readMaterialText(
+      kind: 'subtitle',
+      materialId: materialId,
+      sha256: digest,
+      scope: 'platform',
+    );
+    if (bytes.length != size || sha256.convert(bytes).toString() != digest) {
+      _invalid();
+    }
+    return bytes;
   }
 
   Future<Uint8List> _verifiedRead(

@@ -175,14 +175,19 @@ final class SqliteMaterialRepository
           await _database.customStatement(
             '''
             INSERT INTO cloud_material_catalog
-              (owner_id, material_id, sha256, payload_json)
-            VALUES (?, ?, ?, ?)
+              (owner_id, material_id, sha256, payload_json, catalog_scope)
+            VALUES (?, ?, ?, ?, ?)
+            ON CONFLICT(owner_id, material_id) DO UPDATE SET
+              sha256 = excluded.sha256,
+              payload_json = excluded.payload_json,
+              catalog_scope = excluded.catalog_scope
             ''',
             [
               _scope.ownerId,
               item.materialId,
               item.sha256,
-              jsonEncode(item.toFirestoreDocument(_scope.cloudUid)),
+              jsonEncode(item.toLocalCatalogDocument(_scope.cloudUid)),
+              item.catalogScope,
             ],
           );
         }
@@ -208,6 +213,7 @@ final class SqliteMaterialRepository
     required AccountSnapshot snapshot,
     required int initializedAtMs,
     bool recordV2Cursor = true,
+    String catalogScope = 'private',
   }) => _database.transaction(() async {
     if (projectId.isEmpty || initializedAtMs <= 0) {
       throw ArgumentError('Invalid snapshot scope or timestamp.');
@@ -216,10 +222,12 @@ final class SqliteMaterialRepository
       initializedAtMs,
       isUtc: true,
     );
-    final catalog = snapshot.materials.map(_snapshotMaterial).toList();
+    final catalog = snapshot.materials
+        .map((m) => _snapshotMaterial(m, catalogScope: catalogScope))
+        .toList();
     await _database.customStatement(
-      'DELETE FROM cloud_material_catalog WHERE owner_id = ?',
-      [_scope.ownerId],
+      'DELETE FROM cloud_material_catalog WHERE owner_id = ? AND catalog_scope = ?',
+      [_scope.ownerId, catalogScope],
     );
     for (final item in catalog) {
       final assetId = await _ensureAsset(
@@ -268,25 +276,34 @@ final class SqliteMaterialRepository
       await _database.customStatement(
         '''
         INSERT INTO cloud_material_catalog
-          (owner_id, material_id, sha256, payload_json)
-        VALUES (?, ?, ?, ?)
+          (owner_id, material_id, sha256, payload_json, catalog_scope)
+        VALUES (?, ?, ?, ?, ?)
+        ON CONFLICT(owner_id, material_id) DO UPDATE SET
+          sha256 = excluded.sha256,
+          payload_json = excluded.payload_json,
+          catalog_scope = excluded.catalog_scope
         ''',
         [
           _scope.ownerId,
           item.materialId,
           item.sha256,
-          jsonEncode(item.toFirestoreDocument(_scope.cloudUid)),
+          jsonEncode(item.toLocalCatalogDocument(_scope.cloudUid)),
+          catalogScope,
         ],
       );
     }
 
     await _database.customStatement(
-      'DELETE FROM sync_v2_manifest_catalog WHERE owner_id = ?',
-      [_scope.ownerId],
+      'DELETE FROM sync_v2_manifest_catalog WHERE owner_id = ? AND catalog_scope = ?',
+      [_scope.ownerId, catalogScope],
     );
     await _database.customStatement(
-      'DELETE FROM sync_v2_tombstones WHERE owner_id = ?',
-      [_scope.ownerId],
+      'DELETE FROM sync_v2_tombstones WHERE owner_id = ? AND catalog_scope = ?',
+      [_scope.ownerId, catalogScope],
+    );
+    await _database.customStatement(
+      'DELETE FROM library_changes WHERE owner_id = ? AND catalog_scope = ? AND pending = 0',
+      [_scope.ownerId, catalogScope],
     );
     for (final folder in snapshot.folders) {
       final fields = folder['libraryFields'];
@@ -296,12 +313,14 @@ final class SqliteMaterialRepository
           id: folder['id'] as String,
           value: folder['name'] as String,
           version: fields['folderName'],
+          catalogScope: catalogScope,
         );
         await _mergeSnapshotLibraryField(
           field: 'folderParent',
           id: folder['id'] as String,
           value: (folder['parentId'] as String?) ?? '',
           version: fields['folderParent'],
+          catalogScope: catalogScope,
         );
       }
     }
@@ -314,21 +333,33 @@ final class SqliteMaterialRepository
           id: id,
           value: material['displayName'] as String,
           version: fields['materialTitle'],
+          catalogScope: catalogScope,
         );
         await _mergeSnapshotLibraryField(
           field: 'materialFolders',
           id: id,
           value: jsonEncode(material['folderIds']),
           version: fields['materialFolders'],
+          catalogScope: catalogScope,
         );
       }
       for (final track in material['subtitleTracks'] as List) {
         final language = (track as Map<String, Object?>)['languageTag'];
-        await _insertSnapshotManifest('subtitles', '$id:$language', track);
+        await _insertSnapshotManifest(
+          'subtitles',
+          '$id:$language',
+          track,
+          catalogScope: catalogScope,
+        );
       }
       final learning = material['learningManifest'];
       if (learning is Map<String, Object?>) {
-        await _insertSnapshotManifest('learning', id, learning);
+        await _insertSnapshotManifest(
+          'learning',
+          id,
+          learning,
+          catalogScope: catalogScope,
+        );
       }
     }
     for (final item in snapshot.standaloneSubtitles) {
@@ -336,16 +367,20 @@ final class SqliteMaterialRepository
         'standaloneSubtitles',
         item['id'] as String,
         item,
+        catalogScope: catalogScope,
       );
     }
     for (final tombstone in snapshot.tombstones) {
       await _database.customStatement(
         '''
-        INSERT INTO sync_v2_tombstones (owner_id, scope, entity_id, revision)
-        VALUES (?, ?, ?, ?)
+        INSERT INTO sync_v2_tombstones (owner_id, catalog_scope, scope, entity_id, revision)
+        VALUES (?, ?, ?, ?, ?)
+        ON CONFLICT(owner_id, catalog_scope, scope, entity_id) DO UPDATE SET
+          revision = excluded.revision
         ''',
         [
           _scope.ownerId,
+          catalogScope,
           tombstone['scope'],
           tombstone['id'],
           tombstone['revision'],
@@ -393,58 +428,77 @@ final class SqliteMaterialRepository
     required String projectId,
     required AccountSnapshot snapshot,
     required int nowMs,
+    String catalogScope = 'private',
   }) => _database.transaction(() async {
     await applyAccountSnapshot(
       projectId: projectId,
       snapshot: snapshot,
       initializedAtMs: nowMs,
       recordV2Cursor: false,
+      catalogScope: catalogScope,
     );
     for (final folder in snapshot.folders) {
-      await _clearV3Deletion('folders', folder['id'] as String);
+      await _clearV3Deletion(
+        'folders',
+        folder['id'] as String,
+        catalogScope: catalogScope,
+      );
     }
     for (final material in snapshot.materials) {
-      await _clearV3Deletion('materials', material['id'] as String);
+      await _clearV3Deletion(
+        'materials',
+        material['id'] as String,
+        catalogScope: catalogScope,
+      );
     }
     for (final t in snapshot.tombstones) {
       final scope = t['scope'] as String, id = t['id'] as String;
       if (scope == 'materials' || scope == 'folders') {
-        await _markV3Deletion(scope, id);
+        await _markV3Deletion(scope, id, catalogScope: catalogScope);
       }
     }
   });
 
-  Future<void> _clearV3Deletion(String scope, String id) =>
-      _database.customStatement(
-        'DELETE FROM library_changes WHERE owner_id=? AND field=? AND entity_id=? AND pending=0',
-        [
-          _scope.ownerId,
-          scope == 'folders' ? 'folderDeleted' : 'materialDeleted',
-          id,
-        ],
-      );
+  Future<void> _clearV3Deletion(
+    String scope,
+    String id, {
+    String catalogScope = 'private',
+  }) => _database.customStatement(
+    'DELETE FROM library_changes WHERE owner_id=? AND catalog_scope=? AND field=? AND entity_id=? AND pending=0',
+    [
+      _scope.ownerId,
+      catalogScope,
+      scope == 'folders' ? 'folderDeleted' : 'materialDeleted',
+      id,
+    ],
+  );
 
-  Future<void> _markV3Deletion(String scope, String id) =>
-      _database.customStatement(
-        '''
-    INSERT INTO library_changes(owner_id,field,entity_id,value,revision,op_id,pending)
-    VALUES(?,?,?,'1',1,'00000000-0000-0000-0000-000000000000',0)
-    ON CONFLICT(owner_id,field,entity_id) DO NOTHING
+  Future<void> _markV3Deletion(
+    String scope,
+    String id, {
+    String catalogScope = 'private',
+  }) => _database.customStatement(
+    '''
+    INSERT INTO library_changes(owner_id,catalog_scope,field,entity_id,value,revision,op_id,pending)
+    VALUES(?,?,?,?,'1',1,'00000000-0000-0000-0000-000000000000',0)
+    ON CONFLICT(owner_id,catalog_scope,field,entity_id) DO NOTHING
   ''',
-        [
-          _scope.ownerId,
-          scope == 'folders' ? 'folderDeleted' : 'materialDeleted',
-          id,
-        ],
-      );
+    [
+      _scope.ownerId,
+      catalogScope,
+      scope == 'folders' ? 'folderDeleted' : 'materialDeleted',
+      id,
+    ],
+  );
 
   /// Apply complete projected entity, keeping pending local edits and media.
   Future<void> applyV3CatalogEvent(
     SyncV3Event event,
   ) => _database.transaction(() async {
-    if (event.domain != SyncV3Domain.catalog) {
+    if (!event.domain.isCatalog) {
       invalidV3();
     }
+    final catalogScope = event.domain.catalogScope;
     final scope = event.scope, id = event.id, record = event.payload['record'];
     if (!const [
           'materials',
@@ -478,31 +532,35 @@ final class SqliteMaterialRepository
     if (scope == 'materials') {
       await _database.customStatement(
         '''
-        DELETE FROM sync_v2_manifest_catalog WHERE owner_id=? AND
+        DELETE FROM sync_v2_manifest_catalog WHERE owner_id=? AND catalog_scope=? AND
         ((scope='subtitles' AND substr(entity_id,1,length(?)+1)=?||':') OR
          (scope='learning' AND entity_id=?))
       ''',
-        [_scope.ownerId, id, id, id],
+        [_scope.ownerId, catalogScope, id, id, id],
       );
       if (removed) {
-        await removeCloudMaterialDelta(id);
-        await _markV3Deletion(scope, id);
+        await removeCloudMaterialDelta(id, catalogScope: catalogScope);
+        await _markV3Deletion(scope, id, catalogScope: catalogScope);
       } else {
         final item = record as Map<String, Object?>;
-        await upsertCloudMaterialDelta(_snapshotMaterial(item));
-        await _clearV3Deletion(scope, id);
+        await upsertCloudMaterialDelta(
+          _snapshotMaterial(item, catalogScope: catalogScope),
+        );
+        await _clearV3Deletion(scope, id, catalogScope: catalogScope);
         final fields = item['libraryFields'] as Map<String, Object?>? ?? {};
         await _mergeSnapshotLibraryField(
           field: 'materialTitle',
           id: id,
           value: item['displayName'] as String,
           version: fields['materialTitle'],
+          catalogScope: catalogScope,
         );
         await _mergeSnapshotLibraryField(
           field: 'materialFolders',
           id: id,
           value: jsonEncode(item['folderIds']),
           version: fields['materialFolders'],
+          catalogScope: catalogScope,
         );
         for (final raw in item['subtitleTracks'] as List) {
           final track = raw as Map<String, Object?>;
@@ -510,57 +568,66 @@ final class SqliteMaterialRepository
             'subtitles',
             '$id:${track['languageTag']}',
             track,
+            catalogScope: catalogScope,
           );
         }
         if (item['learningManifest'] case final Map<String, Object?> learning) {
-          await _insertSnapshotManifest('learning', id, learning);
+          await _insertSnapshotManifest(
+            'learning',
+            id,
+            learning,
+            catalogScope: catalogScope,
+          );
         }
       }
     } else if (scope == 'folders') {
       if (removed) {
-        await _markV3Deletion(scope, id);
+        await _markV3Deletion(scope, id, catalogScope: catalogScope);
       } else {
         final item = record as Map<String, Object?>,
             fields = item['libraryFields'] as Map<String, Object?>? ?? {};
-        await _clearV3Deletion(scope, id);
+        await _clearV3Deletion(scope, id, catalogScope: catalogScope);
         await _mergeSnapshotLibraryField(
           field: 'folderName',
           id: id,
           value: item['name'] as String,
           version: fields['folderName'],
+          catalogScope: catalogScope,
         );
         await _mergeSnapshotLibraryField(
           field: 'folderParent',
           id: id,
           value: item['parentId'] as String? ?? '',
           version: fields['folderParent'],
+          catalogScope: catalogScope,
         );
       }
     } else {
       await _database.customStatement(
-        "DELETE FROM sync_v2_manifest_catalog WHERE owner_id=? AND scope='standaloneSubtitles' AND entity_id=?",
-        [_scope.ownerId, id],
+        "DELETE FROM sync_v2_manifest_catalog WHERE owner_id=? AND catalog_scope=? AND scope='standaloneSubtitles' AND entity_id=?",
+        [_scope.ownerId, catalogScope, id],
       );
       if (!removed) {
         await _insertSnapshotManifest(
           scope,
           id,
           record as Map<String, Object?>,
+          catalogScope: catalogScope,
         );
       }
     }
     if (removed) {
       await _database.customStatement(
         '''
-        INSERT INTO sync_v2_tombstones(owner_id,scope,entity_id,revision) VALUES(?,?,?,?)
-        ON CONFLICT(owner_id,scope,entity_id) DO UPDATE SET revision=excluded.revision
+        INSERT INTO sync_v2_tombstones(owner_id,catalog_scope,scope,entity_id,revision) VALUES(?,?,?,?,?)
+        ON CONFLICT(owner_id,catalog_scope,scope,entity_id) DO UPDATE SET revision=excluded.revision
       ''',
-        [_scope.ownerId, scope, id, event.sequence],
+        [_scope.ownerId, catalogScope, scope, id, event.sequence],
       );
     } else {
       await _database.customStatement(
-        'DELETE FROM sync_v2_tombstones WHERE owner_id=? AND scope=? AND entity_id=?',
-        [_scope.ownerId, scope, id],
+        'DELETE FROM sync_v2_tombstones WHERE owner_id=? AND catalog_scope=? AND scope=? AND entity_id=?',
+        [_scope.ownerId, catalogScope, scope, id],
       );
     }
   });
@@ -739,9 +806,9 @@ final class SqliteMaterialRepository
           if (entity is! Map<String, Object?>) _invalidV2Payload();
           await _database.customStatement(
             '''
-            INSERT INTO sync_v2_manifest_catalog (owner_id, scope, entity_id, payload_json)
-            VALUES (?, ?, ?, ?)
-            ON CONFLICT(owner_id, scope, entity_id) DO UPDATE SET payload_json = excluded.payload_json
+            INSERT INTO sync_v2_manifest_catalog (owner_id, catalog_scope, scope, entity_id, payload_json)
+            VALUES (?, 'private', ?, ?, ?)
+            ON CONFLICT(owner_id, catalog_scope, scope, entity_id) DO UPDATE SET payload_json = excluded.payload_json
             ''',
             [_scope.ownerId, scope, id, jsonEncode(entity)],
           );
@@ -752,9 +819,9 @@ final class SqliteMaterialRepository
     if (operation == 'delete') {
       await _database.customStatement(
         '''
-        INSERT INTO sync_v2_tombstones (owner_id, scope, entity_id, revision)
-        VALUES (?, ?, ?, ?)
-        ON CONFLICT(owner_id, scope, entity_id) DO UPDATE SET revision = excluded.revision
+        INSERT INTO sync_v2_tombstones (owner_id, catalog_scope, scope, entity_id, revision)
+        VALUES (?, 'private', ?, ?, ?)
+        ON CONFLICT(owner_id, catalog_scope, scope, entity_id) DO UPDATE SET revision = excluded.revision
         ''',
         [_scope.ownerId, scope, event.entityId, event.sequence],
       );
@@ -821,7 +888,10 @@ final class SqliteMaterialRepository
     'invalid_sync_v2_catalog_payload',
   );
 
-  CloudMaterialMetadata _snapshotMaterial(Map<String, Object?> record) {
+  CloudMaterialMetadata _snapshotMaterial(
+    Map<String, Object?> record, {
+    String catalogScope = 'private',
+  }) {
     final id = record['id'];
     final title = record['displayName'];
     final assetId = record['assetId'];
@@ -839,7 +909,18 @@ final class SqliteMaterialRepository
         'invalid_account_snapshot',
       );
     }
-    final path = 'users/${_scope.cloudUid}/assets/$assetId/$hash';
+    final rawPath = record['storagePath'];
+    final defaultPath = catalogScope == 'platform'
+        ? 'platform/assets/$assetId/$hash'
+        : 'users/${_scope.cloudUid}/assets/$assetId/$hash';
+    final path = rawPath is String && rawPath.isNotEmpty ? rawPath : defaultPath;
+    if (catalogScope == 'platform' &&
+        !CloudMaterialMetadata.isValidPlatformStoragePath(path, assetId, hash)) {
+      throw const SyncFailure(
+        SyncFailureKind.invalidData,
+        'invalid_account_snapshot',
+      );
+    }
     final projectionHash = sha256
         .convert(utf8.encode(jsonEncode(record)))
         .toString();
@@ -858,6 +939,7 @@ final class SqliteMaterialRepository
       byteLength: byteLength,
       mediaType: mediaType,
       storagePath: path,
+      catalogScope: catalogScope,
       opId: 'snapshot-${record['revision'] ?? 0}',
       payloadHash: projectionHash,
     );
@@ -866,13 +948,16 @@ final class SqliteMaterialRepository
   Future<void> _insertSnapshotManifest(
     String scope,
     String id,
-    Map<String, Object?> payload,
-  ) => _database.customStatement(
+    Map<String, Object?> payload, {
+    String catalogScope = 'private',
+  }) => _database.customStatement(
     '''
-    INSERT INTO sync_v2_manifest_catalog (owner_id, scope, entity_id, payload_json)
-    VALUES (?, ?, ?, ?)
+    INSERT INTO sync_v2_manifest_catalog (owner_id, catalog_scope, scope, entity_id, payload_json)
+    VALUES (?, ?, ?, ?, ?)
+    ON CONFLICT(owner_id, catalog_scope, scope, entity_id) DO UPDATE SET
+      payload_json = excluded.payload_json
     ''',
-    [_scope.ownerId, scope, id, jsonEncode(payload)],
+    [_scope.ownerId, catalogScope, scope, id, jsonEncode(payload)],
   );
 
   Future<void> _mergeSnapshotLibraryField({
@@ -880,6 +965,7 @@ final class SqliteMaterialRepository
     required String id,
     required String value,
     required Object? version,
+    String catalogScope = 'private',
   }) async {
     if (version is! Map<String, Object?> ||
         version['revision'] is! int ||
@@ -893,10 +979,11 @@ final class SqliteMaterialRepository
         .customSelect(
           '''
       SELECT revision, op_id, pending FROM library_changes
-      WHERE owner_id = ? AND field = ? AND entity_id = ?
+      WHERE owner_id = ? AND catalog_scope = ? AND field = ? AND entity_id = ?
       ''',
           variables: [
             Variable.withString(_scope.ownerId),
+            Variable.withString(catalogScope),
             Variable.withString(field),
             Variable.withString(id),
           ],
@@ -913,13 +1000,13 @@ final class SqliteMaterialRepository
     }
     await _database.customStatement(
       '''
-      INSERT INTO library_changes (owner_id, field, entity_id, value, revision, op_id, pending)
-      VALUES (?, ?, ?, ?, ?, ?, 0)
-      ON CONFLICT(owner_id, field, entity_id) DO UPDATE SET
+      INSERT INTO library_changes (owner_id, catalog_scope, field, entity_id, value, revision, op_id, pending)
+      VALUES (?, ?, ?, ?, ?, ?, ?, 0)
+      ON CONFLICT(owner_id, catalog_scope, field, entity_id) DO UPDATE SET
         value = excluded.value, revision = excluded.revision,
         op_id = excluded.op_id, pending = 0
       ''',
-      [_scope.ownerId, field, id, value, revision, opId],
+      [_scope.ownerId, catalogScope, field, id, value, revision, opId],
     );
   }
 
@@ -935,6 +1022,7 @@ final class SqliteMaterialRepository
             previous.byteLength == item.byteLength &&
             previous.mediaType == item.mediaType &&
             previous.storagePath == item.storagePath &&
+            previous.catalogScope == item.catalogScope &&
             previous.sourceFileName == item.sourceFileName &&
             previous.publishedAt == item.publishedAt &&
             previous.publishedAtPrecision == item.publishedAtPrecision &&
@@ -989,16 +1077,19 @@ final class SqliteMaterialRepository
         await _database.customStatement(
           '''
           INSERT INTO cloud_material_catalog
-            (owner_id, material_id, sha256, payload_json)
-          VALUES (?, ?, ?, ?)
+            (owner_id, material_id, sha256, payload_json, catalog_scope)
+          VALUES (?, ?, ?, ?, ?)
           ON CONFLICT(owner_id, material_id) DO UPDATE SET
-            sha256 = excluded.sha256, payload_json = excluded.payload_json
+            sha256 = excluded.sha256,
+            payload_json = excluded.payload_json,
+            catalog_scope = excluded.catalog_scope
           ''',
           [
             _scope.ownerId,
             item.materialId,
             item.sha256,
-            jsonEncode(item.toFirestoreDocument(_scope.cloudUid)),
+            jsonEncode(item.toLocalCatalogDocument(_scope.cloudUid)),
+            item.catalogScope,
           ],
         );
         await _database.customStatement(
@@ -1013,20 +1104,25 @@ final class SqliteMaterialRepository
 
   /// Remove only the cloud membership. Bookmarks, progress, learning records,
   /// and any locally stored audio remain available for local references.
-  Future<bool> removeCloudMaterialDelta(String materialId) =>
-      _database.transaction(() async {
-        final previous = await readCloudMaterial(materialId);
-        if (previous == null) return false;
-        await _database.customStatement(
-          'DELETE FROM cloud_material_catalog WHERE owner_id = ? AND material_id = ?',
-          [_scope.ownerId, materialId],
-        );
-        await _database.customStatement(
-          'DELETE FROM offline_download_requests WHERE owner_id = ? AND material_id = ?',
-          [_scope.ownerId, materialId],
-        );
-        return true;
-      });
+  Future<bool> removeCloudMaterialDelta(
+    String materialId, {
+    String? catalogScope,
+  }) => _database.transaction(() async {
+    final previous = await readCloudMaterial(materialId);
+    if (previous == null ||
+        (catalogScope != null && previous.catalogScope != catalogScope)) {
+      return false;
+    }
+    await _database.customStatement(
+      'DELETE FROM cloud_material_catalog WHERE owner_id = ? AND material_id = ?',
+      [_scope.ownerId, materialId],
+    );
+    await _database.customStatement(
+      'DELETE FROM offline_download_requests WHERE owner_id = ? AND material_id = ?',
+      [_scope.ownerId, materialId],
+    );
+    return true;
+  });
 
   Future<void> requestOfflineDownload(CloudMaterialMetadata item) =>
       _database.customStatement(
@@ -1052,7 +1148,7 @@ final class SqliteMaterialRepository
     final rows = await _database
         .customSelect(
           '''
-      SELECT catalog.payload_json FROM offline_download_requests AS request
+      SELECT catalog.payload_json, catalog.catalog_scope FROM offline_download_requests AS request
       JOIN cloud_material_catalog AS catalog USING (owner_id, material_id, sha256)
       WHERE request.owner_id = ?
       ''',
@@ -1104,7 +1200,7 @@ final class SqliteMaterialRepository
     final rows = await _database
         .customSelect(
           '''
-      SELECT payload_json FROM cloud_material_catalog
+      SELECT payload_json, catalog_scope FROM cloud_material_catalog
       WHERE owner_id = ? ORDER BY material_id
       ''',
           variables: [Variable.withString(_scope.ownerId)],
@@ -1116,7 +1212,7 @@ final class SqliteMaterialRepository
   Future<CloudMaterialMetadata?> readCloudMaterial(String materialId) async {
     final row = await _database
         .customSelect(
-          '''SELECT payload_json FROM cloud_material_catalog
+          '''SELECT payload_json, catalog_scope FROM cloud_material_catalog
          WHERE owner_id = ? AND material_id = ?''',
           variables: [
             Variable.withString(_scope.ownerId),
@@ -1131,6 +1227,7 @@ final class SqliteMaterialRepository
       CloudMaterialMetadata.fromDocument(
         _scope.cloudUid,
         jsonDecode(row.read<String>('payload_json')) as Map<String, Object?>,
+        scopeOverride: row.read<String>('catalog_scope'),
       );
 
   @override
@@ -1168,6 +1265,7 @@ final class SqliteMaterialRepository
              a.sha256, a.byte_length,
              a.relative_path,
              c.sha256 AS cloud_sha256,
+             c.catalog_scope AS catalog_scope,
              json_extract(c.payload_json, '\$.publishedAt') AS publishedAt,
              json_extract(c.payload_json, '\$.publishedAtPrecision') AS publishedAtPrecision,
              json_extract(c.payload_json, '\$.sourceChannelId') AS sourceChannelId,
@@ -1296,6 +1394,8 @@ final class SqliteMaterialRepository
                   hasCloudLearning:
                       row.readNullable<String>('cloud_sha256') != null &&
                       cloudLearning.contains(row.read<String>('id')),
+                  isPlatform:
+                      row.readNullable<String>('catalog_scope') == 'platform',
                 ),
               ),
         );

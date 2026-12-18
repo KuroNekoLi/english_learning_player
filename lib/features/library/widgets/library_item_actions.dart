@@ -19,21 +19,22 @@ Future<bool> handleSelectedMaterialsDeletion(
 ) async {
   final scope = ref.read(accountScopeProvider);
   final owner = scope.ownerId;
-  if (materials.isEmpty ||
-      owner != scope.cloudUid ||
-      materials.any((material) => material.ownerId != owner)) {
+  final selected = materials
+      .where((material) => !material.isPlatform && material.ownerId == owner)
+      .toList();
+  if (selected.isEmpty || owner != scope.cloudUid) {
     return false;
   }
   final confirmed = await _confirmDeletion(
     context,
-    title: '刪除所選的 ${materials.length} 個教材？',
+    title: '刪除所選的 ${selected.length} 個教材？',
     content: '教材將從教材庫及已開啟同步的裝置移除，學習紀錄會保留。',
   );
   if (confirmed != true || !context.mounted || !_isCurrent(ref, owner)) {
     return false;
   }
   try {
-    await ref.read(libraryFoldersProvider.notifier).deleteMaterials(materials);
+    await ref.read(libraryFoldersProvider.notifier).deleteMaterials(selected);
     return context.mounted && _isCurrent(ref, owner);
   } catch (_) {
     if (context.mounted && _isCurrent(ref, owner)) {
@@ -64,6 +65,7 @@ Future<void> handleMaterialLibraryAction(
         }
       }
     case LibraryItemAction.importSubtitles:
+      if (material.isPlatform) return;
       try {
         final count = await ref.read(librarySubtitleImportProvider)(material);
         if (!context.mounted || count == null) return;
@@ -107,6 +109,7 @@ Future<void> handleMaterialLibraryAction(
     case LibraryItemAction.rename:
     case LibraryItemAction.move:
     case LibraryItemAction.delete:
+      if (material.isPlatform) return;
       await _editItem(
         context,
         ref,

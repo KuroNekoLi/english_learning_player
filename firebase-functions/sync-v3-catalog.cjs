@@ -2,7 +2,7 @@
 const {scheduledPointer,verifyProjectedArtifact}=require('./scheduled-publication-reader.cjs');
 const {isDeepStrictEqual}=require('node:util');
 const {applyCatalogMutation}=require('./catalog-projector.cjs');
-const {runDomainProjection}=require('./sync-v3-domain.cjs');
+const {runDomainProjection,rootPrefix}=require('./sync-v3-domain.cjs');
 const {partitionIndex,partitionPath,assertPartition}=require('./sync-v3-catalog-partitions.cjs');
 const ID=/^[A-Za-z0-9_-]{1,128}$/;
 const SCOPES=['materials','folders','standaloneSubtitles'];
@@ -28,7 +28,7 @@ function uniqueTargets(targets){
 }
 function empty(g){return {schemaVersion:1,epoch:g,revision:0,highWater:0,materials:[],folders:[],standaloneSubtitles:[],tombstones:[]};}
 async function authoritativeRecord({read,readDecision=read,uid,target,generation,sequence}){
-  const {scope,id}=target,root='users/'+uid+'/';
+  const {scope,id}=target,root=rootPrefix(uid);
   const source=async path=>{
     const d=await read(root+path);if(!d.exists)return null;
     const v=d.data();if(v.ownerId!==uid)throw new TypeError('Cross-owner source.');

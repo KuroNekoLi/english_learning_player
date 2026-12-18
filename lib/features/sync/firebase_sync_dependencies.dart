@@ -185,11 +185,19 @@ final firebaseSyncRuntimeProvider = FutureProvider<FirebaseSyncRuntime?>((
           applyBaseline: (domain, b) async {
             final now = DateTime.now().millisecondsSinceEpoch;
             switch (domain) {
+              case SyncV3Domain.platformCatalog:
+                await repository.applyV3CatalogBaseline(
+                  projectId: endpoint.project,
+                  snapshot: b.payload as AccountSnapshot,
+                  nowMs: now,
+                  catalogScope: 'platform',
+                );
               case SyncV3Domain.catalog:
                 await repository.applyV3CatalogBaseline(
                   projectId: endpoint.project,
                   snapshot: b.payload as AccountSnapshot,
                   nowMs: now,
+                  catalogScope: 'private',
                 );
               case SyncV3Domain.progress:
                 await (progress as SqliteProgressRepository)
@@ -208,6 +216,7 @@ final firebaseSyncRuntimeProvider = FutureProvider<FirebaseSyncRuntime?>((
             final now = DateTime.now().millisecondsSinceEpoch;
             for (final e in events) {
               switch (domain) {
+                case SyncV3Domain.platformCatalog:
                 case SyncV3Domain.catalog:
                   await repository.applyV3CatalogEvent(e);
                 case SyncV3Domain.progress:

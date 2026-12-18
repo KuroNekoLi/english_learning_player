@@ -1,6 +1,16 @@
 import '../../../core/sync/sync_contracts.dart';
 
-enum SyncV3Domain { catalog, progress, wordBank }
+enum SyncV3Domain {
+  platformCatalog,
+  catalog,
+  progress,
+  wordBank;
+
+  bool get isPlatform => this == SyncV3Domain.platformCatalog;
+  bool get isCatalog => isPlatform || this == SyncV3Domain.catalog;
+  String get wireName => isPlatform ? 'catalog' : name;
+  String get catalogScope => isPlatform ? 'platform' : 'private';
+}
 
 typedef SyncV3Cursor = ({int generation, int revision});
 Never invalidV3() => throw const SyncFailure(
@@ -43,7 +53,7 @@ final class SyncV3State {
         base = v['baselineId'],
         br = v['baselineRevision'];
     if (v['protocolVersion'] != 3 ||
-        v['domain'] != domain.name ||
+        v['domain'] != domain.wireName ||
         g is! int ||
         g < 1 ||
         r is! int ||
@@ -55,7 +65,7 @@ final class SyncV3State {
         ready is! bool) {
       invalidV3();
     }
-    if (domain == SyncV3Domain.catalog &&
+    if (domain.isCatalog &&
         !const [1, 2, 4, 8, 16, 32, 64].contains(count)) {
       invalidV3();
     }
@@ -74,7 +84,7 @@ final class SyncV3State {
       retentionFloor: f,
       snapshotGeneration: g,
       ready: ready,
-      partitionCount: domain == SyncV3Domain.catalog ? count as int : null,
+      partitionCount: domain.isCatalog ? count as int : null,
       baselineId: domain == SyncV3Domain.wordBank ? base as String : null,
       baselineRevision: domain == SyncV3Domain.wordBank ? br as int : null,
     );
@@ -107,7 +117,7 @@ final class SyncV3Event {
         op = v['operation'],
         p = v['payload'];
     final scopes = switch (state.domain) {
-      SyncV3Domain.catalog => const [
+      SyncV3Domain.platformCatalog || SyncV3Domain.catalog => const [
         'materials',
         'folders',
         'standaloneSubtitles',
@@ -116,7 +126,7 @@ final class SyncV3Event {
       SyncV3Domain.wordBank => const ['wordBank', 'wordContexts'],
     };
     if (v['protocolVersion'] != 3 ||
-        v['domain'] != state.domain.name ||
+        v['domain'] != state.domain.wireName ||
         g != state.generation ||
         s is! int ||
         s < 1 ||
@@ -174,4 +184,9 @@ abstract interface class SyncV3Transport {
     int after, {
     int limit = 100,
   });
+}
+
+abstract interface class DualScopeSyncV3Transport {
+  Future<void> requirePlatformActive();
+  Future<void> requirePersonalActive();
 }

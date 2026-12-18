@@ -36,6 +36,15 @@ String safeSyncCode(String? code) {
         'cloud_subtitle_changed_during_read',
         'sync_v2_sequence_gap',
         'sync_v2_snapshot_stale',
+        'sync_v3_sequence_gap',
+        'sync_v3_not_active',
+        'sync_v3_domain_not_ready',
+        'invalid_sync_v3_record',
+        'platform_catalog_not_ready',
+        'personal_sync_not_initialized',
+        'personal_sync_bootstrap_failed',
+        'invalid_playback_url',
+        'learning_sync_unavailable',
         'invalid_sync_state',
         'invalid_account_snapshot',
         'invalid_catalog',
@@ -155,7 +164,7 @@ final class SyncDiagnosticsStore {
         .customSelect(
           """
       SELECT 'library' AS kind, COUNT(*) AS total FROM library_changes
-        WHERE owner_id = ?1 AND pending = 1
+        WHERE owner_id = ?1 AND catalog_scope = 'private' AND pending = 1
       UNION ALL
       SELECT 'wordBank', (SELECT COUNT(*) FROM dictionary_saved_words WHERE pending != 0)
         + (SELECT COUNT(*) FROM dictionary_word_contexts WHERE owner_id = ?1 AND pending = 1)

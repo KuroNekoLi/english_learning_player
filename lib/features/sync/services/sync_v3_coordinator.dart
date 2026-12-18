@@ -25,7 +25,12 @@ final class SyncV3Coordinator {
     void Function()? onCatalogChanged,
   }) {
     final selected = Set<SyncV3Domain>.unmodifiable(
-      domains ?? (catalogOnly ? [SyncV3Domain.catalog] : SyncV3Domain.values),
+      domains ??
+          (catalogOnly
+              ? (transport is DualScopeSyncV3Transport
+                    ? [SyncV3Domain.platformCatalog, SyncV3Domain.catalog]
+                    : [SyncV3Domain.catalog])
+              : SyncV3Domain.values),
     );
     return _passes.runScope(
       scope: selected.fold(0, (mask, domain) => mask | (1 << domain.index)),
@@ -39,15 +44,52 @@ final class SyncV3Coordinator {
     required void Function()? onCatalogChanged,
   }) async {
     await checkConsent();
-    await transport.requireActive();
+    final currentTransport = transport;
+    final dual = currentTransport is DualScopeSyncV3Transport
+        ? currentTransport as DualScopeSyncV3Transport
+        : null;
+    if (dual == null) {
+      await currentTransport.requireActive();
+    }
     final result = <SyncV3Domain, bool>{};
     Object? first;
     StackTrace? trace;
+    var platformChecked = false;
+    var personalChecked = false;
+    SyncFailure? personalBootstrapFailure;
+    var platformSucceeded = false;
     for (final d in SyncV3Domain.values.where(domains.contains)) {
       try {
+        if (dual != null) {
+          if (d.isPlatform) {
+            if (!platformChecked) {
+              platformChecked = true;
+              await dual.requirePlatformActive();
+            }
+          } else {
+            if (personalBootstrapFailure != null) {
+              throw personalBootstrapFailure;
+            }
+            if (!personalChecked) {
+              personalChecked = true;
+              try {
+                await dual.requirePersonalActive();
+              } on SyncFailure catch (e) {
+                if (e.code == 'personal_sync_not_initialized' ||
+                    e.code == 'personal_sync_bootstrap_failed') {
+                  personalBootstrapFailure = e;
+                }
+                rethrow;
+              }
+            }
+          }
+        }
         result[d] = await _domain(d);
+        if (d.isPlatform) {
+          platformSucceeded = true;
+        }
         // Publish committed catalog updates even if a later domain fails.
-        if (d == SyncV3Domain.catalog && result[d] == true) {
+        if (d.isCatalog && result[d] == true) {
           onCatalogChanged?.call();
         }
       } catch (e, s) {
@@ -55,6 +97,23 @@ final class SyncV3Coordinator {
             (e.kind == SyncFailureKind.unauthenticated ||
                 e.kind == SyncFailureKind.permissionDenied)) {
           rethrow;
+        }
+        if (d.isPlatform &&
+            e is SyncFailure &&
+            e.code == 'platform_catalog_not_ready') {
+          first ??= e;
+          trace ??= s;
+          continue;
+        }
+        // Uninitialized personal Sync V3 must never block browsing/playing
+        // the shared platform catalog.
+        if (!d.isPlatform &&
+            platformSucceeded &&
+            e is SyncFailure &&
+            (e.code == 'personal_sync_not_initialized' ||
+                e.code == 'personal_sync_bootstrap_failed')) {
+          result[d] = false;
+          continue;
         }
         first ??= e;
         trace ??= s;

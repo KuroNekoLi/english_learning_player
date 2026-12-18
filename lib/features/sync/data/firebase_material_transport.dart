@@ -1,3 +1,5 @@
+import 'package:crypto/crypto.dart' as crypto;
+
 import '../../../core/sync/sync_contracts.dart';
 import '../../auth/data/firebase_identity_session.dart';
 import '../../../core/firebase/firebase_endpoint.dart';
@@ -14,7 +16,8 @@ final class FirebaseMaterialTransport
         CloudMaterialIdentityReader,
         CloudMaterialDownloadTransport,
         CloudMaterialVersionReader,
-        BackgroundCloudMaterialDownloadTransport {
+        BackgroundCloudMaterialDownloadTransport,
+        PlatformMaterialDownloadTransport {
   FirebaseMaterialTransport(
     FirebaseEndpoint endpoint,
     FirebaseIdentitySession session,
@@ -272,7 +275,11 @@ final class FirebaseMaterialTransport
       authorization: () async => 'Bearer ${await session.tokenFor(caller)}',
       contentType: 'application/json',
       bytes: FirebaseHttp.encode({
-        'data': {'materialId': item.materialId, 'sha256': item.sha256},
+        'data': {
+          'materialId': item.materialId,
+          'sha256': item.sha256,
+          'scope': item.catalogScope,
+        },
       }),
     );
     await http.requireSuccess(response);
@@ -303,18 +310,68 @@ final class FirebaseMaterialTransport
   }) => objects.readObject(uid, storagePath);
 
   @override
+  Stream<List<int>> readPlatformAudio(
+    String uid,
+    CloudMaterialMetadata metadata,
+  ) async* {
+    final uri = await requestPlaybackUri(uid, metadata);
+    final response = await documents.http.send('GET', uri);
+    await documents.http.requireSuccess(response);
+    yield* documents.http.read(response);
+  }
+
+  @override
+  Future<BackgroundDownloadRequest> platformBackgroundDownloadRequest({
+    required String uid,
+    required CloudMaterialMetadata metadata,
+    required String extension,
+  }) async {
+    final caller = documents.session.uid;
+    if (caller == null || documents.session.cloudUid != uid) {
+      throw const SyncFailure(
+        SyncFailureKind.unauthenticated,
+        'account_changed',
+      );
+    }
+    final uri = await requestPlaybackUri(uid, metadata);
+    final requestId = crypto.sha256
+        .convert(
+          '$caller|$uid|platform|${metadata.materialId}|${metadata.sha256}'
+              .codeUnits,
+        )
+        .toString();
+    final uidHash = crypto.sha256.convert(uid.codeUnits).toString();
+    return BackgroundDownloadRequest(
+      taskId: 'elp-$requestId',
+      group: 'elp-cloud-$uidHash',
+      url: uri,
+      headers: const {},
+      filename: '$requestId.$extension',
+      directory: 'elp-cloud-downloads/$uidHash',
+    );
+  }
+
+  @override
   Future<bool> isCurrentAudio(
     String uid,
     CloudMaterialMetadata metadata,
   ) async {
-    final current = await documents.readDocument(uid, [
-      'users',
-      uid,
-      'materials',
-      metadata.materialId,
-    ]);
+    final current = metadata.isPlatform
+        ? await documents.readPlatformDocument([
+            'platformCatalog',
+            'v1',
+            'materials',
+            metadata.materialId,
+          ])
+        : await documents.readDocument(uid, [
+            'users',
+            uid,
+            'materials',
+            metadata.materialId,
+          ]);
+    final expectedOwner = metadata.isPlatform ? 'platform' : uid;
     return current != null &&
-        current['ownerId'] == uid &&
+        current['ownerId'] == expectedOwner &&
         current['materialId'] == metadata.materialId &&
         current['status'] == 'cloudReady' &&
         current['audioAssetId'] == metadata.assetId &&

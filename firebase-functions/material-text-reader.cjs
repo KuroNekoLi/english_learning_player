@@ -16,58 +16,114 @@ const ownerFor = (request) => {
   return owner;
 };
 
+const isValidPlatformTextPath = (storagePath, kindDir, materialId, allowedSuffixes) => {
+  if (typeof storagePath !== 'string') return false;
+  const parts = storagePath.split('/');
+  if (parts.length === 4 && parts[0] === 'platform' && parts[1] === kindDir && parts[2] === materialId) {
+    return allowedSuffixes.includes(parts[3]);
+  }
+  return parts.length === 5 &&
+    parts[0] === 'users' &&
+    id(parts[1]) &&
+    parts[2] === kindDir &&
+    parts[3] === materialId &&
+    allowedSuffixes.includes(parts[4]);
+};
+
 function createMaterialTextReader({ db, bucket }) {
   return async (request) => {
-    const owner = ownerFor(request);
+    const uid = request.auth?.uid;
+    if (!id(uid)) throw new HttpsError('unauthenticated', 'Sign in to read cloud files.');
     const input = request.data;
-    if (!id(owner) || !input || Object.keys(input).length !== 3 ||
+    const keys = input && typeof input === 'object' && !Array.isArray(input) ? Object.keys(input) : null;
+    if (!keys ||
+        keys.some((k) => !['kind', 'materialId', 'sha256', 'scope'].includes(k)) ||
         !['subtitle', 'learning'].includes(input.kind) ||
-        !id(input.materialId) || !digestValue(input.sha256)) {
+        !id(input.materialId) ||
+        !digestValue(input.sha256) ||
+        ('scope' in input && input.scope !== 'platform' && input.scope !== 'private')) {
       throw new HttpsError('invalid-argument', 'Invalid material text request.');
     }
 
-    const materialRef = db.doc(`users/${owner}/materials/${input.materialId}`);
-    const materialSnapshot = await materialRef.get();
-    const material = materialSnapshot.data();
-    if (!material || material.ownerId !== owner || material.materialId !== input.materialId ||
-        material.schemaVersion !== 1 || material.status !== 'cloudReady') {
-      throw new HttpsError('not-found', 'The material is unavailable.');
-    }
-
-    let manifest;
-    if (input.kind === 'subtitle') {
-      const tracks = await materialRef.collection('subtitleTracks')
-        .where('sha256', '==', input.sha256).limit(1).get();
-      manifest = tracks.docs[0]?.data();
-      if (!manifest || manifest.ownerId !== owner || manifest.materialId !== input.materialId ||
-          !/^(en|zh)(?:-[a-z0-9]{2,8})*$/.test(manifest.languageTag || '') ||
-          manifest.storagePath !== `users/${owner}/subtitles/${input.materialId}/${input.sha256}` ||
-          !Number.isSafeInteger(manifest.byteLength) || manifest.byteLength <= 0 ||
-          manifest.byteLength > 2 * 1024 * 1024) {
-        throw new HttpsError('not-found', 'The subtitle is unavailable.');
+    const resolveScoped = async (scope) => {
+      const targetOwner = scope === 'platform'
+        ? 'platform'
+        : ownerFor(request);
+      const rootPath = scope === 'platform' ? 'platformCatalog/v1' : `users/${targetOwner}`;
+      const materialRef = db.doc(`${rootPath}/materials/${input.materialId}`);
+      const tombstoneRef = db.doc(`${rootPath}/libraryChanges/materialDeleted_${input.materialId}`);
+      const [materialSnapshot, tombstone] = await Promise.all([materialRef.get(), tombstoneRef.get()]);
+      const material = materialSnapshot.data();
+      if (tombstone.exists || !material || material.ownerId !== targetOwner ||
+          material.materialId !== input.materialId ||
+          material.schemaVersion !== 1 || material.status !== 'cloudReady') {
+        throw new HttpsError('not-found', 'The material is unavailable.');
       }
+
+      let manifest;
+      if (input.kind === 'subtitle') {
+        const tracks = await materialRef.collection('subtitleTracks')
+          .where('sha256', '==', input.sha256).limit(1).get();
+        manifest = tracks.docs[0]?.data();
+        const validPath = scope === 'platform'
+          ? isValidPlatformTextPath(manifest?.storagePath, 'subtitles', input.materialId, [input.sha256])
+          : manifest?.storagePath === `users/${targetOwner}/subtitles/${input.materialId}/${input.sha256}`;
+        if (!manifest || manifest.ownerId !== targetOwner || manifest.materialId !== input.materialId ||
+            !/^(en|zh)(?:-[a-z0-9]{2,8})*$/.test(manifest.languageTag || '') ||
+            !validPath ||
+            !Number.isSafeInteger(manifest.byteLength) || manifest.byteLength <= 0 ||
+            manifest.byteLength > 2 * 1024 * 1024) {
+          throw new HttpsError('not-found', 'The subtitle is unavailable.');
+        }
+      } else {
+        const learningSnapshot = await materialRef.collection('learningDocuments').doc('current').get();
+        manifest = learningSnapshot.data();
+        const validPath = scope === 'platform'
+          ? isValidPlatformTextPath(manifest?.storagePath, 'learning', input.materialId, [input.sha256, 'current'])
+          : [input.sha256, 'current'].includes(manifest?.storagePath?.split('/').at(-1)) &&
+            manifest?.storagePath === `users/${targetOwner}/learning/${input.materialId}/${manifest?.storagePath?.split('/').at(-1)}`;
+        if (!manifest || manifest.ownerId !== targetOwner || manifest.materialId !== input.materialId ||
+            manifest.sha256 !== input.sha256 ||
+            !validPath ||
+            !Number.isSafeInteger(manifest.byteLength) || manifest.byteLength <= 0 ||
+            manifest.byteLength > 8 * 1024 * 1024) {
+          throw new HttpsError('not-found', 'The learning content is unavailable.');
+        }
+      }
+      return { targetOwner, material, manifest };
+    };
+
+    let resolved;
+    if (input.scope === 'platform') {
+      resolved = await resolveScoped('platform');
+    } else if (input.scope === 'private') {
+      resolved = await resolveScoped('private');
     } else {
-      const learningSnapshot = await materialRef.collection('learningDocuments').doc('current').get();
-      manifest = learningSnapshot.data();
-      if (!manifest || manifest.ownerId !== owner || manifest.materialId !== input.materialId ||
-          manifest.sha256 !== input.sha256 ||
-          ![input.sha256, 'current'].includes(manifest.storagePath?.split('/').at(-1)) ||
-          manifest.storagePath !== `users/${owner}/learning/${input.materialId}/${manifest.storagePath?.split('/').at(-1)}` ||
-          !Number.isSafeInteger(manifest.byteLength) || manifest.byteLength <= 0 ||
-          manifest.byteLength > 8 * 1024 * 1024) {
-        throw new HttpsError('not-found', 'The learning content is unavailable.');
+      try {
+        resolved = await resolveScoped('private');
+      } catch (error) {
+        if (error instanceof HttpsError && error.code === 'not-found') {
+          resolved = await resolveScoped('platform');
+        } else {
+          throw error;
+        }
       }
     }
 
+    const { targetOwner, material, manifest } = resolved;
     try {
-      const pointer=await scheduledPointer(path=>db.doc(path).get(),material,owner,input.materialId);
+      const pointer=await scheduledPointer(path=>db.doc(path).get(),material,targetOwner,input.materialId);
       verifyProjectedArtifact(pointer,manifest,input.kind,input.sha256);
       const [bytes] = await bucket.file(manifest.storagePath).download({ validation: 'crc32c' });
       if (bytes.length !== manifest.byteLength ||
           createHash('sha256').update(bytes).digest('hex') !== input.sha256) {
         throw new HttpsError('data-loss', 'The stored file does not match its manifest.');
       }
-      return { text: new TextDecoder('utf-8', { fatal: true }).decode(bytes), sha256: input.sha256 };
+      return {
+        text: new TextDecoder('utf-8', { fatal: true }).decode(bytes),
+        bytesBase64: Buffer.from(bytes).toString('base64'),
+        sha256: input.sha256,
+      };
     } catch (error) {
       if (error instanceof HttpsError) throw error;
       if (error?.code === 404) throw new HttpsError('not-found', 'The stored file is missing.');

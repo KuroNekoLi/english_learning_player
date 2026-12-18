@@ -363,6 +363,37 @@ service cloud.firestore {
       allow write: if false;
     }
 
+    // Shared Cloud Catalog SSOT: read-only for authenticated users; writes are
+    // strictly server-only via Firebase Admin / Publisher.
+    match /platformCatalog/v1/syncV3/{stateId} {
+      allow get: if request.auth != null
+        && stateId in ['manifest', 'catalogState', 'categoryTaxonomy'];
+      allow list, write: if false;
+    }
+    match /platformCatalog/v1/syncV3/catalogState/snapshots/{snapshotId} {
+      allow get: if request.auth != null;
+      allow list, write: if false;
+    }
+    match /platformCatalog/v1/syncV3/catalogState/events/{eventId} {
+      allow read: if request.auth != null;
+      allow write: if false;
+    }
+    match /platformCatalog/v1/materials/{materialId} {
+      allow get: if request.auth != null;
+      allow list, write: if false;
+    }
+    match /platformCatalog/v1/materials/{materialId}/subtitleTracks/{language} {
+      allow read: if request.auth != null;
+      allow write: if false;
+    }
+    match /platformCatalog/v1/materials/{materialId}/learningDocuments/{documentId} {
+      allow get: if request.auth != null;
+      allow list, write: if false;
+    }
+    match /platformCatalog/{document=**} {
+      allow read, write: if false;
+    }
+
     // VNext candidate metadata, immutable releases, postings and grants are
     // server-only. No client route is enabled before entitlement acceptance.
     match /platformMaterials/{document=**} {

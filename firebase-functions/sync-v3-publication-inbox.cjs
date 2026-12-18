@@ -1,13 +1,13 @@
 'use strict';
 const {scheduledPointer}=require('./scheduled-publication-reader.cjs');
 const {createHash,randomUUID}=require('node:crypto');
-const {domainPaths,MAX_ATTEMPTS}=require('./sync-v3-domain.cjs');
+const {domainPaths,rootPrefix,MAX_ATTEMPTS}=require('./sync-v3-domain.cjs');
 const {sourceTarget,uniqueTargets}=require('./sync-v3-catalog.cjs');
 const ID=/^[A-Za-z0-9_-]{1,128}$/;
 const HEX=/^[a-f0-9]{64}$/;
 const hash=s=>createHash('sha256').update(s).digest('hex');
 const LEASE_MS=120000,MAX_LOGICAL_ATTEMPTS=5,BACKOFF=[1000,5000,30000,120000];
-const root=uid=>{domainPaths(uid,'catalog');return 'users/'+uid+'/';};
+const root=uid=>{domainPaths(uid,'catalog');return rootPrefix(uid);};
 const inboxPath=(uid,id)=>{if(typeof id!=='string'||!ID.test(id))throw new TypeError('Invalid inbox identity.');return root(uid)+'publicationProjectionInbox/'+id;};
 const routePath=(uid,path)=>root(uid)+'publicationProjectionRoutes/'+hash(path);
 function validateInbox(uid,id,v){

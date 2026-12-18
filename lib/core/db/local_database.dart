@@ -13,7 +13,7 @@ class LocalDatabase extends GeneratedDatabase {
   LocalDatabase(super.executor);
 
   @override
-  int get schemaVersion => 34;
+  int get schemaVersion => 35;
 
   @override
   Iterable<TableInfo<Table, Object?>> get allSchemaEntities => const [];
@@ -178,6 +178,9 @@ class LocalDatabase extends GeneratedDatabase {
       }
       if (from < 31) {
         await _ensureStandaloneSubtitleSourceColumn();
+      }
+      if (from < 35) {
+        await transaction(_upgradeCatalogScopeAndV3Domains);
       }
     },
     beforeOpen: (details) async {
@@ -372,6 +375,7 @@ class LocalDatabase extends GeneratedDatabase {
         material_id TEXT NOT NULL,
         sha256 TEXT NOT NULL,
         payload_json TEXT NOT NULL,
+        catalog_scope TEXT NOT NULL DEFAULT 'private',
         PRIMARY KEY (owner_id, material_id),
         FOREIGN KEY (owner_id, material_id)
           REFERENCES materials (owner_id, id) ON DELETE CASCADE
@@ -459,7 +463,7 @@ class LocalDatabase extends GeneratedDatabase {
     await customStatement('''
       CREATE TABLE IF NOT EXISTS sync_v3_domain_cursor (
         project_id TEXT NOT NULL, local_uid TEXT NOT NULL, cloud_owner_uid TEXT NOT NULL,
-        domain TEXT NOT NULL CHECK(domain IN ('catalog','progress','wordBank')),
+        domain TEXT NOT NULL CHECK(domain IN ('platformCatalog','catalog','progress','wordBank')),
         generation INTEGER NOT NULL CHECK(generation>0),revision INTEGER NOT NULL CHECK(revision>=0),
         PRIMARY KEY(project_id,local_uid,cloud_owner_uid,domain)
       )
@@ -498,19 +502,21 @@ class LocalDatabase extends GeneratedDatabase {
     await customStatement('''
       CREATE TABLE IF NOT EXISTS sync_v2_manifest_catalog (
         owner_id TEXT NOT NULL,
+        catalog_scope TEXT NOT NULL DEFAULT 'private',
         scope TEXT NOT NULL,
         entity_id TEXT NOT NULL,
         payload_json TEXT NOT NULL,
-        PRIMARY KEY (owner_id, scope, entity_id)
+        PRIMARY KEY (owner_id, catalog_scope, scope, entity_id)
       )
     ''');
     await customStatement('''
       CREATE TABLE IF NOT EXISTS sync_v2_tombstones (
         owner_id TEXT NOT NULL,
+        catalog_scope TEXT NOT NULL DEFAULT 'private',
         scope TEXT NOT NULL,
         entity_id TEXT NOT NULL,
         revision INTEGER NOT NULL CHECK (revision >= 0),
-        PRIMARY KEY (owner_id, scope, entity_id)
+        PRIMARY KEY (owner_id, catalog_scope, scope, entity_id)
       )
     ''');
   }
@@ -567,13 +573,14 @@ class LocalDatabase extends GeneratedDatabase {
     await customStatement('''
       CREATE TABLE IF NOT EXISTS library_changes (
         owner_id TEXT NOT NULL,
+        catalog_scope TEXT NOT NULL DEFAULT 'private',
         field TEXT NOT NULL,
         entity_id TEXT NOT NULL,
         value TEXT NOT NULL,
         revision INTEGER NOT NULL,
         op_id TEXT NOT NULL,
         pending INTEGER NOT NULL CHECK (pending IN (0, 1)),
-        PRIMARY KEY (owner_id, field, entity_id)
+        PRIMARY KEY (owner_id, catalog_scope, field, entity_id)
       )
     ''');
     if (!backfill) return;
@@ -613,13 +620,125 @@ class LocalDatabase extends GeneratedDatabase {
     }
   }
 
+  Future<void> _upgradeCatalogScopeAndV3Domains() async {
+    final catalogColumns = await customSelect(
+      'PRAGMA table_info(cloud_material_catalog)',
+    ).get();
+    if (!catalogColumns.any(
+      (column) => column.read<String>('name') == 'catalog_scope',
+    )) {
+      await customStatement(
+        "ALTER TABLE cloud_material_catalog ADD COLUMN catalog_scope TEXT NOT NULL DEFAULT 'private'",
+      );
+    }
+
+    await customStatement('''
+      CREATE TABLE sync_v3_domain_cursor_v35 (
+        project_id TEXT NOT NULL, local_uid TEXT NOT NULL, cloud_owner_uid TEXT NOT NULL,
+        domain TEXT NOT NULL CHECK(domain IN ('platformCatalog','catalog','progress','wordBank')),
+        generation INTEGER NOT NULL CHECK(generation>0), revision INTEGER NOT NULL CHECK(revision>=0),
+        PRIMARY KEY(project_id,local_uid,cloud_owner_uid,domain)
+      )
+    ''');
+    await customStatement('''
+      INSERT INTO sync_v3_domain_cursor_v35
+      SELECT project_id, local_uid, cloud_owner_uid, domain, generation, revision
+      FROM sync_v3_domain_cursor
+    ''');
+    await customStatement('DROP TABLE sync_v3_domain_cursor');
+    await customStatement(
+      'ALTER TABLE sync_v3_domain_cursor_v35 RENAME TO sync_v3_domain_cursor',
+    );
+
+    final manifestCols = await customSelect(
+      'PRAGMA table_info(sync_v2_manifest_catalog)',
+    ).get();
+    if (!manifestCols.any((c) => c.read<String>('name') == 'catalog_scope')) {
+      await customStatement('''
+        CREATE TABLE sync_v2_manifest_catalog_v35 (
+          owner_id TEXT NOT NULL,
+          catalog_scope TEXT NOT NULL DEFAULT 'private',
+          scope TEXT NOT NULL,
+          entity_id TEXT NOT NULL,
+          payload_json TEXT NOT NULL,
+          PRIMARY KEY (owner_id, catalog_scope, scope, entity_id)
+        )
+      ''');
+      await customStatement('''
+        INSERT INTO sync_v2_manifest_catalog_v35
+          (owner_id, catalog_scope, scope, entity_id, payload_json)
+        SELECT owner_id, 'private', scope, entity_id, payload_json
+        FROM sync_v2_manifest_catalog
+      ''');
+      await customStatement('DROP TABLE sync_v2_manifest_catalog');
+      await customStatement(
+        'ALTER TABLE sync_v2_manifest_catalog_v35 RENAME TO sync_v2_manifest_catalog',
+      );
+    }
+
+    final tombstoneCols = await customSelect(
+      'PRAGMA table_info(sync_v2_tombstones)',
+    ).get();
+    if (!tombstoneCols.any((c) => c.read<String>('name') == 'catalog_scope')) {
+      await customStatement('''
+        CREATE TABLE sync_v2_tombstones_v35 (
+          owner_id TEXT NOT NULL,
+          catalog_scope TEXT NOT NULL DEFAULT 'private',
+          scope TEXT NOT NULL,
+          entity_id TEXT NOT NULL,
+          revision INTEGER NOT NULL CHECK (revision >= 0),
+          PRIMARY KEY (owner_id, catalog_scope, scope, entity_id)
+        )
+      ''');
+      await customStatement('''
+        INSERT INTO sync_v2_tombstones_v35
+          (owner_id, catalog_scope, scope, entity_id, revision)
+        SELECT owner_id, 'private', scope, entity_id, revision
+        FROM sync_v2_tombstones
+      ''');
+      await customStatement('DROP TABLE sync_v2_tombstones');
+      await customStatement(
+        'ALTER TABLE sync_v2_tombstones_v35 RENAME TO sync_v2_tombstones',
+      );
+    }
+
+    final libCols = await customSelect(
+      'PRAGMA table_info(library_changes)',
+    ).get();
+    if (!libCols.any((c) => c.read<String>('name') == 'catalog_scope')) {
+      await customStatement('''
+        CREATE TABLE library_changes_v35 (
+          owner_id TEXT NOT NULL,
+          catalog_scope TEXT NOT NULL DEFAULT 'private',
+          field TEXT NOT NULL,
+          entity_id TEXT NOT NULL,
+          value TEXT NOT NULL,
+          revision INTEGER NOT NULL,
+          op_id TEXT NOT NULL,
+          pending INTEGER NOT NULL CHECK (pending IN (0, 1)),
+          PRIMARY KEY (owner_id, catalog_scope, field, entity_id)
+        )
+      ''');
+      await customStatement('''
+        INSERT INTO library_changes_v35
+          (owner_id, catalog_scope, field, entity_id, value, revision, op_id, pending)
+        SELECT owner_id, 'private', field, entity_id, value, revision, op_id, pending
+        FROM library_changes
+      ''');
+      await customStatement('DROP TABLE library_changes');
+      await customStatement(
+        'ALTER TABLE library_changes_v35 RENAME TO library_changes',
+      );
+    }
+  }
+
   Future<void> _seedLibraryChange(
     String owner,
     String field,
     String id,
     String value,
   ) => customStatement(
-    'INSERT OR IGNORE INTO library_changes VALUES (?, ?, ?, ?, 1, ?, 1)',
+    'INSERT OR IGNORE INTO library_changes (owner_id, field, entity_id, value, revision, op_id, pending) VALUES (?, ?, ?, ?, 1, ?, 1)',
     [owner, field, id, value, const Uuid().v4()],
   );
 

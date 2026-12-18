@@ -9,7 +9,7 @@ const { onSchedule } = require('firebase-functions/v2/scheduler');
 const { runScheduledRetention } = require('./sync-retention-schedule.cjs');
 const { defineBoolean, defineString } = require('firebase-functions/params');
 const { isReadOnlyLogin, isGoogleOwner, readerEmail } = require('./access.cjs');
-const { createMediaPlaybackHandler, verifiedMediaPath } = require('./media-playback.cjs');
+const { createMediaPlaybackHandler, verifiedMediaPath, verifiedPlatformMediaPath } = require('./media-playback.cjs');
 const { createMaterialTextReader, createCloudStorageBrowser, createCloudStorageUrlReader, createCloudStorageTextReader } = require('./material-text-reader.cjs');
 const { createJournalWriter } = require('./sync-delta.cjs');
 const { createCatalogProjector } = require('./catalog-projector.cjs');
@@ -26,6 +26,8 @@ const {retainDomain}=require('./sync-v3-retention.cjs');
 const {publishWordBankBaseline}=require('./sync-v3-word-bank-baseline.cjs');
 const {collectWordBaselines}=require('./sync-v3-baseline-gc.cjs');
 const {createWriterMaintenance}=require('./sync-writer-maintenance.cjs');
+const { PLATFORM_OWNER } = require('./sync-v3-domain.cjs');
+const { ensureUserSyncV3Bootstrap } = require('./sync-v3-user-bootstrap.cjs');
 const {createCategoryChangeHandler}=require('./category-taxonomy.cjs');
 
 initializeApp();
@@ -75,31 +77,50 @@ exports.scheduledCatalogRetention = onSchedule({
   });
   const uid=retentionOwner.value().trim();
   if(!uid)throw new Error('V3 retention owner required.');
-  const run=async domain=>{
+  const run=async(targetUid,domain)=>{
     const mode=domain==='wordBank'?wordBankRetentionMode.value():retentionMode.value();
-    if(domain==='wordBank'&&mode==='apply')await publishWordBankBaseline({...v3Options,uid});
-    const result=await retainDomain({...v3Options,uid,domain,mode});
-    if(domain==='wordBank')await collectWordBaselines({...v3Options,uid,mode});
+    if(domain==='wordBank'&&mode==='apply')await publishWordBankBaseline({...v3Options,uid:targetUid});
+    const result=await retainDomain({...v3Options,uid:targetUid,domain,mode});
+    if(domain==='wordBank')await collectWordBaselines({...v3Options,uid:targetUid,mode});
     return result;
   };
-  const results=await Promise.allSettled(['catalog','progress','wordBank'].map(run));
+  const targets=[
+    [PLATFORM_OWNER,'catalog'],
+    ...['catalog','progress','wordBank'].map(d=>[uid,d]),
+  ];
+  const results=await Promise.allSettled(targets.map(([targetUid,domain])=>run(targetUid,domain)));
   for(const r of results)if(r.status==='rejected')console.error('V3 retention failed.',{code:r.reason?.code??'unknown'});
   return results.map(r=>r.status);
 }));
 exports.projectV3PublicationInbox=onDocumentCreated({
   document:'users/{uid}/publicationProjectionInbox/{inboxId}',region:deltaRegion,retry:false,
 },event=>usesV3()?v3Inbox.process(event.params.uid,event.params.inboxId):null);
+exports.projectPlatformV3PublicationInbox=onDocumentCreated({
+  document:'platformCatalog/v1/publicationProjectionInbox/{inboxId}',region:deltaRegion,retry:false,
+},event=>usesV3()?v3Inbox.process(PLATFORM_OWNER,event.params.inboxId):null);
 exports.recoverV3PublicationInbox=onSchedule({
   schedule:'every 5 minutes',region:deltaRegion,maxInstances:1,retryCount:0,
 },async()=>{
   if(!usesV3())return null;
   const uid=retentionOwner.value().trim();
-  if(!uid)throw new Error('V3 recovery owner required.');
-  const jobs=[v3Inbox.recoverDue(uid),...['catalog','progress','wordBank'].map(domain=>v3Recovery.recoverDue(uid,domain))];
+  const jobs=[
+    v3Inbox.recoverDue(PLATFORM_OWNER),
+    v3Recovery.recoverDue(PLATFORM_OWNER,'catalog'),
+    ...(uid?[v3Inbox.recoverDue(uid),...['catalog','progress','wordBank'].map(domain=>v3Recovery.recoverDue(uid,domain))]:[]),
+  ];
   const results=await Promise.allSettled(jobs);
   for(const r of results)if(r.status==='rejected')console.error('V3 recovery failed.',{code:r.reason?.code??'unknown'});
   return results.map(r=>r.status);
 });
+
+exports.bootstrapUserSyncV3=onCall({
+  region:deltaRegion,timeoutSeconds:30,invoker:'public',
+},writerMaintenance.callable(async request=>{
+  const uid=request.auth?.uid;
+  if(!id(uid))throw new HttpsError('unauthenticated','Sign in to initialize sync.');
+  if(isReadOnlyLogin(request.auth.token))throw new HttpsError('permission-denied','Read-only account cannot initialize sync.');
+  return ensureUserSyncV3Bootstrap({db:getFirestore(),FieldValue,uid});
+}));
 
 exports.syncCategoryChange=onCall({region:deltaRegion,timeoutSeconds:30,invoker:"public"},
   writerMaintenance.callable(createCategoryChangeHandler({db:getFirestore(),HttpsError})));
@@ -124,10 +145,11 @@ function catalogMutation(event, scope, id) {
   };
 }
 
-async function projectCatalogWhenEnabled(event, scope, id) {
+async function projectCatalogWhenEnabled(event, scope, id, ownerOverride = null) {
   try {
     if(usesV3()){
-      const {uid,materialId,language,documentId}=event.params;
+      const uid = ownerOverride ?? event.params.uid;
+      const {materialId,language,documentId}=event.params;
       if(scope==='subtitles'&&!['en','zh'].includes(language))return null;
       const relativePath={
         materials:'materials/'+id,subtitles:'materials/'+materialId+'/subtitleTracks/'+language,
@@ -137,6 +159,7 @@ async function projectCatalogWhenEnabled(event, scope, id) {
       return dispatchCatalogSource({db:getFirestore(),uid,event,relativePath,
         projectCatalog:({eventId,targets})=>v3Recovery.run(uid,'catalog',eventId,{targets})});
     }
+    if (ownerOverride) return null;
     const enabled = accountSnapshotEnabled.value();
     if (!enabled) return null;
     const { uid, materialId, language, documentId } = event.params;
@@ -205,6 +228,24 @@ exports.projectCatalogLibraryChange = onDocumentWritten({
   ...catalogTriggerOptions,
   document: 'users/{uid}/libraryChanges/{changeId}',
 }, (event) => projectCatalogWhenEnabled(event, 'library', event.params.changeId));
+exports.projectPlatformCatalogMaterialChange = onDocumentWritten({
+  ...catalogTriggerOptions,
+  document: 'platformCatalog/v1/materials/{materialId}',
+}, (event) => projectCatalogWhenEnabled(event, 'materials', event.params.materialId, PLATFORM_OWNER));
+exports.projectPlatformCatalogSubtitleChange = onDocumentWritten({
+  ...catalogTriggerOptions,
+  document: 'platformCatalog/v1/materials/{materialId}/subtitleTracks/{language}',
+}, (event) => projectCatalogWhenEnabled(event, 'subtitles', `${event.params.materialId}:${event.params.language}`, PLATFORM_OWNER));
+exports.projectPlatformCatalogLearningChange = onDocumentWritten({
+  ...catalogTriggerOptions,
+  document: 'platformCatalog/v1/materials/{materialId}/learningDocuments/{documentId}',
+}, (event) => event.params.documentId === 'current'
+  ? projectCatalogWhenEnabled(event, 'learning', `${event.params.materialId}:current`, PLATFORM_OWNER)
+  : null);
+exports.projectPlatformCatalogLibraryChange = onDocumentWritten({
+  ...catalogTriggerOptions,
+  document: 'platformCatalog/v1/libraryChanges/{changeId}',
+}, (event) => projectCatalogWhenEnabled(event, 'library', event.params.changeId, PLATFORM_OWNER));
 exports.journalProgressChange = onDocumentWritten({
   document: 'users/{uid}/progress/{materialId}', region: deltaRegion, retry: true,
 }, (event) => legacyJournal(event, 'progress', event.params.materialId, event.params.materialId));
@@ -255,6 +296,8 @@ exports.openMaterialPlayback = onCall({
 }, createMediaPlaybackHandler({
   verifyMaterial: (owner, materialId, sha256) =>
     verifiedMediaPath(getFirestore(), owner, materialId, sha256),
+  verifyPlatformMaterial: (materialId, sha256) =>
+    verifiedPlatformMediaPath(getFirestore(), materialId, sha256),
   signRead: async (path, expires) => {
     const [url] = await getStorage().bucket().file(path).getSignedUrl({
       version: 'v4',

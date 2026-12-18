@@ -106,7 +106,7 @@ function validateAccountCatalogSnapshot(snapshot) {
     assertOnlyKeys(material, [
       'id', 'displayName', 'sourceFileName', 'assetId', 'sha256',
       'byteLength', 'mediaType', 'revision', 'folderIds', 'libraryFields',
-      'subtitleTracks', 'learningManifest',
+      'subtitleTracks', 'learningManifest', 'storagePath',
       'publishedAt', 'publishedAtPrecision', 'sourceChannelId', 'sourceChannelName',
     ], 'material');
     assertId(material.id, 'material ID');
@@ -114,6 +114,9 @@ function validateAccountCatalogSnapshot(snapshot) {
     if (material.sourceFileName !== null &&
         material.sourceFileName !== undefined) {
       assertString(material.sourceFileName, 'source file name', 1024);
+    }
+    if (material.storagePath !== null && material.storagePath !== undefined) {
+      assertString(material.storagePath, 'storage path', 1024);
     }
     for (const key of ['publishedAt','publishedAtPrecision','sourceChannelId','sourceChannelName']) {
       if (material[key] != null) assertString(material[key], key, 256);

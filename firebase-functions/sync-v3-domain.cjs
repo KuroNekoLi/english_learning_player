@@ -3,14 +3,21 @@ const {collection:scheduledDecisions}=require('./scheduled-publication-view.cjs'
 const {createHash}=require('node:crypto');
 const {firestoreDocumentSizeBytes,SNAPSHOT_SAFE_BYTES}=require('./account-snapshot.cjs');
 const DOMAINS=['catalog','progress','wordBank'];
+const PLATFORM_OWNER='platform';
 const MAX_ATTEMPTS=3;
 const ID=/^[A-Za-z0-9_-]{1,128}$/;
 const hash=v=>createHash('sha256').update(v).digest('hex');
 const integer=(v,min=0)=>Number.isSafeInteger(v)&&v>=min;
+function rootPrefix(uid){
+  if(typeof uid!=='string'||!ID.test(uid))throw new TypeError('Invalid owner scope.');
+  return uid===PLATFORM_OWNER?'platformCatalog/v1/':'users/'+uid+'/';
+}
 function domainPaths(uid,domain){
   if(typeof uid!=='string'||!ID.test(uid)||!DOMAINS.includes(domain))throw new TypeError('Invalid domain scope.');
-  const state='users/'+uid+'/syncV3/'+domain+'State';
-  return {state,manifest:'users/'+uid+'/syncV3/manifest',
+  if(uid===PLATFORM_OWNER&&domain!=='catalog')throw new TypeError('Invalid platform domain scope.');
+  const root=rootPrefix(uid);
+  const state=root+'syncV3/'+domain+'State';
+  return {state,manifest:root+'syncV3/manifest',
     receipt:id=>state+'/receipts/'+hash(id),
     snapshot:g=>state+'/snapshots/g'+g,
     event:(g,s)=>state+'/events/g'+g+'-e'+String(s).padStart(16,'0'),
@@ -29,13 +36,13 @@ function validateDomainState(s,domain){
 }
 async function runDomainProjection({db,FieldValue,uid,domain,eventId,operation,logger=console,publicationId,sourceRecoveryToken,prepare}){
   if(typeof eventId!=='string'||!eventId||eventId.length>4096||typeof prepare!=='function')throw new TypeError('Invalid event.');
-  const paths=domainPaths(uid,domain),eventHash=hash(eventId),receiptPath=paths.receipt(eventId),root='users/'+uid+'/';
+  const paths=domainPaths(uid,domain),eventHash=hash(eventId),receiptPath=paths.receipt(eventId),root=rootPrefix(uid);
   const allowedSource=domain==='catalog'?/^(materials|libraryChanges|standaloneSubtitleFiles)\//:domain==='progress'?/^progress\//:/^(wordBank|wordContexts)\//;
   const metrics={domain,operation,event_id_hash:eventHash,attempts:0,document_read_attempts:0,document_write_attempts:0,duplicate_event:false,skipped_noop:false};
   if(publicationId)metrics.publication_id_hash=hash(publicationId);
   const started=Date.now();
-  try{
-    const result=await db.runTransaction(async tx=>{
+  const execute=async()=>{
+    return db.runTransaction(async tx=>{
       metrics.attempts++;
       const get=async path=>{metrics.document_read_attempts++;return tx.get(db.doc(path));};
       const receipt=await get(receiptPath);
@@ -52,7 +59,11 @@ async function runDomainProjection({db,FieldValue,uid,domain,eventId,operation,l
           return {generation:data.generation,sequence:data.sequence,duplicate:true};
         }
       }else if(sourceRecoveryToken)throw new Error('Recovery receipt missing.');
-      const state=validateDomainState((await get(paths.state)).data(),domain);
+      const stateSnap=await get(paths.state);
+      if(!stateSnap.exists&&uid!==PLATFORM_OWNER){
+        throw Object.assign(new Error('V3 user bootstrap required.'),{code:'sync_v3_bootstrap_needed'});
+      }
+      const state=validateDomainState(stateSnap.data(),domain);
       if(!state.ready)throw Object.assign(new Error('V3 domain not ready.'),{code:'sync_v3_not_ready'});
       const read=path=>{
         if(typeof path!=='string'||!path.startsWith(root)||
@@ -107,8 +118,22 @@ async function runDomainProjection({db,FieldValue,uid,domain,eventId,operation,l
       (recovering?set:create)(receiptPath,{eventIdHash:eventHash,generation:state.generation,sequence:revision,ignored:!events.length,createdAt:FieldValue.serverTimestamp()});
       return {generation:state.generation,sequence:revision,duplicate:false};
     },{maxAttempts:MAX_ATTEMPTS});
+  };
+  try{
+    let result;
+    try{
+      result=await execute();
+    }catch(e){
+      if(e?.code==='sync_v3_bootstrap_needed'&&uid!==PLATFORM_OWNER){
+        const {ensureUserSyncV3Bootstrap}=require('./sync-v3-user-bootstrap.cjs');
+        await ensureUserSyncV3Bootstrap({db,FieldValue,uid});
+        result=await execute();
+      }else{
+        throw e;
+      }
+    }
     logger.info({...metrics,result:'success',latency_ms:Date.now()-started});
     return result;
   }catch(e){logger.info({...metrics,result:'failure',terminal_contention:e.code===10||e.code==='ABORTED',latency_ms:Date.now()-started});throw e;}
 }
-module.exports={DOMAINS,MAX_ATTEMPTS,domainPaths,initialDomainState,validateDomainState,runDomainProjection};
+module.exports={DOMAINS,PLATFORM_OWNER,MAX_ATTEMPTS,rootPrefix,domainPaths,initialDomainState,validateDomainState,runDomainProjection};

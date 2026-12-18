@@ -52,6 +52,7 @@ final class CloudMaterialMetadata {
     required this.byteLength,
     required this.mediaType,
     required this.storagePath,
+    this.catalogScope = 'private',
     required this.opId,
     required this.payloadHash,
   });
@@ -68,13 +69,32 @@ final class CloudMaterialMetadata {
   final int byteLength;
   final String mediaType;
   final String storagePath;
+  final String catalogScope;
   final String opId;
   final String payloadHash;
 
+  bool get isPlatform => catalogScope == 'platform';
+
+  static bool isValidPlatformStoragePath(
+    String path,
+    String assetId,
+    String sha256,
+  ) {
+    if (path == 'platform/assets/$assetId/$sha256') return true;
+    final parts = path.split('/');
+    return parts.length == 5 &&
+        parts[0] == 'users' &&
+        RegExp(r'^[A-Za-z0-9_-]{1,128}$').hasMatch(parts[1]) &&
+        parts[2] == 'assets' &&
+        parts[3] == assetId &&
+        parts[4] == sha256;
+  }
+
   static CloudMaterialMetadata fromDocument(
     String uid,
-    Map<String, Object?> fields,
-  ) {
+    Map<String, Object?> fields, {
+    String? scopeOverride,
+  }) {
     final materialId = fields['materialId'];
     final assetId = fields['audioAssetId'];
     final sha = fields['assetSha256'];
@@ -85,10 +105,14 @@ final class CloudMaterialMetadata {
     final sourceFileName = fields['sourceFileName'];
     final opId = fields['opId'];
     final payloadHash = fields['payloadHash'];
+    final rawScope = scopeOverride ?? fields['catalogScope'];
+    final isPlatformScope =
+        rawScope == 'platform' || fields['ownerId'] == 'platform';
+    final expectedOwner = isPlatformScope ? 'platform' : uid;
     final id = RegExp(r'^[A-Za-z0-9_-]{1,128}$');
     final digest = RegExp(r'^[a-f0-9]{64}$');
     if (fields['schemaVersion'] != 1 ||
-        fields['ownerId'] != uid ||
+        fields['ownerId'] != expectedOwner ||
         fields['status'] != 'cloudReady' ||
         materialId is! String ||
         !id.hasMatch(materialId) ||
@@ -102,7 +126,9 @@ final class CloudMaterialMetadata {
         mime is! String ||
         !supportedMediaTypes.contains(mime) ||
         path is! String ||
-        path != 'users/$uid/assets/$assetId/$sha' ||
+        (isPlatformScope
+            ? !isValidPlatformStoragePath(path, assetId, sha)
+            : path != 'users/$uid/assets/$assetId/$sha') ||
         title is! String ||
         title.isEmpty ||
         (sourceFileName != null &&
@@ -136,6 +162,7 @@ final class CloudMaterialMetadata {
       byteLength: size,
       mediaType: mime,
       storagePath: path,
+      catalogScope: isPlatformScope ? 'platform' : 'private',
       opId: opId,
       payloadHash: payloadHash,
     );
@@ -144,7 +171,7 @@ final class CloudMaterialMetadata {
   Map<String, Object> toFirestoreDocument(String uid) {
     return {
       'schemaVersion': 1,
-      'ownerId': uid,
+      'ownerId': isPlatform ? 'platform' : uid,
       'materialId': materialId,
       'title': title,
       'sourceFileName': ?sourceFileName,
@@ -162,6 +189,11 @@ final class CloudMaterialMetadata {
       'status': 'cloudReady',
     };
   }
+
+  Map<String, Object> toLocalCatalogDocument(String uid) => {
+    ...toFirestoreDocument(uid),
+    'catalogScope': catalogScope,
+  };
 }
 
 enum CloudDownloadPhase { queued, audio, subtitles, failed }

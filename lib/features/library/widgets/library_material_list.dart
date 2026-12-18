@@ -508,6 +508,19 @@ final class _MaterialTile extends StatelessWidget {
       trailing: selecting
           ? null
           : LibraryItemMenu(
+              availableActions: material.isPlatform
+                  ? const {
+                      LibraryItemAction.downloadOffline,
+                      LibraryItemAction.information,
+                    }
+                  : const {
+                      LibraryItemAction.multiSelect,
+                      LibraryItemAction.rename,
+                      LibraryItemAction.move,
+                      LibraryItemAction.delete,
+                      LibraryItemAction.importSubtitles,
+                      LibraryItemAction.information,
+                    },
               onSelected: onAction,
               showOfflineDownload:
                   downloadProgress != null ||

@@ -159,13 +159,17 @@ final class FirebaseSyncV2CatalogTransport {
     required Map<String, Object?> body,
   }) async {
     final session = documents.session, caller = session.uid;
-    if (uid.isEmpty ||
-        session.cloudUid != uid ||
-        caller == null ||
-        parent.length != 4 ||
-        parent[0] != 'users' ||
-        parent[1] != uid ||
-        !((parent[2] == 'syncV2' &&
+    final isPlatform =
+        parent.length == 4 &&
+        parent[0] == 'platformCatalog' &&
+        parent[1] == 'v1' &&
+        parent[2] == 'syncV3' &&
+        parent[3] == 'catalogState';
+    final isOwner =
+        parent.length == 4 &&
+        parent[0] == 'users' &&
+        parent[1] == uid &&
+        ((parent[2] == 'syncV2' &&
                 const [
                   'catalogEvents',
                   'wordBankEvents',
@@ -175,7 +179,11 @@ final class FirebaseSyncV2CatalogTransport {
                   'catalogState',
                   'progressState',
                   'wordBankState',
-                ].contains(parent[3])))) {
+                ].contains(parent[3])));
+    if (uid.isEmpty ||
+        session.cloudUid != uid ||
+        caller == null ||
+        (!isPlatform && !isOwner)) {
       throw const SyncFailure(
         SyncFailureKind.unauthenticated,
         'account_changed',
