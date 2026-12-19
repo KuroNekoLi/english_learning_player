@@ -1,0 +1,337 @@
+[
+  {
+    "id": 750001,
+    "kind": "news",
+    "publisher": "ELP 原創練習",
+    "sourceTitle": "Can You Trust an AI Quote?",
+    "cover": "design/news/cover.png",
+    "pair": "A　對照錄音",
+    "compare": "同樣是「核實」，誰在查、查什麼？",
+    "intro": "記者要核對引言，聽眾要確認來電者的身分。讀讀看，兩句的 check 後面各接了什麼。",
+    "queries": [
+      "check",
+      "voice",
+      "source",
+      "look for"
+    ],
+    "sound": false,
+    "srt": "1\n00:00:00,000 --> 00:00:06,000\nBefore printing a quote, reporters check it against the original recording.\n刊登引言前，記者會對照原始錄音核實內容。\n\n2\n00:00:06,000 --> 00:00:12,000\nA chatbot can make up a sentence that sounds just like the speaker.\n聊天機器人可以編出一句很像本人會說的話。\n\n3\n00:00:12,000 --> 00:00:18,000\nWhen you look for the source, listen to what came before the quote, too.\n尋找出處時，也要聽聽引言之前說了什麼。\n",
+    "notes": {
+      "0": [
+        [
+          "check it against",
+          "拿它跟另一份資料比對。"
+        ]
+      ],
+      "1": [
+        [
+          "make up",
+          "在這裡指編造。"
+        ]
+      ],
+      "2": [
+        [
+          "look for",
+          "尋找某物或資訊。"
+        ]
+      ]
+    },
+    "feature": {
+      "title": "Can You Trust an AI Quote?",
+      "zh": "一句話寫得像真的，記者要怎麼查證？",
+      "section": "媒體識讀",
+      "question": "記者用什麼來核對引言？",
+      "options": [
+        "其他報紙的標題",
+        "原始錄音",
+        "讀者的回饋"
+      ],
+      "answer": 1,
+      "why": "check A against B 是把 A 拿去和 B 核對。這裡的 it 指前面的 a quote。",
+      "cue": 0,
+      "anchor": "check it against"
+    }
+  },
+  {
+    "id": 750002,
+    "kind": "news",
+    "publisher": "ELP 原創練習",
+    "sourceTitle": "A Familiar Voice on the Phone",
+    "cover": "",
+    "pair": "B　確認身分",
+    "compare": "同樣是「核實」，誰在查、查什麼？",
+    "intro": "記者要核對引言，聽眾要確認來電者的身分。讀讀看，兩句的 check 後面各接了什麼。",
+    "queries": [
+      "check",
+      "voice",
+      "source",
+      "look for"
+    ],
+    "sound": false,
+    "srt": "1\n00:00:00,000 --> 00:00:06,000\nTo check who is calling, hang up and call back on a number you know.\n要確認來電者身分，先掛斷，再用你熟悉的號碼回撥。\n\n2\n00:00:06,000 --> 00:00:12,000\nA cloned voice can sound like someone in your family.\n複製出來的聲音可能聽起來像你的家人。\n\n3\n00:00:12,000 --> 00:00:18,000\nThe number on the screen may not tell you where the call came from.\n螢幕上的號碼未必能告訴你電話從哪裡打來。\n",
+    "notes": {
+      "0": [
+        [
+          "check who",
+          "確認是誰。"
+        ]
+      ],
+      "1": [
+        [
+          "sound like",
+          "聽起來像。"
+        ]
+      ],
+      "2": [
+        [
+          "came from",
+          "來自何處。"
+        ]
+      ]
+    },
+    "feature": {
+      "title": "A Familiar Voice on the Phone",
+      "zh": "聲音很熟，來電的人也熟嗎？",
+      "section": "數位生活",
+      "question": "原句建議用哪個號碼回撥？",
+      "options": [
+        "自己熟悉的號碼",
+        "對方剛提供的號碼",
+        "螢幕顯示的號碼"
+      ],
+      "answer": 0,
+      "why": "check 後面可以接一整個疑問子句，這裡要確認的是 who is calling。",
+      "cue": 0,
+      "anchor": "check who"
+    }
+  },
+  {
+    "id": 750004,
+    "kind": "podcast",
+    "publisher": "ELP 原創練習",
+    "sourceTitle": "Just One More Episode",
+    "cover": "design/news/sleep.png",
+    "pair": "",
+    "compare": "同樣是「核實」，誰在查、查什麼？",
+    "intro": "記者要核對引言，聽眾要確認來電者的身分。讀讀看，兩句的 check 後面各接了什麼。",
+    "queries": [
+      "check",
+      "voice",
+      "source",
+      "look for"
+    ],
+    "sound": false,
+    "srt": "1\n00:00:00,000 --> 00:00:06,000\nI stayed up to finish the last episode, even though I knew the ending.\n雖然早就知道結局，我還是熬夜看完了最後一集。\n\n2\n00:00:06,000 --> 00:00:12,000\nWas it the story, or did you just want a little time to yourself?\n是因為故事好看，還是你只是想有一點獨處時間？\n\n3\n00:00:12,000 --> 00:00:18,000\nMaybe both. Tonight I will switch off autoplay and see what happens.\n也許兩者都有。今晚我會關掉自動播放，看看結果如何。\n",
+    "notes": {
+      "0": [
+        [
+          "stayed up",
+          "到了平常睡覺時間還沒睡。"
+        ]
+      ],
+      "1": [
+        [
+          "time to yourself",
+          "屬於自己的時間。"
+        ]
+      ],
+      "2": [
+        [
+          "switch off",
+          "關閉某個功能。"
+        ]
+      ]
+    },
+    "feature": {
+      "title": "Just One More Episode",
+      "zh": "睡前那句「再看一集」，英文怎麼說？",
+      "section": "Podcast",
+      "question": "說話的人為什麼熬夜？",
+      "options": [
+        "準備考試",
+        "看完最後一集",
+        "等朋友回電"
+      ],
+      "answer": 1,
+      "why": "to finish 說明熬夜的目的，even though 則帶出出乎意料的補充。",
+      "cue": 0,
+      "anchor": "stayed up"
+    }
+  },
+  {
+    "id": 750010,
+    "kind": "news",
+    "publisher": "ELP 原創練習",
+    "sourceTitle": "A Camera at Eye Level",
+    "cover": "topic:0",
+    "sound": false,
+    "srt": "1\n00:00:00,000 --> 00:00:06,000\nLook for a small light on the frame when the camera is recording.\n相機錄影時，留意鏡框上的小燈。\n\n2\n00:00:06,000 --> 00:00:12,000\nPeople nearby may not notice it in bright sunlight.\n陽光太強，旁人可能根本沒注意到它。\n\n3\n00:00:12,000 --> 00:00:18,000\nAsk before you take a picture of someone else.\n拍別人之前，先問過對方。\n",
+    "notes": {
+      "0": [
+        [
+          "on the frame",
+          "在鏡框上。"
+        ]
+      ],
+      "1": [
+        [
+          "nearby",
+          "指附近的人或物。"
+        ]
+      ],
+      "2": [
+        [
+          "take a picture",
+          "拍照。"
+        ]
+      ]
+    },
+    "feature": {
+      "title": "A Camera at Eye Level",
+      "zh": "眼鏡上的鏡頭，誰知道它正在錄影？",
+      "section": "科技",
+      "question": "小燈裝在哪裡？",
+      "options": [
+        "鏡框上",
+        "手機背面",
+        "鏡片中央"
+      ],
+      "answer": 0,
+      "why": "frame 可以指畫框、窗框，在眼鏡的語境裡是鏡框。",
+      "cue": 0,
+      "anchor": "on the frame"
+    }
+  },
+  {
+    "id": 750011,
+    "kind": "news",
+    "publisher": "ELP 原創練習",
+    "sourceTitle": "The Price of Play",
+    "cover": "topic:1",
+    "sound": false,
+    "srt": "1\n00:00:00,000 --> 00:00:06,000\nSome free games make money by selling outfits for characters.\n有些免費遊戲靠販賣角色服裝賺錢。\n\n2\n00:00:06,000 --> 00:00:12,000\nA new outfit might change the look of a character without changing its skills.\n新服裝可能只改變角色外觀，技能維持原樣。\n\n3\n00:00:12,000 --> 00:00:18,000\nCheck the price in real money before you spend virtual coins.\n花掉虛擬幣前，先確認實際要付多少錢。\n",
+    "notes": {
+      "0": [
+        [
+          "by selling",
+          "透過販售。"
+        ]
+      ],
+      "1": [
+        [
+          "without changing",
+          "沒有改變。"
+        ]
+      ],
+      "2": [
+        [
+          "virtual coins",
+          "遊戲中的虛擬貨幣。"
+        ]
+      ]
+    },
+    "feature": {
+      "title": "The Price of Play",
+      "zh": "遊戲免費，錢從哪裡來？",
+      "section": "文化",
+      "question": "文中提到遊戲靠什麼賺錢？",
+      "options": [
+        "播放廣告",
+        "收取月費",
+        "販售角色服裝"
+      ],
+      "answer": 2,
+      "why": "by 後面接動名詞，說明賺錢的方式。",
+      "cue": 0,
+      "anchor": "by selling"
+    }
+  },
+  {
+    "id": 750012,
+    "kind": "news",
+    "publisher": "ELP 原創練習",
+    "sourceTitle": "When Prices Slow Down",
+    "cover": "topic:2",
+    "sound": false,
+    "srt": "1\n00:00:00,000 --> 00:00:06,000\nWhen inflation slows, prices can still go up, just at a slower pace.\n通膨趨緩時，物價仍可能上漲，只是漲得比較慢。\n\n2\n00:00:06,000 --> 00:00:12,000\nImagine your usual lunch went from ten dollars to eleven.\n假設你平時吃的午餐從十元漲到十一元。\n\n3\n00:00:12,000 --> 00:00:18,000\nIf it rises to eleven fifty next year, the increase is smaller but lunch costs more.\n如果明年又漲到十一元五角，漲幅變小了，但午餐還是更貴了。\n",
+    "notes": {
+      "0": [
+        [
+          "at a slower pace",
+          "以更慢的速度。"
+        ]
+      ],
+      "1": [
+        [
+          "went from",
+          "從某個數值變到另一個數值。"
+        ]
+      ],
+      "2": [
+        [
+          "rises to",
+          "上升到某個數值。"
+        ]
+      ]
+    },
+    "feature": {
+      "title": "When Prices Slow Down",
+      "zh": "通膨降溫，帳單會變小嗎？",
+      "section": "財經",
+      "question": "通膨趨緩時，物價仍可能怎麼變？",
+      "options": [
+        "一定維持不變",
+        "繼續上漲，但漲得較慢",
+        "一定下跌"
+      ],
+      "answer": 1,
+      "why": "slows 描述速度，go up 才指出價格變動的方向。",
+      "cue": 0,
+      "anchor": "at a slower pace"
+    }
+  },
+  {
+    "id": 750013,
+    "kind": "news",
+    "publisher": "ELP 原創練習",
+    "sourceTitle": "More Than a Chip",
+    "cover": "topic:3",
+    "sound": false,
+    "srt": "1\n00:00:00,000 --> 00:00:06,000\nThe cost of a chip includes testing as well as manufacturing.\n晶片成本除了製造，也包含測試。\n\n2\n00:00:06,000 --> 00:00:12,000\nEngineers look for tiny defects before a chip leaves the factory.\n晶片出廠前，工程師會找出微小的瑕疵。\n\n3\n00:00:12,000 --> 00:00:18,000\nA single flaw can stop an entire device from working.\n一個小缺陷就可能讓整台裝置無法運作。\n",
+    "notes": {
+      "0": [
+        [
+          "as well as",
+          "除了後者，也包含前者。"
+        ]
+      ],
+      "1": [
+        [
+          "look for",
+          "尋找。"
+        ]
+      ],
+      "2": [
+        [
+          "stop",
+          "阻止某件事發生，常用 stop A from doing B。"
+        ]
+      ]
+    },
+    "feature": {
+      "title": "More Than a Chip",
+      "zh": "一顆晶片的成本，還包括什麼？",
+      "section": "產業",
+      "question": "除了製造，原句還提到哪一項成本？",
+      "options": [
+        "運輸",
+        "廣告",
+        "測試"
+      ],
+      "answer": 2,
+      "why": "testing 和 manufacturing 是由 as well as 連接的兩項成本。",
+      "cue": 0,
+      "anchor": "as well as"
+    }
+  }
+]

@@ -1,4 +1,6 @@
 # Editorial Reader — Design System v1.0
+
+> WP-22 · 2026-12-19 已採用使用者確認的 Newsroom 版面。全平台預設共用刊頭、選讀、Podcast、跨篇查句及我的複習。桌面工具列與窄螢幕底部列通往教材庫、雲端、單字庫與設定。明暗與字型沿用 Editorial tokens，完整播放器沿用原精聽控制。
 日期：2026-11-27。狀態：Visual Baseline v1.0，使用者已確認 Editorial 視覺方向並回報人工驗證完成。Phase 5–6 主要 Flutter 實作已落地；Phase 7 發布驗收仍未全部完成。人工驗證未明列平台及檢查矩陣，不視為四平台、無障礙或上架 Gate PASS。詳見 [WP-22 交棒](agent/wp-22-editorial-handoff.md)。Figma Phase 1–3 初稿已建立；Phase 4 同步仍受 Starter MCP 額度限制。
 Figma: https://www.figma.com/design/E1cnuhAjVxOU3hfFewyfOW
 機器可讀 token：[editorial-tokens.json](design-system/editorial-tokens.json)。

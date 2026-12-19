@@ -1,5 +1,7 @@
 # 工程文件入口
 
+> [Newsroom 啟動與教材來源](../tool/newsroom/README.md) · [後續產品方向](newsroom-roadmap.md)
+
 > 狀態：Specification baseline v0.1。Stage 1 契約及 Stage 2 WP-02..10、Stage 3 WP-11～WP-14 已重驗；遠端 playlist metadata 與實機跨裝置 E2E 仍有未完成項目，Gate C 尚未通過。日期：2026-11-17。
 > 優先完成一條可量測的使用者旅程：Mac iCloud 資料夾新增 M4A＋雙 SRT → 自動配對匯入 → 雲端同步 → iPhone 同帳號續播。
 > 2026-11-21 納入 Web 為第四個正式支援目標。Web 實作與發布驗收列入 WP-17。2026-11-24 新增同 UID password 唯讀登入工作包 WP-18；正式 Firebase 設定、Rules/Functions 部署仍待執行。

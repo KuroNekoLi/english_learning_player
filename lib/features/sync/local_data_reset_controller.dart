@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/db/account_database_opener.dart';
 import '../../core/db/account_database_providers.dart';
 import '../../core/media_cache/media_cache_playback_gateway.dart';
+import '../listening_edition/news/news_repository.dart';
 import 'data/background_download_port.dart';
 import 'firebase_sync_dependencies.dart';
 import 'firebase_sync_view_model.dart';
@@ -57,6 +58,7 @@ final class LocalDataResetController extends Notifier<String?> {
           .read(mediaCachePlaybackGatewayProvider)
           ?.revokeProfile(scope.ownerId);
       await manager.purge(scope, resetter.resetLocalData);
+      await NewsRepository.purge(scope.storageKey);
       state = '本機資料已重置。請重新登入並啟用同步，從雲端重新取得教材。';
     } catch (_) {
       state = '重置未完成。請確認其他 ELP 視窗已關閉，再登入並重試。';

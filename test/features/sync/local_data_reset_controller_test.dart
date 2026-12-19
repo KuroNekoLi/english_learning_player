@@ -1,5 +1,9 @@
 import 'dart:async';
 
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:english_learning_player/features/listening_edition/edition_repository.dart';
+import 'package:english_learning_player/features/listening_edition/news/news_repository.dart';
+
 import 'package:drift/native.dart';
 import 'package:english_learning_player/core/db/account_database_opener.dart';
 import 'package:english_learning_player/core/db/account_database_providers.dart';
@@ -34,6 +38,13 @@ void main() {
   test(
     'reset gates concurrent requests and purges only the signed-out scope',
     () async {
+      final owner = AccountScope('owner').storageKey;
+      final other = AccountScope('other').storageKey;
+      SharedPreferences.setMockInitialValues({
+        EditionRepository.journalKey(owner): '{}',
+        EditionRepository.journalKey(other): '{}',
+        '${NewsRepository.storage}.$owner': <String>['{}'],
+      });
       final storage = _Storage();
       final container = ProviderContainer(
         overrides: [
@@ -63,6 +74,10 @@ void main() {
       expect(storage.events, ['signOut']);
       proceed.complete();
       await result;
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.containsKey(EditionRepository.journalKey(owner)), isFalse);
+      expect(prefs.containsKey('${NewsRepository.storage}.$owner'), isFalse);
+      expect(prefs.containsKey(EditionRepository.journalKey(other)), isTrue);
       expect(storage.events, ['signOut', 'purge:owner']);
       expect(container.read(localResetGateProvider), isFalse);
       expect(container.read(accountScopeProvider).ownerId, 'local-default');

@@ -80,6 +80,10 @@ flutter:
   uses-material-design: true
   assets:
     - assets/auth/google-sign-in.png
+    - assets/newsroom/first_issue.json
+    - design/news/cover.png
+    - design/news/sleep.png
+    - design/news/topics.png
     - assets/fonts/inter-OFL.txt
     - assets/fonts/notosanstc-OFL.txt
     - assets/fonts/sourceserif4-OFL.txt

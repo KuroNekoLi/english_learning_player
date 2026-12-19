@@ -7,6 +7,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'app/web_library_page.dart';
 import 'app/adaptive_app_shell.dart';
+import 'features/listening_edition/edition_repository.dart';
+import 'features/listening_edition/edition_view_model.dart';
 import 'core/analytics/analytics_service.dart';
 import 'core/analytics/firebase_analytics_service.dart';
 import 'core/audio/audio_engine_provider.dart';
@@ -51,10 +53,15 @@ Future<void> main() async {
   final webAuth = await WebFirebaseAuthAdapter.initialize();
   final analytics = createFirebaseAnalyticsService();
   analytics.record(AnalyticsEvent.appReady);
+  final journal = await EditionRepository.open();
   final engine = JustAudioAdapter();
   runApp(
     ProviderScope(
       overrides: [
+        editionRepositoryProvider.overrideWith(
+          (ref) =>
+              journal.forProfile(ref.watch(accountScopeProvider).storageKey),
+        ),
         analyticsServiceProvider.overrideWithValue(analytics),
         webFirebaseAuthPortProvider.overrideWithValue(webAuth),
         accountScopeProvider.overrideWith(
@@ -98,6 +105,7 @@ final class EnglishLearningWebApp extends ConsumerWidget {
     );
     return MaterialApp(
       key: ValueKey(uid),
+      debugShowCheckedModeBanner: false,
       title: _appName,
       builder: (context, child) => LocalDataResetOverlay(child: child!),
       theme: EditorialTheme.light,

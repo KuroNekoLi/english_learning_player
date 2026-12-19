@@ -9,6 +9,7 @@ import 'package:english_learning_player/features/sync/firebase_sync_dependencies
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:english_learning_player/features/sync/firebase_sync_view_model.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'cloud_material_retrieval_test.dart' show item, testScope, scope;
@@ -21,6 +22,7 @@ void main() {
       t.view.physicalSize = const Size(390, 844);
       addTearDown(t.view.resetDevicePixelRatio);
       addTearDown(t.view.resetPhysicalSize);
+      SharedPreferences.setMockInitialValues({});
       var wordReads = 0;
       var entryRefreshes = 0;
       final recent = item('recent fixture', DateTime.utc(2026, 12, 9));
@@ -60,6 +62,10 @@ void main() {
         find.byKey(const ValueKey('app-navigation-bottom')),
         findsOneWidget,
       );
+      expect(find.text('Newsroom'), findsOneWidget);
+      expect(find.text('Can You Trust an AI Quote?'), findsOneWidget);
+      await t.tap(find.widgetWithText(NavigationDestination, '雲端教材'));
+      await t.pumpAndSettle();
       expect(find.text('今天學點什麼？'), findsOneWidget);
       expect(find.text('查詢可用教材'), findsNothing);
       expect(wordReads, 0);
@@ -80,11 +86,8 @@ void main() {
       t.view.physicalSize = const Size(1280, 800);
       await t.pumpAndSettle();
       expect(entryRefreshes, 1);
-      expect(
-        t.widget<NavigationRail>(find.byType(NavigationRail)).extended,
-        isTrue,
-      );
-      await t.tap(find.text('雲端教材'));
+      expect(find.byType(NavigationBar), findsNothing);
+      await t.tap(find.byTooltip('雲端教材'));
       await t.pumpAndSettle();
       expect(
         t.widget<ChoiceChip>(find.widgetWithText(ChoiceChip, '近七天')).selected,
@@ -92,10 +95,7 @@ void main() {
       );
       t.view.physicalSize = const Size(800, 390);
       await t.pumpAndSettle();
-      expect(
-        t.widget<NavigationRail>(find.byType(NavigationRail)).extended,
-        isFalse,
-      );
+      expect(find.byType(NavigationBar), findsOneWidget);
       expect(t.takeException(), isNull);
       t.view.physicalSize = const Size(390, 844);
       await t.pumpAndSettle();
@@ -106,6 +106,9 @@ void main() {
       container.read(testScope.notifier).change(AccountScope('other'));
       await t.pumpAndSettle();
       expect(find.text('recent fixture'), findsNothing);
+      expect(find.text('Can You Trust an AI Quote?'), findsOneWidget);
+      await t.tap(find.widgetWithText(NavigationDestination, '雲端教材'));
+      await t.pumpAndSettle();
       expect(entryRefreshes, 2);
       expect(
         t.widget<ChoiceChip>(find.widgetWithText(ChoiceChip, '本日')).selected,

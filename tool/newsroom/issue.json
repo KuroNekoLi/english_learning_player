@@ -1,0 +1,158 @@
+{
+  "edition": "英國央行的下一步",
+  "compare": "這次決定與下一步",
+  "intro": "主播形容表決有多接近，總裁談未來會不會升息。這兩句各自留下了哪些可能？",
+  "items": [
+    {
+      "url": "https://www.youtube.com/watch?v=Hcei4T5_Ugk",
+      "title": "Will Rates Rise?",
+      "zh": "英國央行這回按兵不動。談到下一步，總裁留了多少餘地？",
+      "section": "財經",
+      "anchor": "can't rule out",
+      "pair": "總裁談下一步",
+      "question": "總裁對未來升息的態度是什麼？",
+      "options": [
+        "已經確定會升息",
+        "仍有升息的可能",
+        "可以排除升息"
+      ],
+      "answer": 1,
+      "why": "rule out 是「排除」。前面加上 can't，表示這個選項還在，但沒有承諾一定會做。",
+      "focus": "can't rule out",
+      "srtSha256": "f858d189eccf65b90fb4357722f2516e5c6d21f046d74b8584d50c28776c999c",
+      "audioSha256": "4bd6c107af0964da1780b9768913784b5f2c20986c8f122c6852f16ca5f50c4c",
+      "kitSha256": "97ee13592d1176275d17b944f8e87ee620bcf5bfbfae2894970687b24c18c1d2"
+    },
+    {
+      "url": "https://www.youtube.com/watch?v=Cm3fKGSdiMI",
+      "title": "Inside the Vote",
+      "zh": "一票之差，英國央行決定維持利率。",
+      "section": "財經",
+      "anchor": "close call",
+      "pair": "主播報導表決結果",
+      "question": "主播如何形容這次表決？",
+      "options": [
+        "毫無懸念",
+        "臨時取消",
+        "雙方票數非常接近"
+      ],
+      "answer": 2,
+      "why": "這裡的 a close call 形容結果很接近。下一句才揭曉票數，五比四決定維持利率。",
+      "srtSha256": "692761199a3e29e60b710ccdc6795a3b98e19d8d6cab277bd1bd21359f3d4943",
+      "audioSha256": "02c1f128425e86716d884f36d7e4d2eea43f55ffda48e0c1f020d097669e9844",
+      "kitSha256": "5816d50e024b09cf4a7739eeee79c93c4944756b94e115a1e908e0e26c6e9022"
+    },
+    {
+      "url": "https://www.youtube.com/watch?v=4xlH_IGokOM",
+      "title": "AirPods for Your Face",
+      "zh": "一副眼鏡，為什麼讓人想到耳機？",
+      "section": "科技",
+      "anchor": "good form factor",
+      "question": "來賓把普通款智慧眼鏡比作什麼？",
+      "options": [
+        "戴在臉上的 AirPods",
+        "口袋裡的相機",
+        "手腕上的手機"
+      ],
+      "answer": 0,
+      "why": "form factor 指硬體的形態與使用方式。來賓用熟悉的 AirPods 說明戴上眼鏡的感覺。",
+      "srtSha256": "71bb4235d84b03087cccb864711750e2ea3d72e0b29ff29e05be81db3fc4f704",
+      "audioSha256": "ec75dd9b6e9f5261be7cdb8be655dcb6780bf28778e7e7b243ce00e7bdbd30bb",
+      "kitSha256": "341062b428a49a46644c3629df265b6442ed3ff903335dfadadac91958b14f38"
+    },
+    {
+      "url": "https://www.youtube.com/watch?v=-osYqoFGEG0",
+      "title": "The Art of Ski Maps",
+      "zh": "一筆一畫，把整座雪山畫進書裡。",
+      "section": "設計",
+      "anchor": "he hand-painted 430",
+      "question": "這位畫家一生手繪了多少張滑雪地圖？",
+      "options": [
+        "43 張",
+        "430 張",
+        "4,300 張"
+      ],
+      "answer": 1,
+      "why": "over his lifetime 指一生累積的數量。hand-painted 強調每張都出自畫家的手。",
+      "focus": "hand-painted",
+      "srtSha256": "ec487d43d448d64d1f5f266fe5acf479758b58bdce9dc57ef81efa3eb2096cb3",
+      "audioSha256": "56c14c9b011119ecef37006614bcd6e4a90cc0e785e8f1a6dfb4123af20bdbb0",
+      "kitSha256": "5890173f62a7f697be1f2a1a9530a6d6a718fb0d344682fdc6c99d661edadc43"
+    },
+    {
+      "url": "https://www.youtube.com/watch?v=9POBe7XUnCc",
+      "title": "Who Controls AI?",
+      "zh": "微軟發出警訊，AI 正在逃離人類掌控嗎？",
+      "section": "科技",
+      "anchor": "evading human control",
+      "question": "微軟的警告提到 AI 正在做什麼？",
+      "options": [
+        "規避人類控制",
+        "停止學習",
+        "降低運算成本"
+      ],
+      "answer": 0,
+      "why": "evading 有主動規避的語氣。主播先說 quote，表示接下來直接引用警告中的用詞。",
+      "srtSha256": "1ec51a14560f6131101589155970e91576ca466b69a2829acd3ee7b8bc5b33df",
+      "audioSha256": "f2cbbe5e71a57adba1214ca0b8db9decde1560ea0943a64cc35dc574db7e24a1",
+      "kitSha256": "6ef72612c84f479945656ba2a2cd5213354c43b9e550c4987d9337cde53639f2"
+    },
+    {
+      "url": "https://www.youtube.com/watch?v=EI2lBvonuvE",
+      "title": "The Price of Memory",
+      "zh": "蘋果與美光合作，背後的記憶體行情怎麼走？",
+      "section": "產業",
+      "anchor": "a sharp rise in memory prices",
+      "question": "來賓怎麼形容記憶體價格？",
+      "options": [
+        "一直持平",
+        "緩慢下滑",
+        "大幅上漲"
+      ],
+      "answer": 2,
+      "why": "a sharp rise in 後面接上漲的項目。這裡是 memory prices。",
+      "srtSha256": "5e05edfd40568a7537cc663f63b1b772c43a7ff8eaa49bbb39721da973a99457",
+      "audioSha256": "2492d86689615250fcfa5aeecb2f3ff91d3ebe6924afd8ca6d74043fabebc51d",
+      "kitSha256": "1f40dd6b74ef98350cac6222b6a2e7bd17553e97153bb6a4cbb3608ab0cde292"
+    },
+    {
+      "url": "https://www.youtube.com/watch?v=827jYp3SkhM",
+      "title": "Disney’s Gaming Bet",
+      "zh": "迪士尼想和誰一起進軍遊戲市場？",
+      "section": "娛樂",
+      "anchor": "a slew of new gaming partners",
+      "question": "公司在尋找哪種新夥伴？",
+      "options": [
+        "電影發行商",
+        "遊戲業者",
+        "樂園營運商"
+      ],
+      "answer": 1,
+      "why": "a slew of 表示一大批，這裡接的是 new gaming partners。",
+      "srtSha256": "abea7c683127193be1890ccfcb90c9d5801a3e98b99b84aea9cd553b8f21c183",
+      "audioSha256": "4a4eb948d03846a8ea02c1016d3d263d072e1dc9196e65ee089c6cdb27efc29d",
+      "kitSha256": "e2f0d89ec0d95c02e32fe6312d903d096336d2500e42f94eab1dbb683e60ac44"
+    },
+    {
+      "local": "Why_Your_Brain_Fights_Sleep",
+      "kind": "podcast",
+      "title": "Why Your Brain Fights Sleep",
+      "zh": "身體好累，為何大腦卻不想睡？",
+      "section": "睡眠",
+      "anchor": "scenario it is like 11 p.m.",
+      "question": "開場設定在幾點？",
+      "options": [
+        "上午七點",
+        "晚上十一點",
+        "下午三點"
+      ],
+      "answer": 1,
+      "why": "p.m. 表示中午以後，11 p.m. 是晚上十一點。",
+      "art": "sleep.png",
+      "focus": "11 p.m.",
+      "srtSha256": "309eb8a354bd5e70ed9f944f280dce7d857fd46dc29ef4cfaac94e5c7bd69f03",
+      "audioSha256": "15245ee470cde326c4b908bea7601920ceb8f3a8190876fed4ea923138c5a896",
+      "kitSha256": null
+    }
+  ]
+}

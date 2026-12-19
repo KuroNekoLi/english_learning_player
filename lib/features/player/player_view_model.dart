@@ -1513,8 +1513,13 @@ final class PlayerViewModel extends Notifier<PlayerViewState> {
   }
 
   /// Finish pending progress on the current account, then unload its media.
-  Future<void> closeForAccountChange() async {
-    _cancelStartupTrace('account_changed');
+  Future<void> closeForAccountChange() => _closeSession('account_changed');
+
+  /// Save the current position before a Newsroom recording takes the engine.
+  Future<void> closeForPractice() => _closeSession('practice');
+
+  Future<void> _closeSession(String reason) async {
+    _cancelStartupTrace(reason);
     cancelContextualPause();
     _closingAccount = true;
     _openGeneration++;

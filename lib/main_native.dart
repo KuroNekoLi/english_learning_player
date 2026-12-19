@@ -22,6 +22,8 @@ import 'core/media_cache/native_cache_playback_gateway.dart';
 import 'features/sync/sync_preference.dart';
 import 'app/library_page.dart';
 import 'app/adaptive_app_shell.dart';
+import 'features/listening_edition/edition_repository.dart';
+import 'features/listening_edition/edition_view_model.dart';
 import 'features/library/widgets/source_management_page.dart';
 import 'core/db/account_scope.dart';
 import 'core/db/account_database_providers.dart';
@@ -50,6 +52,7 @@ Future<void> main() async {
     // The durable cloud catalog is checked again on the next foreground run.
   }
   registerEditorialFontLicenses();
+  final journal = await EditionRepository.open();
   final engine = JustAudioAdapter();
   EnglishAudioHandler? handler;
   final candidateHandler = EnglishAudioHandler(engine);
@@ -72,6 +75,9 @@ Future<void> main() async {
         );
   final container = ProviderContainer(
     overrides: [
+      editionRepositoryProvider.overrideWith(
+        (ref) => journal.forProfile(ref.watch(accountScopeProvider).storageKey),
+      ),
       analyticsServiceProvider.overrideWithValue(analytics),
       firebaseCredentialStoreProvider.overrideWithValue(
         SecureFirebaseCredentialStore(),
@@ -169,6 +175,7 @@ class EnglishLearningPlayer extends ConsumerWidget {
     final uid = ref.watch(firebaseSessionProvider.select((state) => state.uid));
     return MaterialApp(
       key: ValueKey(uid),
+      debugShowCheckedModeBanner: false,
       title: kReleaseMode ? 'ELP' : 'ELP Debug',
       builder: (context, child) => LocalDataResetOverlay(child: child!),
       theme: EditorialTheme.light,

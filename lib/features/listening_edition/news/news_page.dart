@@ -1,0 +1,200 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../edition_widgets.dart';
+import '../edition_view_model.dart';
+import 'front_view.dart';
+import 'library_reading.dart';
+import 'news_view_model.dart';
+import 'news_library.dart';
+import 'news_widgets.dart';
+import 'reader_page.dart';
+
+class NewsPage extends ConsumerStatefulWidget {
+  const NewsPage({
+    super.key,
+    required this.section,
+    required this.select,
+    required this.library,
+  });
+  final int section;
+  final ValueChanged<int> select;
+  final Widget library;
+  @override
+  ConsumerState<NewsPage> createState() => _NewsState();
+}
+
+class _NewsState extends ConsumerState<NewsPage> {
+  @override
+  void didUpdateWidget(NewsPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.section != oldWidget.section && scroll.hasClients) {
+      scroll.jumpTo(0);
+    }
+  }
+
+  final scroll = ScrollController();
+  @override
+  void dispose() {
+    scroll.dispose();
+    super.dispose();
+  }
+
+  Future<void> _add({bool podcast = false}) async {
+    try {
+      final a = await ref.read(newsProvider.notifier).add(podcast: podcast);
+      if (!mounted || a == null) return;
+      widget.select(podcast ? 1 : 4);
+      await pushNews(context, ref, ReaderPage(a));
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              e is FormatException ? e.message : '無法儲存檔案。請使用 UTF-8 雙語 SRT。',
+            ),
+          ),
+        );
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final collection = ref.watch(newsProvider);
+    final j = ref.watch(editionProvider);
+    return Scaffold(
+      body: SafeArea(
+        child: collection.when(
+          error: (_, stack) => Center(
+            child: TextButton(
+              onPressed: () => ref.invalidate(newsProvider),
+              child: const Text('無法載入本機教材，按此重試'),
+            ),
+          ),
+          loading: () => const Center(child: CircularProgressIndicator()),
+          data: (base) {
+            final items = [
+              ...base,
+              ...?ref.watch(readingsProvider).asData?.value,
+            ];
+            final podcasts = [
+              ...items.where((a) => a.importedPodcast).toList().reversed,
+              ...items.where((a) => a.podcast && !a.importedPodcast),
+            ];
+            final podcast = podcasts.firstOrNull;
+            final imports = items.where((a) => a.imported);
+            final content = switch (widget.section) {
+              0 => FrontView(items, library: widget.library),
+              1 => Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Overline(
+                    podcast?.issue == null
+                        ? 'PODCAST　 /　 長篇聽讀'
+                        : 'PODCAST　 /　 ${podcast!.publisher}',
+                  ),
+                  if (podcast != null)
+                    LayoutBuilder(
+                      builder: (context, box) {
+                        final cover = Cover(podcast, ratio: 1.2);
+                        if (box.maxWidth < 700 || context.largeType) {
+                          return Column(
+                            children: [
+                              const SizedBox(height: 16),
+                              cover,
+                              ArticleRow(podcast),
+                            ],
+                          );
+                        }
+                        return Padding(
+                          padding: const EdgeInsets.only(top: 22),
+                          child: Row(
+                            children: [
+                              Expanded(flex: 4, child: cover),
+                              const SizedBox(width: 40),
+                              Expanded(flex: 6, child: ArticleRow(podcast)),
+                            ],
+                          ),
+                        );
+                      },
+                    )
+                  else
+                    const Text('目前沒有可用的本機節目。'),
+                  for (final episode in podcasts.skip(1)) ArticleRow(episode),
+                  const Divider(height: 32),
+                  Text('匯入自製節目的雙語字幕，和新聞一起查句、填空、複習。', style: context.meta),
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: TextButton.icon(
+                      onPressed: () => _add(podcast: true),
+                      icon: const Icon(Icons.upload_file),
+                      label: const Text('匯入節目字幕'),
+                    ),
+                  ),
+                ],
+              ),
+              2 => Concordance(items),
+              3 => Revisit(items),
+              _ => Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const Overline('我的字幕'),
+                  const SizedBox(height: 16),
+                  Text(
+                    '手邊只有雙語字幕？',
+                    style: Theme.of(context).textTheme.headlineSmall,
+                  ),
+                  const SizedBox(height: 10),
+                  Text(
+                    '選取每段都有中英文的 UTF-8 .srt，就能填空、查句和收藏。字幕只保存在這部裝置的目前帳號。',
+                    style: context.meta.copyWith(fontSize: 16),
+                  ),
+                  const SizedBox(height: 20),
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: ActionButton('選擇雙語 SRT', Icons.upload_file, _add),
+                  ),
+                  for (final a in imports) ...[
+                    const Divider(height: 32),
+                    ArticleRow(a),
+                  ],
+                ],
+              ),
+            };
+            return LayoutBuilder(
+              builder: (context, box) {
+                final compact = box.maxWidth < 900 || context.largeType;
+                final w =
+                    (box.maxWidth -
+                            (box.maxWidth < 600 ? 36 : box.maxWidth * .10))
+                        .clamp(0.0, 1160.0);
+                return SingleChildScrollView(
+                  controller: scroll,
+                  child: Center(
+                    child: SizedBox(
+                      width: w,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          if (j.temporary) const Text('目前無法儲存，進度只會保留到關閉頁面。'),
+                          Padding(
+                            padding: EdgeInsets.only(
+                              top: compact ? 22 : 36,
+                              bottom: 64,
+                            ),
+                            child: content,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                );
+              },
+            );
+          },
+        ),
+      ),
+    );
+  }
+}
