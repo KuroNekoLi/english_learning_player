@@ -97,7 +97,7 @@ class _FrontState extends ConsumerState<FrontView> with WidgetsBindingObserver {
     }
   }
 
-  Future<void> refresh() async {
+  Future<void> refresh({bool manual = false}) async {
     if (updating) return;
     setState(() {
       updating = true;
@@ -108,15 +108,21 @@ class _FrontState extends ConsumerState<FrontView> with WidgetsBindingObserver {
       if (mounted && widget.signedIn && selected != null) {
         await ref.read(newsProvider.notifier).loadDay(selected!);
       }
-      if (mounted && widget.signedIn) {
-        await ref
-            .read(firebaseSyncViewModelProvider.notifier)
-            .refreshCatalogIfStale();
-      }
     } catch (_) {
-      if (mounted) setState(() => error = '暫時無法更新，保留已載入的教材。');
+      if (mounted) {
+        setState(
+          () => error = widget.rows.isEmpty
+              ? '新聞暫時無法載入，請按更新重試。'
+              : '新聞更新失敗，已保留目前的教材。',
+        );
+      }
     } finally {
       if (mounted) setState(() => updating = false);
+    }
+    if (mounted && widget.signedIn) {
+      await ref
+          .read(firebaseSyncViewModelProvider.notifier)
+          .refreshCatalogIfStale(retryFailed: manual);
     }
   }
 
@@ -126,9 +132,8 @@ class _FrontState extends ConsumerState<FrontView> with WidgetsBindingObserver {
     final lead = issue.lead;
     final daily = dailyPicks(issue.practice, issue.day ?? DateTime.now());
     final article = lead?.article;
-    final sync = widget.signedIn
-        ? ref.watch(firebaseSyncViewModelProvider)
-        : null;
+    final unavailable = ref.read(newsProvider.notifier).sharedUnavailable;
+    final notice = error ?? (unavailable ? '新聞暫時無法載入，請按更新重試。' : null);
     final pairs =
         (issue.archive
                 ? issue.practice
@@ -150,17 +155,17 @@ class _FrontState extends ConsumerState<FrontView> with WidgetsBindingObserver {
       children: [
         IssueBar(
           issue: issue,
-          refresh: refresh,
-          busy: updating || sync?.syncing == true,
+          refresh: () => refresh(manual: true),
+          busy: updating,
           archiveDays: widget.signedIn
               ? ref.read(newsProvider.notifier).archiveDays
               : const [],
           change: chooseDay,
         ),
-        if (error != null || sync?.catalogRefreshIssue != null)
+        if (notice != null)
           Padding(
             padding: const EdgeInsets.only(bottom: 14),
-            child: Text(error ?? '雲端目錄更新失敗，顯示上次的教材。', style: context.meta),
+            child: Text(notice, style: context.meta),
           ),
         if (lead == null)
           EmptyEdition(

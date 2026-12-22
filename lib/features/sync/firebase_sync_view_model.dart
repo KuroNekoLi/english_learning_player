@@ -496,8 +496,9 @@ final class FirebaseSyncViewModel extends Notifier<FirebaseSyncViewState> {
 
   /// On a visible feed transition, refresh only stale catalog metadata.
   /// Keep the normal read circuit, consent, and single-flight guards.
-  Future<void> refreshCatalogIfStale() async {
+  Future<void> refreshCatalogIfStale({bool retryFailed = false}) async {
     final now = DateTime.now();
+    final retry = retryFailed && state.catalogRefreshIssue != null;
     final cutoff = now.subtract(const Duration(minutes: 2));
     if (ref.read(localResetGateProvider) ||
         state.busy ||
@@ -505,8 +506,11 @@ final class FirebaseSyncViewModel extends Notifier<FirebaseSyncViewState> {
         _activePass != null ||
         _readCircuit.isOpen(now) ||
         (_retryAfter?.isAfter(now) ?? false) ||
-        (state.catalogVerifiedAt?.isAfter(cutoff) ?? false) ||
-        (_lastFeedCatalogAttempt?.isAfter(cutoff) ?? false)) {
+        (!retry && (state.catalogVerifiedAt?.isAfter(cutoff) ?? false)) ||
+        (_lastFeedCatalogAttempt?.isAfter(
+              retry ? now.subtract(const Duration(seconds: 5)) : cutoff,
+            ) ??
+            false)) {
       return;
     }
     final account = ref.read(accountScopeProvider);
@@ -1014,8 +1018,7 @@ final class FirebaseSyncViewModel extends Notifier<FirebaseSyncViewState> {
 
   String _failureMessage(SyncFailure error) => switch (error.code) {
     'sync_v3_sequence_gap' => '雲端同步版本落差或索引尚未就緒，請稍後重試。',
-    'sync_v3_not_active' ||
-    'sync_v3_domain_not_ready' => '雲端同步索引正在初始化中，請稍後再試。',
+    'sync_v3_not_active' || 'sync_v3_domain_not_ready' => '雲端同步索引正在初始化中，請稍後再試。',
     'personal_sync_not_initialized' ||
     'personal_sync_bootstrap_failed' => '個人同步索引尚未建立完成，已先保留共用教材存取。',
     'platform_catalog_not_ready' => '平台共用教材索引暫時尚未就緒，請稍後重試。',

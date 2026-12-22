@@ -12,37 +12,42 @@ final newsProvider = AsyncNotifierProvider<NewsCatalog, List<Article>>(
 );
 
 class NewsCatalog extends AsyncNotifier<List<Article>> {
+  // Personal library sync runs independently of the shared edition.
+  bool _sharedUnavailable = false;
+  bool get sharedUnavailable => _sharedUnavailable;
+
   @override
-  Future<List<Article>> build() {
+  Future<List<Article>> build() async {
     final profile = ref.watch(accountScopeProvider).storageKey;
     final remote = ref.watch(sharedNewsroomClientProvider);
-    return _load(profile, remote, strict: false);
-  }
-
-  Future<List<Article>> _load(
-    String profile,
-    SharedNewsroomClient? remote, {
-    required bool strict,
-  }) async {
-    final local = await NewsRepository.load(profile, strict: strict);
-    if (remote == null) return local;
+    final request = ++_version;
+    _sharedUnavailable = false;
+    final local = await NewsRepository.load(profile);
     try {
-      final shared = (await remote.load())
-          .map((data) => Article.parse(data, shared: true))
-          .toList();
-      final sharedIds = shared
-          .map((article) => article.issue!.materialId)
-          .toSet();
-      return [
-        ...shared,
-        ...local.where(
-          (article) => !sharedIds.contains(article.issue?.materialId),
-        ),
-      ];
+      return await _mergeShared(local, remote);
     } catch (_) {
-      if (strict) rethrow;
+      if (ref.mounted && request == _version) _sharedUnavailable = true;
       return local;
     }
+  }
+
+  Future<List<Article>> _mergeShared(
+    List<Article> local,
+    SharedNewsroomClient? remote,
+  ) async {
+    if (remote == null) return local;
+    final shared = (await remote.load())
+        .map((data) => Article.parse(data, shared: true))
+        .toList();
+    final sharedIds = shared
+        .map((article) => article.issue!.materialId)
+        .toSet();
+    return [
+      ...shared,
+      ...local.where(
+        (article) => !sharedIds.contains(article.issue?.materialId),
+      ),
+    ];
   }
 
   int _version = 0;
@@ -75,12 +80,14 @@ class NewsCatalog extends AsyncNotifier<List<Article>> {
     final request = ++_version;
     final scope = ref.read(accountScopeProvider);
     final remote = ref.read(sharedNewsroomClientProvider);
-    final items = await _load(scope.storageKey, remote, strict: true);
+    final local = await NewsRepository.load(scope.storageKey, strict: true);
+    final items = await _mergeShared(local, remote);
     if (ref.mounted &&
         request == _version &&
         identical(ref.read(sharedNewsroomClientProvider), remote) &&
         ref.read(accountScopeProvider).storageKey == scope.storageKey &&
         !ref.read(localResetGateProvider)) {
+      _sharedUnavailable = false;
       state = AsyncData(items);
     }
   }

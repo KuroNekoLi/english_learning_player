@@ -60,6 +60,7 @@ final class SyncDiagnosticsPanel extends StatelessWidget {
           const SizedBox(height: 8),
           Text('最近同步結果：$message'),
         ],
+        if (state.catalogRefreshIssue case final issue?) Text('教材同步：$issue'),
         if (state.diagnosticIssue != null)
           ExpansionTile(
             key: const PageStorageKey('syncLastIssue'),
