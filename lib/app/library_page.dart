@@ -174,7 +174,12 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
     final downloadProgress = syncState.downloadProgress.values.toList(
       growable: false,
     );
-    final materials = library.asData?.value ?? const <LearningMaterial>[];
+    final materials = (library.asData?.value ?? const <LearningMaterial>[])
+        .where(
+          (material) =>
+              !material.isPlatform && material.ownerId == account.ownerId,
+        )
+        .toList(growable: false);
     final query = _searchController.text.trim().toLowerCase();
     final visibleMaterials = _publicationFilter.apply(
       materials
@@ -199,7 +204,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                 ),
                 onChanged: (_) => setState(() {}),
               )
-            : const Text('教材庫'),
+            : const EditorialMasthead('LIBRARY', '教材庫'),
         actions: [
           if (!widget.embedded) const OpenWordBankButton(),
           IconButton(

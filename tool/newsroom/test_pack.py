@@ -3,10 +3,27 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase, main
 import io
+import subprocess
+import shutil
+from unittest import skipUnless
+from pack import FFMPEG, video_still
 from pack import parser, compile_issue, verify, feature
 from sources import annotations, video_id, read, write, parse_srt
 
 class TestIssue(TestCase):
+    @skipUnless(shutil.which(FFMPEG), 'FFmpeg required')
+    def test_still_uses_video_only_and_rejects_black_frames(self):
+        with TemporaryDirectory() as td:
+            root = Path(td)
+            for src, expected in [('testsrc2=size=320x180',True),('color=black:size=320x180',False)]:
+                path = root/'sample.mp4'
+                subprocess.run([FFMPEG,'-v','error','-y','-f','lavfi','-i',src,
+                                '-t','1','-c:v','mpeg4',str(path)],check=True)
+                cover = root/'sample.jpg'
+                self.assertEqual(video_still(path,cover,500),expected)
+                self.assertEqual(cover.is_file(),expected)
+                cover.unlink(missing_ok=True)
+
     def test_exact_origin(self):
         self.assertEqual(video_id('https://youtu.be/9POBe7XUnCc?t=8'),'9POBe7XUnCc')
         for value in ['http://youtu.be/9POBe7XUnCc','https://host.invalid/watch?v=9POBe7XUnCc','https://youtu.be/../../../']:

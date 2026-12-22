@@ -1,3 +1,13 @@
+import 'package:flutter/foundation.dart' show kIsWeb;
+
+Uri mediaUri(String revision, String file) {
+  if (revision.isEmpty) return Uri.base.resolve('edition/$file');
+  final name = 'edition/$revision/$file';
+  return kIsWeb
+      ? Uri.base.resolve(name)
+      : Uri.parse('asset:///assets/newsroom/$name');
+}
+
 typedef Line = ({String english, String chinese, String phrase, String note});
 typedef Question = ({int cue, List<String> options, int answer, String reason});
 
@@ -12,8 +22,12 @@ class Story {
     this.lines,
     this.quiz, {
     this.cueKeys,
+    this.revision = '',
+    this.cloudMaterialId,
   });
   final List<String>? cueKeys;
+  final String revision;
+  final String? cloudMaterialId;
   final int id;
   final String title, subtitle, category, level, teaser;
   final List<Line> lines;
@@ -29,7 +43,7 @@ class Clip {
   final int index;
   Line get line => story.lines[index];
   String get key => '${story.key}-${story.cueKeys?[index] ?? index}';
-  Uri get uri => Uri.base.resolve('edition/${story.id}-$index.wav');
+  Uri get uri => mediaUri(story.revision, '${story.id}-$index.wav');
 }
 
 final allClips = [

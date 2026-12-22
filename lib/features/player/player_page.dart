@@ -1,3 +1,5 @@
+import '../../core/design_system/editorial_components.dart';
+
 import 'dart:async';
 
 import 'package:flutter/foundation.dart' show kDebugMode;
@@ -6,7 +8,6 @@ import '../../core/diagnostics/playback_diagnostics.dart';
 
 import 'package:material_ui/material_ui.dart';
 
-import '../../core/design_system/editorial_typography.dart';
 import '../learning_content/domain/learning_playback_index.dart';
 import '../../core/design_system/editorial_tokens.dart';
 
@@ -27,6 +28,7 @@ import '../learning_content/domain/learning_notes.dart';
 import '../learning_content/learning_content_repository.dart';
 import 'widgets/subtitle_style_sheet.dart';
 import 'widgets/playback_controls.dart';
+import 'services/material_playback_loader.dart';
 import 'widgets/subtitle_empty_state.dart';
 import 'widgets/subtitle_settings_sheet.dart';
 import 'widgets/subtitle_transcript.dart';
@@ -38,11 +40,15 @@ final class PlayerPage extends ConsumerStatefulWidget {
     super.key,
     required this.material,
     this.initialCueId,
+    this.initialSubtitleMs,
+    this.playbackLoader,
     this.autoplay = false,
   });
 
   final LearningMaterial material;
   final String? initialCueId;
+  final int? initialSubtitleMs;
+  final MaterialPlaybackLoader? playbackLoader;
   final bool autoplay;
 
   @override
@@ -106,6 +112,8 @@ final class _PlayerPageState extends ConsumerState<PlayerPage>
               .open(
                 widget.material,
                 initialCueId: widget.initialCueId,
+                initialSubtitleMs: widget.initialSubtitleMs,
+                playbackLoader: widget.playbackLoader,
                 autoplay: widget.autoplay,
               ),
         );
@@ -392,15 +400,9 @@ final class _PlayerPageState extends ConsumerState<PlayerPage>
             title: Tooltip(
               message: widget.material.title,
               excludeFromSemantics: true,
-              child: Text(
+              child: EditorialMasthead(
+                widget.material.sourceChannelName?.toUpperCase() ?? 'LISTEN',
                 _displayTitle(widget.material.title),
-                style: EditorialTypography.english(
-                  context,
-                  size: 16,
-                  height: 1.2,
-                ),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
               ),
             ),
           ),
@@ -938,6 +940,8 @@ final class _PlayerPageState extends ConsumerState<PlayerPage>
                   viewModel.open(
                     widget.material,
                     initialCueId: widget.initialCueId,
+                    initialSubtitleMs: widget.initialSubtitleMs,
+                    playbackLoader: widget.playbackLoader,
                     autoplay: widget.autoplay,
                   ),
                 ),

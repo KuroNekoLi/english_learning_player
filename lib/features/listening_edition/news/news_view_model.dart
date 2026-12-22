@@ -5,6 +5,7 @@ import '../edition_view_model.dart';
 import '../practice_view_model.dart';
 import 'news_catalog.dart';
 import 'news_repository.dart';
+import 'shared_newsroom_client.dart';
 
 final newsProvider = AsyncNotifierProvider<NewsCatalog, List<Article>>(
   NewsCatalog.new,
@@ -12,8 +13,78 @@ final newsProvider = AsyncNotifierProvider<NewsCatalog, List<Article>>(
 
 class NewsCatalog extends AsyncNotifier<List<Article>> {
   @override
-  Future<List<Article>> build() =>
-      NewsRepository.load(ref.watch(accountScopeProvider).storageKey);
+  Future<List<Article>> build() {
+    final profile = ref.watch(accountScopeProvider).storageKey;
+    final remote = ref.watch(sharedNewsroomClientProvider);
+    return _load(profile, remote, strict: false);
+  }
+
+  Future<List<Article>> _load(
+    String profile,
+    SharedNewsroomClient? remote, {
+    required bool strict,
+  }) async {
+    final local = await NewsRepository.load(profile, strict: strict);
+    if (remote == null) return local;
+    try {
+      final shared = (await remote.load())
+          .map((data) => Article.parse(data, shared: true))
+          .toList();
+      final sharedIds = shared
+          .map((article) => article.issue!.materialId)
+          .toSet();
+      return [
+        ...shared,
+        ...local.where(
+          (article) => !sharedIds.contains(article.issue?.materialId),
+        ),
+      ];
+    } catch (_) {
+      if (strict) rethrow;
+      return local;
+    }
+  }
+
+  int _version = 0;
+  List<DateTime> get archiveDays =>
+      ref.read(sharedNewsroomClientProvider)?.archiveDays ?? const [];
+
+  Future<void> loadDay(DateTime day) async {
+    final remote = ref.read(sharedNewsroomClientProvider);
+    if (remote == null || !remote.archiveDays.contains(day)) return;
+    final request = ++_version;
+    final rows = await remote.load(day: day);
+    if (!ref.mounted ||
+        request != _version ||
+        !identical(remote, ref.read(sharedNewsroomClientProvider)) ||
+        ref.read(localResetGateProvider)) {
+      return;
+    }
+    final articles = rows
+        .map((row) => Article.parse(row, shared: true))
+        .toList();
+    if (articles.isEmpty) throw const FormatException('目前沒有可用的往期教材');
+    final ids = articles.map((a) => a.issue!.materialId).toSet();
+    state = AsyncData([
+      ...state.requireValue.where((a) => !ids.contains(a.issue?.materialId)),
+      ...articles,
+    ]);
+  }
+
+  Future<void> refresh() async {
+    final request = ++_version;
+    final scope = ref.read(accountScopeProvider);
+    final remote = ref.read(sharedNewsroomClientProvider);
+    final items = await _load(scope.storageKey, remote, strict: true);
+    if (ref.mounted &&
+        request == _version &&
+        identical(ref.read(sharedNewsroomClientProvider), remote) &&
+        ref.read(accountScopeProvider).storageKey == scope.storageKey &&
+        !ref.read(localResetGateProvider)) {
+      state = AsyncData(items);
+    }
+  }
+
   Future<Article?> add({bool podcast = false}) async {
     final profile = ref.read(accountScopeProvider).storageKey;
     bool current() =>
@@ -26,6 +97,7 @@ class NewsCatalog extends AsyncNotifier<List<Article>> {
       podcast: podcast,
     );
     if (entry == null || !current()) return null;
+    _version++;
     final old = state.requireValue;
     state = AsyncData([...old.where((a) => a.id != entry.id), entry]);
     return entry;

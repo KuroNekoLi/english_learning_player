@@ -30,7 +30,9 @@ LearningMaterial item(
   MaterialStatus status = MaterialStatus.cloudReady,
   bool cached = false,
   bool updated = false,
+  bool platform = true,
 }) => LearningMaterial(
+  isPlatform: platform,
   id: id,
   ownerId: owner,
   title: id,

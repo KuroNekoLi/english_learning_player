@@ -1,10 +1,8 @@
 # ELP Newsroom
 
-一般安裝或開發使用預設的 `lib/main.dart`。切換到最新 `main` 後執行 `flutter pub get` 和 `flutter run`。Android Debug 可用 `flutter build apk --debug`。正式帳號與同步沿用各平台原有設定，首次登入仍會詢問同步選擇。
+從 [每日出刊與 App 驗收](DAILY.md) 開始。一般開發用 `flutter pub get`、`flutter run`，Android Debug 用 `flutter build apk --debug`。同一個 lib/main.dart 會讀取既有雲端教材目錄和可用的期刊。沒有固定展示教材，也不需要切換編譯旗標。
 
-首頁優先顯示已下載且有選取中英字幕軌的本機教材。預設索引最近六份有字幕的離線教材，另讀仍在本機的已收藏篇目。匯入音訊加雙語 SRT 請到「教材庫 → 新增 → 匯入媒體」。只有字幕時可用頂部匯入或「Podcast → 匯入節目字幕」。後兩者、Newsroom 書籤及複習狀態只存在本機目前身分，不會回寫正式收藏。設定中的本機重置也會清除該身分的 Newsroom 紀錄。
-
-隨附七篇標示為「ELP 原創練習」的文字教材，含一篇節目稿。它們是閱讀練習，沒有原音。要用實際新聞原音出刊，請使用下面的本機流程。長期規劃見 [產品建議](../../docs/newsroom-roadmap.md)。
+「今日」有每日精選、最新上架及往期。未下載的共用教材能先瀏覽，收藏、查句、閱讀和練習依可用資料呈現。近期本機中英字幕索引最多六份，另讀已釘選的離線教材。個人媒體從「我的 → 我的教材」匯入，純字幕從「我的 → 匯入雙語字幕」或 Podcast 進入。這些純字幕、Newsroom 書籤及練習進度保存在目前裝置及身分，重置時清除。帳號、同步、單字庫和共用雲端教材入口在「我的」。沒有修改權限規則。
 
 ## 用同一個 App 驗證 Worker 期刊
 
@@ -19,4 +17,4 @@ python -B tool/newsroom/preview.py --output build/newsroom/demo --port 48140 --o
 
 開啟 http://127.0.0.1:48140/ 。內建三篇虛構雙語字幕，可試閱讀題、對讀、查句、填空和收藏。此示範沒有新聞原音，也不需要 Firebase、VPS 或 FFmpeg。
 
-想測試真音訊時，使用另一台電腦有權使用的教材，依 [Worker 手冊](WORKER.md) 或 [自動出刊手冊](RUNBOOK.md) 生成資料包，再把 preview.py 的 --output 改成產物目錄。本工具使用同一個 lib/main.dart，加上 ELP_WORKER_ISSUE=true 來讀取本機伺服器驗證過的 assets/news.json 與原音，取代內建選讀。這個資料來源尚未部署到正式雲端。
+實際音訊請依 [Worker 手冊](WORKER.md) 或 [出刊手冊](RUNBOOK.md) 建立版本，再將 --output 指向版本根目錄。預覽服務會把 DAILY.json 指向的已驗證內容提供給正式入口。沒有 DAILY.json 的舊目錄相容 CURRENT 單期。請勿公開私人輸出或測試 APK。

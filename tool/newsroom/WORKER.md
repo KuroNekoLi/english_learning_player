@@ -1,5 +1,12 @@
 # Newsroom 接手實作交接
 
+## 原創節目相容路徑
+
+當 Muse 等工具在 bbc-pipeline-v1 發行原創節目時，來源 checkpoint.source_type 必須為 original。用完整 script_sha256 核對 job_key 與 orig_ 加前十六碼的 material_id，確認 rights 中有原創稿和語音授權，再驗證已發布的原生、字幕審核及音檔解碼紀錄。原始合成音檔可能經重新編碼。以同一工作中獲准發布的音訊及字幕摘要和原稿版本為依據，禁止用首次 TTS 的檔案替換實際發行音檔。缺證時保留隔離狀態，不得當作 YouTube 或杜撰來源 ID。統一版 original-content-v1 仍使用原本的 content_identity。
+
+
+2026-12-20 更新。請先讀 [多期出刊與主機驗收](DAILY.md)。Worker 現在直接累積 DAILY.json，每批可傳 --issued-at 指定含時區的出刊時間。以下是早期單批驗證紀錄。
+
 2026-12-18。主機已接通「有驗證紀錄的素材 → 自動選題及出刊 → ELP 播放」。獨立試聽、授權、VPS 端匯出掛接與正式發布仍待驗收。部署版本是透過唯讀的 Windows CodePilot 狀態取得，確認為 `3ecd5a311d02862f1febaed3589ceea069e6e886`。
 
 ## 試用與重建

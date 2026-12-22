@@ -93,16 +93,31 @@ String clock(int ms) =>
 
 class IssueInfo {
   IssueInfo(Map<String, dynamic> m)
-    : kind = m['kind'],
+    : editionId = m['editionId'] ?? '',
+      materialId = m['materialId'] ?? '',
+      audioSha256 = m['audioSha256'] ?? '',
+      subtitleSha256 = m['subtitleSha256'] ?? '',
+      issuedAt = DateTime.tryParse(m['issuedAt'] ?? '')?.toUtc(),
+      kind = m['kind'],
       publisher = m['publisher'],
       original = m['sourceTitle'],
       cover = m['cover'],
+      cloudCover = m['cloudCover'] as String?,
       pair = m['pair'] ?? '',
       compare = m['compare'] ?? '',
       intro = m['intro'] ?? '',
-      queries = List<String>.from(m['queries'] ?? const []);
+      queries = List<String>.from(m['queries'] ?? const []),
+      topics = List<String>.from(m['guide']?['topics'] ?? const []),
+      moments = List<int>.from(m['guide']?['cues'] ?? const []),
+      quote = m['guide']?['quote'] as int?;
+  final List<String> topics;
+  final List<int> moments;
+  final int? quote;
   final String kind, publisher, original, cover, pair, compare, intro;
   final List<String> queries;
+  final String? cloudCover;
+  final DateTime? issuedAt;
+  final String editionId, materialId, audioSha256, subtitleSha256;
 }
 
 Feature parseFeature(Map m) => (
@@ -126,9 +141,13 @@ class Article {
     this.feature,
     this.issue, {
     this.source,
+    this.previewRecording,
+    this.previewSrt,
     this.importedPodcast = false,
   });
   final ({String materialId, List<String> cues})? source;
+  final Uri? previewRecording;
+  final String? previewSrt;
   final Story story;
   final List<int> starts, ends;
   final bool playable;
@@ -142,7 +161,7 @@ class Article {
 
   int get id => story.id;
   String get duration => clock(ends.last);
-  bool get imported => feature == null && source == null;
+  bool get imported => feature == null && source == null && issue == null;
   int get target => feature?.cue ?? 0;
   int get sampleIndex => (id == 100 || id == 101) ? 999 : target;
   int get seconds =>
@@ -155,7 +174,7 @@ class Article {
               1000)
           .round();
 
-  factory Article.parse(Map<String, dynamic> data) {
+  factory Article.parse(Map<String, dynamic> data, {bool shared = false}) {
     final raw = data['srt'] as String;
     final id = data['id'] as int;
     final packed = data['feature'] as Map?;
@@ -210,11 +229,25 @@ class Article {
             !lines[f.cue].english.contains(packed['anchor'] as String))) {
       throw const FormatException('教材與原句不符');
     }
+    final revision = data['editionId'] as String? ?? '';
+    if (revision.isNotEmpty &&
+        (!RegExp(r'^[a-f0-9]{20}$').hasMatch(revision) ||
+            DateTime.tryParse(data['issuedAt'] ?? '') == null)) {
+      throw const FormatException('無效的出刊資料');
+    }
+    final file = data['recording'];
+    final recording =
+        !shared &&
+            revision.isNotEmpty &&
+            file is String &&
+            RegExp('^$id-[0-9a-f]{16}[.]m4a\$').hasMatch(file)
+        ? mediaUri(revision, file)
+        : null;
     final story = Story(
       id,
       f?.title ?? data['name'] as String,
-      f?.zh ?? '本機匯入的雙語字幕',
-      f?.section ?? '我的字幕',
+      f?.zh ?? (revision.isEmpty ? '本機匯入的雙語字幕' : '逐句對照原音與雙語稿'),
+      f?.section ?? (revision.isEmpty ? '我的字幕' : '雙語精聽'),
       '',
       '',
       lines,
@@ -224,6 +257,8 @@ class Article {
         answer: f?.answer ?? 0,
         reason: f?.why ?? '',
       ),
+      revision: revision,
+      cloudMaterialId: shared ? data['materialId'] as String : null,
     );
     return Article(
       story,
@@ -232,8 +267,10 @@ class Article {
       data['sound'] == true,
       data['video'] ?? '',
       f,
-      packed == null ? null : IssueInfo(data),
+      packed != null || revision.isNotEmpty ? IssueInfo(data) : null,
       importedPodcast: packed == null && data["podcast"] == true,
+      previewRecording: recording,
+      previewSrt: recording == null ? null : raw,
     );
   }
 }
@@ -265,4 +302,101 @@ List<Hit> findLines(Iterable<Article> items, String query) {
         if (l.english.toLowerCase().contains(term) || l.chinese.contains(term))
           (article: a, index: i),
   ];
+}
+
+extension StoryGuide on Article {
+  List<int> get moments => (issue?.moments ?? const <int>[])
+      .where((i) => i >= 0 && i < story.lines.length)
+      .toSet()
+      .take(3)
+      .toList();
+
+  String get standfirst {
+    final topics = issue?.topics ?? const <String>[];
+    if (topics.isNotEmpty) return topics.take(2).join('　／　');
+    return story.subtitle;
+  }
+}
+
+/// Match exact phrases across independent recordings, never just a substring.
+/// Prefer a change of format when a podcast and a report share the expression.
+Hit? anotherVoice(Hit saved, Iterable<Article> items) {
+  final phrase = saved.article.story.lines[saved.index].phrase.trim();
+  if (phrase.length < 4 || phrase.length > 64 || !phrase.contains(' ')) {
+    return null;
+  }
+  final pattern = RegExp(
+    r'\b' + RegExp.escape(phrase) + r'\b',
+    caseSensitive: false,
+  );
+  Hit? match;
+  for (final other in items) {
+    if (!other.playable ||
+        other.id == saved.article.id ||
+        (other.video.isNotEmpty && other.video == saved.article.video)) {
+      continue;
+    }
+    final i = other.story.lines.indexWhere(
+      (l) =>
+          pattern.hasMatch(l.english) &&
+          l.english != saved.article.story.lines[saved.index].english,
+    );
+    if (i < 0) continue;
+    final hit = (article: other, index: i);
+    if (other.podcast != saved.article.podcast) return hit;
+    match ??= hit;
+  }
+  return match;
+}
+
+/// Use an annotated podcast expression and its literal occurrence in news.
+/// A shared word is an invitation to compare, not a claim of identical meaning.
+({String term, Hit hit})? crossFormatExample(
+  Article source,
+  List<Article> items,
+) {
+  if (source.issue == null || !source.playable) return null;
+  final podcasts = source.podcast
+      ? [source]
+      : items.where((a) => a.podcast && a.playable && a.issue != null);
+  final reports = source.podcast
+      ? items.where((a) => !a.podcast && a.playable && a.issue != null)
+      : [source];
+  final valid = RegExp(r"^[A-Za-z][A-Za-z'-]*(?: [A-Za-z][A-Za-z'-]*){0,4}$");
+  ({String term, Hit hit})? best;
+  for (final podcast in podcasts) {
+    for (final (i, line) in podcast.story.lines.indexed) {
+      final term = line.phrase.trim();
+      if (term.length < 6 ||
+          term.length > 52 ||
+          line.note.isEmpty ||
+          !valid.hasMatch(term)) {
+        continue;
+      }
+      if (best != null && !term.contains(' ')) continue;
+      final matches = RegExp(
+        r'\b' + RegExp.escape(term) + r'\b',
+        caseSensitive: false,
+      );
+      if (!matches.hasMatch(line.english)) continue;
+      for (final article in reports) {
+        final index = article.story.lines.indexWhere(
+          (l) =>
+              l.english != line.english &&
+              l.chinese.isNotEmpty &&
+              matches.hasMatch(l.english),
+        );
+        if (index < 0) continue;
+        best = (
+          term: term,
+          hit: source.podcast
+              ? (article: article, index: index)
+              : (article: podcast, index: i),
+        );
+        if (term.contains(' ')) return best;
+        break;
+      }
+    }
+  }
+  return best;
 }

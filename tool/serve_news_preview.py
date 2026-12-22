@@ -109,7 +109,7 @@ class Preview(SimpleHTTPRequestHandler):
             self.send_error(403)
             return
         path = urlsplit(self.path).path
-        if path == '/assets/news.json':
+        if path == '/assets/assets/newsroom/current.json':
             data, kind = catalog, 'application/json; charset=utf-8'
         elif path in clips:
             try:
@@ -140,7 +140,7 @@ class Preview(SimpleHTTPRequestHandler):
 
 def build():
     subprocess.run([shutil.which('flutter') or 'flutter', 'build', 'web', '--no-pub',
-        '--no-web-resources-cdn', '--no-wasm-dry-run', '--dart-define=ELP_WORKER_ISSUE=true',
+        '--no-web-resources-cdn', '--no-wasm-dry-run',
         '--output=build/news'], cwd=ROOT, check=True)
     (OUT/'index.html').write_text("""<!doctype html><html lang="zh-Hant"><head>
 <base href="./"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">

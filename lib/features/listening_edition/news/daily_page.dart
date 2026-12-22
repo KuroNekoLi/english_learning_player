@@ -5,13 +5,14 @@ import '../edition_widgets.dart';
 import 'news_catalog.dart';
 import 'news_view_model.dart';
 import 'news_widgets.dart';
-import 'reader_page.dart';
+import 'article_player_route.dart';
 
 List<Hit> dailyPicks(List<Article> items, DateTime now) {
   final day =
       DateTime.utc(now.year, now.month, now.day).millisecondsSinceEpoch ~/
       Duration.millisecondsPerDay;
   final result = <Hit>[];
+  final extras = <Hit>[];
   for (int n = 0; n < items.length && result.length < 3; n++) {
     final a = items[(day + n) % items.length];
     final candidates = <int>[];
@@ -25,13 +26,17 @@ List<Hit> dailyPicks(List<Article> items, DateTime now) {
       }
     }
     if (candidates.isNotEmpty) {
-      result.add((
-        article: a,
-        index: candidates[(day ~/ items.length) % candidates.length],
-      ));
+      final start = (day ~/ items.length) % candidates.length;
+      result.add((article: a, index: candidates[start]));
+      for (var i = 1; i < candidates.length && i < 4; i++) {
+        extras.add((
+          article: a,
+          index: candidates[(start + i) % candidates.length],
+        ));
+      }
     }
   }
-  return result;
+  return [...result, ...extras.take(3 - result.length)];
 }
 
 class DailyStrip extends ConsumerWidget {
@@ -163,7 +168,7 @@ class _DailyState extends ConsumerState<DailyPage> {
               hit,
               phrase: line.phrase,
               onOpen: () =>
-                  pushNews(context, ref, ReaderPage(a, index: hit.index)),
+                  openArticlePlayer(context, ref, a, index: hit.index),
             ),
             Text(line.note, style: const TextStyle(fontSize: 16, height: 1.65)),
             const SizedBox(height: 24),

@@ -29,6 +29,64 @@ Map<String, dynamic> example(int id) => {
 };
 
 void main() {
+  test('cross-format listening requires an exact, annotated word and works in both directions', () {
+    Article item(int id, String type, String line) {
+      final data = example(id);
+      data['kind'] = type;
+      data['srt'] = (data['srt'] as String).replaceFirst('On hold.', line);
+      data['feature']['anchor'] = line;
+      data['notes'] = {
+        '0': [
+          ['flexible', '有彈性'],
+        ],
+      };
+      return Article.parse(data);
+    }
+
+    final episode = item(705, 'podcast', 'We are flexible.');
+    final report = item(706, 'news', 'A flexible schedule.');
+    final near = item(707, 'news', 'Not inflexible.');
+    expect(crossFormatExample(episode, [near]), isNull);
+    expect(crossFormatExample(episode, [report])?.hit.article, report);
+    expect(crossFormatExample(report, [episode])?.hit.article, episode);
+  });
+
+  test(
+    'guide uses only valid timestamps and prefers a distinct podcast voice',
+    () {
+      final raw = example(601);
+      raw['guide'] = {
+        'topics': ['利率', '匯率'],
+        'quote': 0,
+        'cues': [0, 0, -1, 99],
+      };
+      final source = Article.parse(raw);
+      expect(source.moments, [0]);
+      expect(source.standfirst, contains('利率'));
+      Article other(int id, String sentence, String kind) {
+        final data = example(id);
+        data['kind'] = kind;
+        data['srt'] = (data['srt'] as String).replaceFirst(
+          'On hold.',
+          sentence,
+        );
+        return Article.parse(data);
+      }
+
+      final clip = (article: source, index: 0);
+      expect(
+        anotherVoice(clip, [source, other(602, 'On holding assets.', 'news')]),
+        isNull,
+      );
+      final alternate = anotherVoice(clip, [
+        other(603, 'On hold for now.', 'news'),
+        other(604, 'On hold until Friday.', 'podcast'),
+      ]);
+      expect(alternate?.article.id, 604);
+      expect(alternate?.index, 0);
+    },
+  );
+
   test('The bundle controls titles, sources and time-accurate clips', () {
     final a = Article.parse(example(1035000928694537));
     expect(a.story.title, 'Live 1035000928694537');

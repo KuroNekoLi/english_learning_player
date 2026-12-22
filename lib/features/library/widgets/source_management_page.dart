@@ -1,3 +1,5 @@
+import '../../../core/design_system/editorial_components.dart';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/design_system/theme_mode_tile.dart';
@@ -11,7 +13,7 @@ final class SourceManagementPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('設定與來源管理')),
+    appBar: AppBar(title: const EditorialMasthead('SETTINGS', '設定與來源管理')),
     body: ListView(
       padding: const EdgeInsets.all(16),
       children: [

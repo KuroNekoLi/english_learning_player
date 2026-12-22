@@ -12,9 +12,7 @@ service cloud.firestore {
     }
 
     function canReadOwner(uid) {
-      return isOwner(uid)
-        || (request.auth != null
-          && request.auth.token.get('elpReadOnlyOwnerUid', '') == uid);
+      return isOwner(uid);
     }
 
     function canWriteOwner(uid) {

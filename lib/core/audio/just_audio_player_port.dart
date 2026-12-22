@@ -92,6 +92,13 @@ final class JustAudioPlayerPort
     _gateway = null;
     _clip = null;
     _clipRebuildFailed = false;
+    if (uri.scheme == 'asset' &&
+        uri.host.isEmpty &&
+        RegExp(
+          r'^/assets/newsroom/edition/[a-f0-9]{20}/[0-9]+-(?:[0-9]+\.wav|[0-9a-f]{16}\.m4a)$',
+        ).hasMatch(uri.path)) {
+      return _player.setAsset(uri.path.substring(1));
+    }
     if (uri.scheme == 'file') return _player.setFilePath(uri.toFilePath());
     if (uri.scheme == 'https' || uri.scheme == 'http') {
       return _player.setUrl(uri.toString());

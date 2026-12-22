@@ -7,7 +7,7 @@ import '../practice_view_model.dart';
 import 'news_catalog.dart';
 import 'news_view_model.dart';
 import 'news_widgets.dart';
-import 'reader_page.dart';
+import 'article_player_route.dart';
 
 class ChallengePage extends ConsumerStatefulWidget {
   const ChallengePage(this.item, {super.key});
@@ -153,12 +153,11 @@ class _ChallengeState extends ConsumerState<ChallengePage> {
                 ActionButton(
                   '回到原文',
                   Icons.subject,
-                  () => pushNews(context, ref, ReaderPage(a, index: a.target)),
+                  () => openArticlePlayer(context, ref, a, index: a.target),
                 ),
                 if (a.paired)
                   TextButton(
-                    onPressed: () =>
-                        pushNews(context, ref, const ComparePage()),
+                    onPressed: () => pushNews(context, ref, ComparePage(a)),
                     child: Text(a.playable ? '同題對聽' : '同題對讀'),
                   ),
               ],
@@ -181,14 +180,16 @@ class _ChallengeState extends ConsumerState<ChallengePage> {
 }
 
 class ComparePage extends ConsumerWidget {
-  const ComparePage({super.key});
+  const ComparePage(this.anchor, {super.key});
+  final Article anchor;
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final items = ref
         .watch(newsProvider)
         .requireValue
-        .where((a) => a.paired)
+        .where((a) => a.paired && a.issue?.editionId == anchor.issue?.editionId)
         .toList();
+    if (items.length != 2) return const Desk('同題對讀', Text('這期對照已更新，請返回首頁。'));
     final narrow = MediaQuery.sizeOf(context).width < 800 || context.largeType;
     Widget segment(Article a) {
       final first = items.first == a;
@@ -227,8 +228,7 @@ class ComparePage extends ConsumerWidget {
                 : first
                 ? 'evading human control'
                 : 'rein in',
-            onOpen: () =>
-                pushNews(context, ref, ReaderPage(a, index: hit.index)),
+            onOpen: () => openArticlePlayer(context, ref, a, index: hit.index),
           ),
           Text(
             info != null

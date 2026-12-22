@@ -8,6 +8,7 @@ import '../../core/db/account_database_providers.dart';
 import '../player/player_view_model.dart';
 import 'edition.dart';
 import 'edition_view_model.dart';
+import 'news/shared_newsroom_client.dart';
 
 enum Exercise { listen, quiz, finished }
 
@@ -169,7 +170,21 @@ class PracticeViewModel extends Notifier<Practice> {
         await ref.read(playerViewModelProvider.notifier).closeForPractice();
         if (!ref.mounted || generation != _generation) return;
       }
-      await _engine.load(MediaSource(materialId: id, uri: clip.uri));
+      final cloudId = clip.story.cloudMaterialId;
+      Uri uri;
+      if (cloudId == null) {
+        uri = clip.uri;
+      } else {
+        final client = ref.read(sharedNewsroomClientProvider);
+        if (client == null) throw StateError('Shared edition session expired.');
+        uri = await client.clip(cloudId, clip.story.revision, clip.index);
+        if (!ref.mounted ||
+            !identical(ref.read(sharedNewsroomClientProvider), client)) {
+          return;
+        }
+      }
+      if (!ref.mounted || generation != _generation) return;
+      await _engine.load(MediaSource(materialId: id, uri: uri));
       if (generation != _generation) return;
       await _engine.setSpeed(state.speed);
       if (generation != _generation) return;

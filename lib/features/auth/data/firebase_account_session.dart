@@ -24,8 +24,7 @@ final class FirebaseAccountSession implements FirebaseIdentitySession {
   String? get uid => _credentials?.uid ?? _nativeUser?.uid;
 
   @override
-  String? get cloudUid =>
-      _credentials?.readOnlyOwnerUid ?? _nativeUser?.uid ?? _credentials?.uid;
+  String? get cloudUid => uid;
 
   /// Password credentials are intentionally read-only in Firebase Rules.
   @override

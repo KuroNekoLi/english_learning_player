@@ -41,7 +41,16 @@ final class PlayerSessionResources {
     Future<void> Function()? onPriorityCheckpoint,
     Future<void> Function()? onPeriodicProgressSync,
     DateTime Function()? clock,
+    bool recordProgress = true,
   }) async {
+    if (!recordProgress) {
+      _onPriorityCheckpoint = null;
+      _onPeriodicProgressSync = null;
+      _playbackSubscription = audio.snapshots.listen((snapshot) {
+        if (isCurrent() && !previewSuspended) onPlayback(snapshot);
+      });
+      return;
+    }
     final deviceId = await repository.deviceId();
     if (!isCurrent()) return;
     _clock = clock ?? DateTime.now;

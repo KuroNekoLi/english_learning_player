@@ -152,7 +152,7 @@ async function refreshReadOnly() {
   const token = await user.getIdTokenResult();
   const ownerUid = token.claims.elpReadOnlyOwnerUid;
   readOnly = typeof ownerUid === 'string' && ownerUid.length > 0;
-  cloudUid = readOnly ? ownerUid : user.uid;
+  cloudUid = user.uid;
   canProvisionReadOnlyLogin = !readOnly
     && token.claims.firebase?.sign_in_provider === 'google.com'
     && user.providerData.some((provider) => provider.providerId === 'google.com');

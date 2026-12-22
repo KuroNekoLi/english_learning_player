@@ -50,6 +50,8 @@ final class DictionaryWordText extends StatefulWidget {
     this.learningHighlights = const [],
     this.onLearningTap,
     this.onPlainTap,
+    this.highlightPhrase = '',
+    this.phraseStyle,
   });
 
   final String text;
@@ -60,6 +62,8 @@ final class DictionaryWordText extends StatefulWidget {
   final List<LearningHighlight> learningHighlights;
   final ValueChanged<LearningHighlight>? onLearningTap;
   final VoidCallback? onPlainTap;
+  final String highlightPhrase;
+  final TextStyle? phraseStyle;
 
   @override
   State<DictionaryWordText> createState() => _DictionaryWordTextState();
@@ -218,11 +222,18 @@ final class _DictionaryWordTextState extends State<DictionaryWordText> {
             )
             .toList()
           ..sort((a, b) => a.start.compareTo(b.start));
+    final phraseStart = widget.highlightPhrase.isEmpty
+        ? -1
+        : widget.text.toLowerCase().indexOf(
+            widget.highlightPhrase.toLowerCase(),
+          );
+    final phraseEnd = phraseStart + widget.highlightPhrase.length;
     final points = {
       0,
       widget.text.length,
       for (final w in words) ...[w.start, w.end],
       for (final h in highlights) ...[h.start, h.end],
+      if (phraseStart >= 0) ...[phraseStart, phraseEnd],
     }.toList()..sort();
     final colors = Theme.of(context).colorScheme;
     var wordIndex = 0, highlightIndex = 0;
@@ -253,6 +264,8 @@ final class _DictionaryWordTextState extends State<DictionaryWordText> {
             word.group(0)!.toLowerCase().replaceAll('’', "'"),
           );
       final selected = word != null && word.start == _selected?.start;
+      final marked =
+          phraseStart >= 0 && start >= phraseStart && end <= phraseEnd;
       children.add(
         TextSpan(
           text: widget.text.substring(start, end),
@@ -273,6 +286,8 @@ final class _DictionaryWordTextState extends State<DictionaryWordText> {
                   decorationColor: colors.primary,
                   decorationThickness: 1.25,
                 )
+              : marked
+              ? widget.phraseStyle
               : null,
         ),
       );

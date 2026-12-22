@@ -1,6 +1,5 @@
 const { HttpsError } = require('firebase-functions/v2/https');
 const {scheduledPointer,verifyProjectedArtifact}=require('./scheduled-publication-reader.cjs');
-const { isReadOnlyLogin } = require('./access.cjs');
 
 const id = (value) => typeof value === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(value);
 const digest = (value) => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
@@ -24,9 +23,7 @@ function createMediaPlaybackHandler({ verifyMaterial, verifyPlatformMaterial, si
     if (!id(request.auth?.uid)) {
       throw new HttpsError('unauthenticated', 'Sign in to play cloud media.');
     }
-    const token = request.auth.token;
-    const owner = isReadOnlyLogin(token) ? token.elpReadOnlyOwnerUid : request.auth.uid;
-    if (!id(owner)) throw new HttpsError('permission-denied', 'Invalid library account.');
+    const owner = request.auth.uid;
 
     const input = request.data;
     const keys = input && typeof input === 'object' && !Array.isArray(input) ? Object.keys(input) : null;

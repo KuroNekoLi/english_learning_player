@@ -5,11 +5,11 @@ import '../core/design_system/theme_preference.dart';
 import '../features/listening_edition/edition_widgets.dart';
 
 const destinations = [
-  (icon: Icons.newspaper_outlined, label: '選讀'),
-  (icon: Icons.library_books_outlined, label: '教材庫'),
-  (icon: Icons.cloud_outlined, label: '雲端教材'),
-  (icon: Icons.book_outlined, label: '單字庫'),
-  (icon: Icons.settings_outlined, label: '設定'),
+  (icon: Icons.newspaper_outlined, label: '今日'),
+  (icon: Icons.podcasts, label: 'Podcast'),
+  (icon: Icons.manage_search_rounded, label: '查句'),
+  (icon: Icons.bookmarks_outlined, label: '複習'),
+  (icon: Icons.person_outline_rounded, label: '我的'),
 ];
 
 class NewsroomHeader extends ConsumerWidget {
@@ -17,18 +17,18 @@ class NewsroomHeader extends ConsumerWidget {
     super.key,
     required this.compact,
     required this.selected,
-    required this.section,
     required this.select,
   });
   final bool compact;
-  final int selected, section;
-  final void Function(int, [int?]) select;
+  final int selected;
+  final ValueChanged<int> select;
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final small = compact;
     final dark = Theme.of(context).brightness == Brightness.dark;
     final brand = InkWell(
-      onTap: () => select(0, 0),
+      onTap: () => select(0),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -63,40 +63,18 @@ class NewsroomHeader extends ConsumerWidget {
       ),
     );
 
-    final nav = Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        for (final (i, label) in ['新聞', 'Podcast', '跨篇查句', '我的複習'].indexed)
-          Padding(
-            padding: EdgeInsets.symmetric(horizontal: small ? 2 : 6),
-            child: ModeButton(
-              label,
-              selected == 0 && section == i,
-              () => select(0, i),
-            ),
-          ),
-      ],
-    );
     final actions = Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        if (!small)
-          for (final (i, entry) in destinations.indexed.skip(1))
-            IconButton(
-              tooltip: entry.label,
-              isSelected: selected == i,
-              selectedIcon: Icon(entry.icon, color: context.ink.onPrimary),
-              style: selected == i
-                  ? IconButton.styleFrom(backgroundColor: context.ink.primary)
-                  : null,
-              icon: Icon(entry.icon),
-              onPressed: () => select(i),
-            ),
-        IconButton(
-          tooltip: '匯入字幕',
-          icon: const Icon(Icons.upload_file_outlined),
-          onPressed: () => select(0, 4),
-        ),
+        if (!compact) ...[
+          ModeButton('我的', selected >= 4, () => select(4)),
+          const SizedBox(width: 14),
+          SizedBox(
+            height: 20,
+            child: VerticalDivider(width: 1, color: context.ink.divider),
+          ),
+          const SizedBox(width: 12),
+        ],
         IconButton(
           tooltip: dark ? '切換淺色' : '切換深色',
           icon: Icon(
@@ -117,7 +95,7 @@ class NewsroomHeader extends ConsumerWidget {
         ),
       ],
     );
-    final short = MediaQuery.sizeOf(context).height < 500;
+
     return Center(
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 1192),
@@ -127,10 +105,10 @@ class NewsroomHeader extends ConsumerWidget {
             mainAxisSize: MainAxisSize.min,
             children: [
               Padding(
-                padding: EdgeInsets.symmetric(vertical: small ? 2 : 12),
+                padding: EdgeInsets.symmetric(vertical: compact ? 3 : 12),
                 child: Row(
                   children: [
-                    if (small)
+                    if (compact)
                       Expanded(
                         child: Align(
                           alignment: Alignment.centerLeft,
@@ -139,28 +117,28 @@ class NewsroomHeader extends ConsumerWidget {
                       )
                     else
                       brand,
-                    if (!small ||
-                        (short &&
-                            selected == 0 &&
-                            MediaQuery.sizeOf(context).width > 720 &&
-                            !context.largeType)) ...[
+                    if (!compact) ...[
                       const Spacer(),
-                      nav,
+                      for (final (i, label) in [
+                        '今日新聞',
+                        'Podcast',
+                        '跨篇查句',
+                        '我的複習',
+                      ].indexed)
+                        Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 10),
+                          child: ModeButton(
+                            label,
+                            selected == i,
+                            () => select(i),
+                          ),
+                        ),
+                      const Spacer(),
                     ],
-                    if (!small) const Spacer(),
                     actions,
                   ],
                 ),
               ),
-              if (small &&
-                  selected == 0 &&
-                  (!short ||
-                      MediaQuery.sizeOf(context).width <= 720 ||
-                      context.largeType))
-                SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  child: nav,
-                ),
               Divider(height: 1, color: context.ink.textPrimary),
             ],
           ),

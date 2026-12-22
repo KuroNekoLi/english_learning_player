@@ -26,7 +26,7 @@ void main() {
       await nextLaunch.restore();
 
       expect(nextLaunch.uid, 'reader-uid');
-      expect(nextLaunch.cloudUid, 'google-owner-uid');
+      expect(nextLaunch.cloudUid, 'reader-uid');
       expect(nextLaunch.isReadOnly, isTrue);
       expect(await nextLaunch.currentIdentity(), isNotNull);
     },
@@ -47,25 +47,22 @@ void main() {
     expect(store.value, isNull);
   });
 
-  test(
-    'username password signs into a distinct reader UID and owner scope',
-    () async {
-      final http = _FakeFirebaseHttp();
-      final session = FirebaseAccountSession(_endpoint, http);
+  test('username password signs into a distinct reader UID with its own private scope', () async {
+    final http = _FakeFirebaseHttp();
+    final session = FirebaseAccountSession(_endpoint, http);
 
-      final uid = await session.signInWithUsername('kuroneko_li', 'dummy-pass');
+    final uid = await session.signInWithUsername('kuroneko_li', 'dummy-pass');
 
-      expect(uid, 'reader-uid');
-      expect(session.uid, 'reader-uid');
-      expect(session.cloudUid, 'google-owner-uid');
-      expect(session.isReadOnly, isTrue);
-      expect(http.lastUri!.path, contains('accounts:signInWithPassword'));
-      expect(
-        http.lastBody!['email'],
-        'kuroneko_li@english-learning-player-auth.firebaseapp.com',
-      );
-    },
-  );
+    expect(uid, 'reader-uid');
+    expect(session.uid, 'reader-uid');
+    expect(session.cloudUid, 'reader-uid');
+    expect(session.isReadOnly, isTrue);
+    expect(http.lastUri!.path, contains('accounts:signInWithPassword'));
+    expect(
+      http.lastBody!['email'],
+      'kuroneko_li@english-learning-player-auth.firebaseapp.com',
+    );
+  });
 
   test(
     'Google owner provisions reader through authenticated callable',

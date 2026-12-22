@@ -1,21 +1,37 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../../core/db/account_database_providers.dart';
-import '../../library/library_view_model.dart';
-import '../../player/player_page.dart';
+import '../../dictionary/domain/original_word_context.dart';
+import '../../dictionary/widgets/dictionary_word_text.dart';
+import '../../learning/domain/learning_session.dart';
+import '../../library/material_repository.dart';
+import '../../player/player_view_model.dart';
+import '../../player/services/material_playback_loader.dart';
 import '../edition_widgets.dart';
 import '../edition_view_model.dart';
-import '../practice_view_model.dart';
 import 'news_catalog.dart';
 import 'news_widgets.dart';
 import 'gap_page.dart';
+import 'listening_guide.dart';
 
 class ReaderPage extends ConsumerStatefulWidget {
-  const ReaderPage(this.article, {super.key, this.index});
+  const ReaderPage(
+    this.article, {
+    super.key,
+    this.index,
+    this.material,
+    this.playbackLoader,
+    this.preview = false,
+  });
   final Article article;
   final int? index;
+  final LearningMaterial? material;
+  final MaterialPlaybackLoader? playbackLoader;
+  final bool preview;
   @override
   ConsumerState<ReaderPage> createState() => _ReaderState();
 }
@@ -25,14 +41,61 @@ class _ReaderState extends ConsumerState<ReaderPage> {
   late final keys = List.generate(a.story.lines.length, (_) => GlobalKey());
   late int active;
   int language = 0;
-  bool continuous = false;
+  bool continuous = true;
+  double? dragging;
+  final dictionary = DictionaryLookupCoordinator();
+  bool get whole => widget.material != null;
+  PlayerViewModel get player => ref.read(playerViewModelProvider.notifier);
+  bool _owns(PlayerViewState state) =>
+      whole &&
+      state.material?.id == widget.material!.id &&
+      state.material?.ownerId == widget.material!.ownerId;
+  int _offset(PlayerViewState state) => state.englishTrack?.offsetMs ?? 0;
+
+  int _lineFor(int subtitleMs) {
+    var lower = 0;
+    var upper = a.starts.length;
+    while (lower < upper) {
+      final middle = (lower + upper) ~/ 2;
+      if (a.starts[middle] <= subtitleMs) {
+        lower = middle + 1;
+      } else {
+        upper = middle;
+      }
+    }
+    return (lower - 1).clamp(0, a.starts.length - 1);
+  }
+
+  Future<void> _open({bool jump = false}) async {
+    final item = widget.material;
+    if (item == null) return;
+    await player.open(
+      item,
+      initialCueId: jump ? a.source?.cues[active] : null,
+      initialSubtitleMs: (widget.preview || jump && a.source == null)
+          ? a.starts[active]
+          : null,
+      playbackLoader: widget.playbackLoader,
+      autoplay: jump,
+    );
+    if (mounted && _owns(ref.read(playerViewModelProvider))) {
+      await player.setCuePlaybackMode(
+        continuous ? CuePlaybackMode.continuous : CuePlaybackMode.pauseAfterCue,
+      );
+    }
+  }
+
   final scroll = ScrollController();
   @override
   void initState() {
     super.initState();
     active = widget.index ?? ref.read(editionProvider).start(a.story);
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted && active > 0) _follow(active);
+      if (!mounted) return;
+      if (active > 0) _follow(active);
+      if (whole) {
+        unawaited(_open(jump: widget.index != null));
+      }
     });
   }
 
@@ -53,29 +116,76 @@ class _ReaderState extends ConsumerState<ReaderPage> {
     }
   }
 
-  void _play(int i) {
+  void _select(int i) {
+    if (i == active) return;
     setState(() => active = i);
-    final vm = ref.read(practiceProvider.notifier);
-    if (a.playable) {
-      vm.open(a.story, index: i, continuous: continuous);
+    if (widget.preview) {
+      ref.read(editionProvider.notifier).checkpoint(a.story.clip(i));
+    }
+    if (!dictionary.isOpen) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && active == i) _follow(i);
+      });
+    }
+  }
+
+  Future<void> _play(int i) async {
+    dictionary.close();
+    _select(i);
+    if (whole) {
+      final state = ref.read(playerViewModelProvider);
+      if (!_owns(state) || !state.isReady) {
+        await _open(jump: true);
+        return;
+      }
+      final cueId =
+          a.source?.cues[i] ??
+          state.englishTrack?.cues
+              .where((cue) => cue.startMs == a.starts[i])
+              .firstOrNull
+              ?.id;
+      if (cueId != null) {
+        await player.playCue(cueId);
+      } else {
+        await player.seekTo((a.starts[i] + _offset(state)).clamp(0, 1 << 31));
+        if (mounted &&
+            ref.read(playerViewModelProvider).playback?.playing != true) {
+          await player.togglePlayback();
+        }
+      }
     } else {
       ref.read(editionProvider.notifier).checkpoint(a.story.clip(i));
     }
-    _follow(i);
+  }
+
+  void _changeMode() {
+    setState(() => continuous = !continuous);
+    if (whole) {
+      unawaited(
+        player.setCuePlaybackMode(
+          continuous
+              ? CuePlaybackMode.continuous
+              : CuePlaybackMode.pauseAfterCue,
+        ),
+      );
+    }
   }
 
   @override
   Widget build(BuildContext context) {
-    ref.listen(practiceProvider, (old, next) {
-      if (next.queue.isEmpty ||
-          next.review ||
-          next.story.id != a.id ||
-          next.at == active) {
-        return;
+    ref.listen(accountScopeProvider, (old, next) {
+      if (old?.ownerId != next.ownerId || old?.cloudUid != next.cloudUid) {
+        Navigator.maybePop(context);
       }
-      setState(() => active = next.at);
-      _follow(active);
     });
+    if (whole) {
+      ref.listen(playerViewModelProvider, (_, next) {
+        final position = next.playback?.positionMs;
+        if (_owns(next) && position != null && dragging == null) {
+          _select(_lineFor(position - _offset(next)));
+        }
+      });
+    }
     final compact = MediaQuery.sizeOf(context).width < 690 || context.largeType;
     return Scaffold(
       appBar: AppBar(
@@ -91,8 +201,30 @@ class _ReaderState extends ConsumerState<ReaderPage> {
           overflow: TextOverflow.ellipsis,
         ),
         actions: [
+          if (a.moments.isNotEmpty)
+            GuideButton(
+              a,
+              inReader: true,
+              onOpen: (hit) {
+                final i = hit.index;
+                if (i == active) _follow(i);
+                unawaited(_play(i));
+              },
+            ),
           TextButton(
-            onPressed: () => pushNews(context, ref, GapPage(a, active)),
+            onPressed: () async {
+              if (whole &&
+                  ref.read(playerViewModelProvider).playback?.playing == true) {
+                await player.togglePlayback();
+              }
+              if (!mounted || !context.mounted) return;
+              await pushNews(context, ref, GapPage(a, active));
+              if (mounted &&
+                  whole &&
+                  !_owns(ref.read(playerViewModelProvider))) {
+                await _open();
+              }
+            },
             child: const Text('原句填空'),
           ),
           if (a.video.isNotEmpty)
@@ -134,7 +266,7 @@ class _ReaderState extends ConsumerState<ReaderPage> {
                           for (final (i, label) in [
                             '雙語',
                             '英文',
-                            a.playable ? '盲聽' : '中文',
+                            whole ? '盲聽' : '中文',
                           ].indexed)
                             ModeButton(
                               label,
@@ -148,34 +280,21 @@ class _ReaderState extends ConsumerState<ReaderPage> {
                           '${a.story.category}    /    ${a.duration}    /    ${keys.length} 段',
                           style: context.meta,
                         ),
-                      if (a.playable)
+                      if (whole)
                         TextButton.icon(
-                          onPressed: () {
-                            setState(() => continuous = !continuous);
-                            final p = ref.read(practiceProvider);
-                            if (p.queue.isEmpty ||
-                                p.review ||
-                                p.story.id != a.id) {
-                              _play(active);
-                            } else if (p.continuous != continuous) {
-                              ref.read(practiceProvider.notifier).continuous();
-                            }
-                          },
+                          onPressed: _changeMode,
                           icon: Icon(
                             continuous
                                 ? Icons.playlist_play
                                 : Icons.repeat_one_outlined,
                           ),
-                          label: Text(continuous ? '連播中' : '逐句播放'),
-                        )
-                      else if (a.source != null)
-                        TextButton.icon(
-                          onPressed: () => listenAtCue(context, ref, a, active),
-                          icon: const Icon(Icons.headphones),
-                          label: const Text('從這句精聽'),
+                          label: Text(continuous ? '連續播放' : '逐句播放'),
                         )
                       else
-                        Text('純字幕', style: context.meta),
+                        Text(
+                          a.playable ? '此預覽只有練習片段' : '純字幕',
+                          style: context.meta,
+                        ),
                     ],
                   ),
                 ),
@@ -191,7 +310,7 @@ class _ReaderState extends ConsumerState<ReaderPage> {
                   ),
                 ),
                 const Divider(height: 1),
-                _controls(),
+                Consumer(builder: (_, controls, _) => _controls(controls)),
               ],
             ),
           ),
@@ -200,78 +319,142 @@ class _ReaderState extends ConsumerState<ReaderPage> {
     );
   }
 
-  Widget _controls() {
-    final p = ref.watch(practiceProvider);
-    final connected = p.queue.isNotEmpty && !p.review && p.story.id == a.id;
-    final playing =
-        ref.watch(
-          playbackProvider.select((v) => v.asData?.value.playing == true),
-        ) &&
-        connected;
-    final vm = ref.read(practiceProvider.notifier);
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 8),
-      child: Wrap(
-        alignment: WrapAlignment.center,
-        crossAxisAlignment: WrapCrossAlignment.center,
-        spacing: 6,
-        children: [
-          if (a.playable)
-            TextButton(onPressed: vm.speed, child: Text('${p.speed}×')),
-          IconButton(
-            tooltip: '上一句',
-            onPressed: active == 0 ? null : () => _play(active - 1),
-            icon: const Icon(Icons.skip_previous_rounded),
-          ),
-          if (a.playable)
-            IconButton.filled(
-              style: IconButton.styleFrom(
-                backgroundColor: context.ink.primary,
-                foregroundColor: context.ink.onPrimary,
+  Widget _controls(WidgetRef controls) {
+    final full = whole
+        ? controls.watch(playerViewModelProvider)
+        : const PlayerViewState();
+    final snapshot = _owns(full) ? full.playback : null;
+    final total = snapshot?.durationMs ?? a.ends.last;
+    final playing = snapshot?.playing == true;
+    final position = snapshot?.positionMs ?? a.starts[active];
+    final error = _owns(full) ? full.errorMessage : null;
+    final looping = full.learning?.playbackMode == CuePlaybackMode.repeatCue;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (whole && total > 0)
+          Row(
+            children: [
+              const SizedBox(width: 12),
+              Text(
+                clock((dragging?.round() ?? position).clamp(0, total)),
+                style: context.meta,
               ),
-              tooltip: playing ? '暫停' : '播放這句',
-              onPressed: () => connected ? vm.toggle() : _play(active),
-              icon: Icon(
-                playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
-                size: 30,
+              Expanded(
+                child: Slider(
+                  key: const ValueKey('newsPlaybackPosition'),
+                  value: (dragging ?? position.toDouble()).clamp(
+                    0,
+                    total.toDouble(),
+                  ),
+                  max: total.toDouble(),
+                  semanticFormatterCallback: (value) => clock(value.round()),
+                  onChanged: !full.isReady
+                      ? null
+                      : (value) => setState(() => dragging = value),
+                  onChangeEnd: (value) {
+                    setState(() => dragging = null);
+                    _seek(value.round().clamp(0, total - 1), full);
+                  },
+                ),
               ),
-            ),
-          IconButton(
-            tooltip: '下一句',
-            onPressed: active + 1 == keys.length
-                ? null
-                : () => _play(active + 1),
-            icon: const Icon(Icons.skip_next_rounded),
+              Text(clock(total), style: context.meta),
+              const SizedBox(width: 12),
+            ],
           ),
-          if (a.playable)
-            IconButton(
-              tooltip: connected && p.repeat ? '結束循環' : '單句循環',
-              onPressed: () {
-                setState(() => continuous = false);
-                if (!connected) {
-                  _play(active);
-                }
-                vm.loop();
-              },
-              icon: Icon(
-                connected && p.repeat ? Icons.repeat_one_on : Icons.repeat_one,
+        if (error != null) Text(error, style: context.meta),
+        Padding(
+          padding: const EdgeInsets.only(bottom: 8),
+          child: Wrap(
+            alignment: WrapAlignment.center,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 6,
+            children: [
+              if (whole)
+                TextButton(
+                  onPressed: () =>
+                      player.setSpeed(_nextSpeed(snapshot?.speed ?? 1)),
+                  child: Text('${snapshot?.speed ?? 1}×'),
+                ),
+              IconButton(
+                tooltip: '上一句',
+                onPressed: active == 0 ? null : () => _play(active - 1),
+                icon: const Icon(Icons.skip_previous_rounded),
               ),
-            ),
-          TextButton(
-            onPressed: () => _follow(active),
-            child: Text(
-              connected && p.error ? '播放失敗' : '${active + 1} / ${keys.length}',
-            ),
+              if (whole)
+                IconButton.filled(
+                  style: IconButton.styleFrom(
+                    backgroundColor: context.ink.primary,
+                    foregroundColor: context.ink.onPrimary,
+                  ),
+                  tooltip: error != null
+                      ? '重試播放'
+                      : playing
+                      ? '暫停'
+                      : '播放',
+                  onPressed: whole && full.isLoading
+                      ? null
+                      : () => _toggle(full),
+                  icon: Icon(
+                    playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
+                    size: 30,
+                  ),
+                ),
+              IconButton(
+                tooltip: '下一句',
+                onPressed: active + 1 == keys.length
+                    ? null
+                    : () => _play(active + 1),
+                icon: const Icon(Icons.skip_next_rounded),
+              ),
+              if (whole)
+                IconButton(
+                  tooltip: looping ? '結束循環' : '單句循環',
+                  onPressed: () => player.setCuePlaybackMode(
+                    looping
+                        ? (continuous
+                              ? CuePlaybackMode.continuous
+                              : CuePlaybackMode.pauseAfterCue)
+                        : CuePlaybackMode.repeatCue,
+                  ),
+                  icon: Icon(looping ? Icons.repeat_one_on : Icons.repeat_one),
+                ),
+              TextButton(
+                onPressed: () => _follow(active),
+                child: Text('${active + 1} / ${keys.length}'),
+              ),
+            ],
           ),
-        ],
-      ),
+        ),
+      ],
     );
+  }
+
+  double _nextSpeed(double value) => switch (value) {
+    1 => .8,
+    .8 => .65,
+    .65 => 1.2,
+    _ => 1,
+  };
+
+  Future<void> _toggle(PlayerViewState full) async {
+    if (_owns(full) && full.isReady) {
+      await player.togglePlayback();
+    } else {
+      await _play(active);
+    }
+  }
+
+  void _seek(int position, PlayerViewState full) {
+    dictionary.close();
+    _select(_lineFor(position - _offset(full)));
+    unawaited(player.seekTo(position));
   }
 
   Widget _cue(int i, bool small) {
     final line = a.story.lines[i];
     final focused = active == i;
-    final hidden = language == 2 && a.playable;
+    final hidden = language == 2 && whole;
     return Material(
       key: keys[i],
       color: focused ? context.ink.activeSubtitle : context.ink.background,
@@ -301,10 +484,30 @@ class _ReaderState extends ConsumerState<ReaderPage> {
                       )
                     else ...[
                       if (language != 2)
-                        QuoteText(
-                          line.english,
-                          size: small ? 20 : 23,
-                          phrase: focused ? line.phrase : '',
+                        DictionaryWordText(
+                          text: line.english,
+                          style: context
+                              .serif(small ? 20 : 23, height: 1.35)
+                              .copyWith(letterSpacing: -.3),
+                          coordinator: dictionary,
+                          highlightPhrase: focused ? line.phrase : '',
+                          phraseStyle: TextStyle(
+                            backgroundColor: context.ink.wordHighlight,
+                            color: context.ink.onWordHighlight,
+                          ),
+                          originalContext:
+                              widget.preview || widget.material == null
+                              ? null
+                              : OriginalWordContext(
+                                  materialId: widget.material!.id,
+                                  materialTitle: a.story.title,
+                                  startMs: a.starts[i],
+                                  endMs: a.ends[i],
+                                  english: line.english,
+                                  translations: [
+                                    if (line.chinese.isNotEmpty) line.chinese,
+                                  ],
+                                ),
                         ),
                       if (language != 1)
                         Padding(
@@ -339,34 +542,4 @@ class _ReaderState extends ConsumerState<ReaderPage> {
       ),
     );
   }
-}
-
-void listenAtCue(BuildContext context, WidgetRef ref, Article a, int active) {
-  final source = a.source!;
-  final owner = ref.read(accountScopeProvider).ownerId;
-  final item = ref
-      .read(libraryViewModelProvider)
-      .asData
-      ?.value
-      .where(
-        (m) =>
-            m.ownerId == owner &&
-            m.id == source.materialId &&
-            m.hasOfflineAudio,
-      )
-      .firstOrNull;
-  if (item == null || ref.read(localResetGateProvider)) {
-    ScaffoldMessenger.of(context)
-        .showSnackBar(const SnackBar(content: Text('找不到本機音訊，請回教材庫確認下載狀態。')));
-    return;
-  }
-  Navigator.of(context).push(
-    MaterialPageRoute<void>(
-      builder: (_) => PlayerPage(
-        material: item,
-        initialCueId: source.cues[active],
-        autoplay: true,
-      ),
-    ),
-  );
 }

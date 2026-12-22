@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../edition.dart';
 import '../edition_widgets.dart';
 import '../practice_view_model.dart';
 import 'news_catalog.dart';
@@ -24,6 +25,34 @@ class Cover extends StatelessWidget {
           child: Text(article.story.category, style: context.serif(25)),
         ),
       );
+      if (article.story.cloudMaterialId != null) {
+        final url = Uri.tryParse(info.cloudCover ?? '');
+        return AspectRatio(
+          aspectRatio: ratio,
+          child: url?.scheme == 'https' && url?.host == 'storage.googleapis.com'
+              ? Image.network(
+                  url.toString(),
+                  fit: BoxFit.cover,
+                  excludeFromSemantics: true,
+                  errorBuilder: (_, _, _) => placeholder(),
+                )
+              : placeholder(),
+        );
+      }
+      if (info.editionId.isNotEmpty && info.cover.isNotEmpty) {
+        final uri = mediaUri(info.editionId, info.cover.split('/').last);
+        return AspectRatio(
+          aspectRatio: ratio,
+          child: Image(
+            image: uri.scheme == 'asset'
+                ? AssetImage(uri.path.substring(1))
+                : NetworkImage(uri.toString()),
+            fit: BoxFit.cover,
+            errorBuilder: (_, e, st) => placeholder(),
+            excludeFromSemantics: true,
+          ),
+        );
+      }
       return AspectRatio(
         aspectRatio: ratio,
         child: info.cover.startsWith('design/news/')
@@ -43,12 +72,16 @@ class Cover extends StatelessWidget {
               ),
       );
     }
-    if (article.importedPodcast) {
+    if (article.importedPodcast || article.source != null) {
       return AspectRatio(
         aspectRatio: ratio,
         child: ColoredBox(
           color: context.ink.activeSubtitle,
-          child: Icon(Icons.podcasts, size: 56, color: context.ink.primary),
+          child: Icon(
+            article.importedPodcast ? Icons.podcasts : Icons.headphones,
+            size: 56,
+            color: context.ink.primary,
+          ),
         ),
       );
     }
@@ -245,10 +278,19 @@ class Example extends StatelessWidget {
   }
 }
 
-Future<void> pushNews(BuildContext context, WidgetRef ref, Widget page) async {
+Future<void> pushNews(
+  BuildContext context,
+  WidgetRef ref,
+  Widget page, {
+  String? routeName,
+}) async {
   ref.stopNews();
-  await Navigator.of(context)
-      .push(MaterialPageRoute<void>(builder: (_) => page));
+  await Navigator.of(context).push(
+    MaterialPageRoute<void>(
+      settings: routeName == null ? null : RouteSettings(name: routeName),
+      builder: (_) => page,
+    ),
+  );
   if (context.mounted) ref.stopNews();
 }
 

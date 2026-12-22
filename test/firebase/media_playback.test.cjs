@@ -53,12 +53,11 @@ function fixture({ lesson = material, media = asset, deleted = false } = {}) {
   return { handle, calls };
 }
 
-test('owner and assigned reader can stream only the verified current material', async () => {
+test('only the owner can stream a verified private material', async () => {
   const { handle, calls } = fixture();
-  for (const auth of [owner, reader]) {
-    assert.equal((await handle({ auth, data })).url, 'https://example.test/short-lived');
-  }
-  assert.deepEqual(calls, [[path, 3600100], [path, 3600100]]);
+  assert.equal((await handle({ auth: owner, data })).url, 'https://example.test/short-lived');
+  await assert.rejects(handle({ auth: reader, data }), { code: 'not-found' });
+  assert.deepEqual(calls, [[path, 3600100]]);
 });
 
 test('anonymous, unrelated UID, injected paths and obsolete versions are refused', async () => {

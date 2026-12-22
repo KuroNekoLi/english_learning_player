@@ -1,5 +1,7 @@
 # ELP Newsroom 自動出刊操作手冊
 
+現行多期預覽請先讀 [每日出刊與驗收](DAILY.md)。以下保留單批驗證與比對指令。
+
 版本 1.0　｜　2026-12-18　｜　Codex、Muse、Gemini 與其他執行者共用
 
 從這份文件開始。依序讀 [品質與盲聽複核](QUALITY.md)、[VPS 接入規格](VPS.md)、[可交給不同模型的工作指令](AGENTS-PROMPTS.md)。任何執行者都可從零開始，不必取得先前聊天。若文件和執行中的契約不同，先保留輸入、版本與差異，依實際上游契約重新驗證。
@@ -28,8 +30,8 @@
 | reissue.py | 消融測試。自動移除第一期主題影片，從其餘影片重跑 |
 | check_issue.py | 重讀發布包，逐題還原答案，逐檔驗完整性與 WAV 長度。可單獨呼叫 check(folder) |
 | review_gate.py | 產出盲聽卷、複核請求、回填模板，核對回傳證據。沒有任何雲端發布權 |
-| preview.py、run_local.py | Flutter Web 編譯與本機預覽。伺服器只提供該次發行版與 App 檔案 |
-| ../../lib/main.dart | 正式與本機共用的 Flutter 入口。preview.py 選用 Worker 的出刊資料。每日三句在 daily_page.dart 依本機日期挑選 |
+| preview.py、run_local.py | Flutter Web 編譯與本機預覽。伺服器只提供索引列出的公開媒體、期刊內容與 App 檔案 |
+| ../../lib/main.dart | 正式與本機共用的 Flutter 入口。preview.py 選用 Worker 的出刊資料。每日三句在 daily_page.dart 依台北出刊日挑選 |
 | issue.json | 早期手編版，只供比較。移除或更改它不應改變自動版結果 |
 
 ## 3. 本機快速重現
@@ -69,7 +71,7 @@ python -B tool/newsroom/run_local.py --edition automatic
 python -B tool/newsroom/run_local.py --edition alternate
 ```
 
-各在一個視窗執行。預設埠 48131 與 48132。若舊版仍在服務，新程序會找其他本機埠，以新視窗顯示網址為準。伺服器在啟動時固定版本，更新 CURRENT 不會改變舊分頁已載入的版本。要復現空輸出測試，指定全新目錄 `--root build/newsroom/replay` 分別給 reissue.py 和 check_issue.py。來源、縮圖快取、版本與 FFmpeg 相同時對照兩份 comparison.json。
+各在一個視窗執行。預設埠 48131 與 48132。若舊版仍在服務，新程序會找其他本機埠，以新視窗顯示網址為準。多期預覽以 DAILY.json 為準，單期目錄沿用 CURRENT。在首頁按更新可讀取更新後的索引。要復現空輸出測試，指定全新目錄 `--root build/newsroom/replay` 分別給 reissue.py 和 check_issue.py。來源、縮圖快取、版本與 FFmpeg 相同時對照兩份 comparison.json。
 
 ### 換自己的輸入，完全不改前端
 

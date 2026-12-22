@@ -5,6 +5,14 @@
 基底：a99ef92（Add saved word highlights, per-cue translations and subtitle preferences）
 狀態：Phase 5–6 主要實作完成；使用者明確回報「我已人工驗證完成」。此回報未細分平台、頁面或無障礙測試項目，故僅記錄人工視覺驗收，不宣告 release gate PASS。
 
+## 2026-12-22 Newsroom
+
+共用新聞、原創節目與往期均沿用同一聽讀頁，從封面和標題可直接開啟。聽前導讀只負責選句和延伸收聽。連播使用完整原音，短音檔用於題目和複習。正式帳號及 Debug 更新方式見 [VPS 出刊與驗證](../../tool/newsroom/VPS-OPERATIONS.md)。正式登入的私人教材依實際 UID 隔離。
+
+## 2026-12-20 每日教材分支
+
+請從 [每日出刊與 App 驗收](../../tool/newsroom/DAILY.md) 開始。正式入口首頁使用共用目錄加已驗證的期刊，另有 Podcast、跨篇查句、複習及我的。個人與共用權限維持原規則。Shell 保留原 Navigator、帳號切換重置及音訊引擎。播放器使用 EditorialMasthead，這台 Windows 電腦的八張新截圖對照前次實際渲染，差異僅出現在第 7–38 像素列。逐張檢視後已更新本分支的測試圖。歷史 v1 驗收紀錄不代表這版已取得正式發布核准。
+
 ## 1. 下一個 Agent 必讀
 - AGENTS.md、docs/README.md、docs/15-editorial-design-system.md、docs/design-system/editorial-tokens.json。
 - 專案 skill：.agents/skills/english-learning-player-engineering/SKILL.md。

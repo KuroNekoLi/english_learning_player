@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import 'editorial_tokens.dart';
+import 'editorial_typography.dart';
 
 /// A flat row for reading lists. Keeps the child's original interaction semantics.
 final class EditorialListRow extends StatelessWidget {
@@ -97,6 +98,50 @@ final class EditorialPageHeading extends StatelessWidget {
             const SizedBox(height: 8),
             Text(subtitle!, style: t.bodySmall),
           ],
+        ],
+      ),
+    );
+  }
+}
+
+/// A compact section label and reading title, including in an AppBar with actions.
+final class EditorialMasthead extends StatelessWidget {
+  const EditorialMasthead(this.section, this.title, {super.key});
+  final String section, title;
+  @override
+  Widget build(BuildContext context) {
+    final c = EditorialColors.of(context);
+    final large = MediaQuery.textScalerOf(context).scale(18) > 23;
+    return Semantics(
+      header: true,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (!large)
+            ExcludeSemantics(
+              child: Text(
+                section,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                  height: 1.15,
+                  letterSpacing: 1.45,
+                  fontWeight: FontWeight.w600,
+                  color: c.primary,
+                ),
+              ),
+            ),
+          Text(
+            title,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: EditorialTypography.english(
+              context,
+              size: 19,
+              height: 1.25,
+            ).copyWith(color: c.textPrimary, fontWeight: FontWeight.w600),
+          ),
         ],
       ),
     );

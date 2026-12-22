@@ -14,7 +14,7 @@ import 'package:flutter_test/flutter_test.dart';
 void main() {
   for (final predecessor in ['release-a', 'content-candidate']) {
     test(
-      'v33 $predecessor upgrades to both v34 schemas without losing data',
+      'v33 $predecessor upgrades to current schema with both v34 features without losing data',
       () async {
         final dir = await Directory.systemTemp.createTemp('elp-v33-');
         final file = File('${dir.path}/db.sqlite');
@@ -138,7 +138,7 @@ void main() {
           final version = await disk
               .customSelect('PRAGMA user_version')
               .getSingle();
-          expect(version.read<int>('user_version'), 34);
+          expect(version.read<int>('user_version'), disk.schemaVersion);
         } finally {
           await disk?.close();
           await dir.delete(recursive: true);

@@ -288,7 +288,7 @@ void main() {
   testWidgets('compact 320px at 200 percent text does not overflow', (t) async {
     final c = fixture([]);
     await mount(t, c, size: const Size(320, 720), scale: 2);
-    expect(find.text('今天學點什麼？'), findsOneWidget);
+    expect(find.text('共用雲端教材'), findsOneWidget);
     expect(t.takeException(), isNull);
   });
   testWidgets(

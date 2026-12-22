@@ -29,11 +29,15 @@ final class MaterialPlaybackBundle {
     required this.material,
     required this.source,
     required List<SubtitleTrack> subtitleTracks,
+    this.isPreview = false,
   }) : subtitleTracks = List.unmodifiable(subtitleTracks);
 
   final LearningMaterial material;
   final MediaSource source;
   final List<SubtitleTrack> subtitleTracks;
+
+  /// A self-contained audition that does not belong to the learner's library.
+  final bool isPreview;
 
   late final SubtitleTimeline? timeline = switch (englishTrack) {
     final english? => SubtitleTimeline(english, chineseTrack),

@@ -109,18 +109,25 @@ final class PlayerViewModel extends Notifier<PlayerViewState> {
     return const PlayerViewState();
   }
 
+  MaterialPlaybackLoader? _sharedPlaybackLoader;
+
   Future<void> open(
     LearningMaterial material, {
     String? initialCueId,
+    int? initialSubtitleMs,
+    MaterialPlaybackLoader? playbackLoader,
     bool autoplay = false,
   }) async {
     _ensureUsable();
     if (_closingAccount || ref.read(localResetGateProvider)) return;
     final scope = ref.read(accountScopeProvider);
+    if (playbackLoader != null && material.ownerId != scope.ownerId) return;
     if ((state.isReady || state.isLoading) &&
         state.material?.id == material.id &&
         state.material?.ownerId == material.ownerId &&
-        initialCueId == null) {
+        state.material?.audioSha256 == material.audioSha256 &&
+        initialCueId == null &&
+        initialSubtitleMs == null) {
       if (state.isReady && autoplay && state.playback?.playing != true) {
         await togglePlayback();
       }
@@ -139,13 +146,16 @@ final class PlayerViewModel extends Notifier<PlayerViewState> {
     if (state.isReady &&
         state.material?.id == material.id &&
         state.material?.ownerId == material.ownerId &&
-        initialCueId == null) {
+        state.material?.audioSha256 == material.audioSha256 &&
+        initialCueId == null &&
+        initialSubtitleMs == null) {
       if (autoplay && state.playback?.playing != true) {
         await _runAudioCommand(_audioEngine.play);
       }
       return;
     }
     final generation = ++_openGeneration;
+    _sharedPlaybackLoader = playbackLoader;
     final consentEpoch = _cloudConsentEpoch;
     state = PlayerViewState(
       status: PlayerLoadStatus.loading,
@@ -173,7 +183,9 @@ final class PlayerViewModel extends Notifier<PlayerViewState> {
       final loader = await traceStartupStage(
         trace,
         'loader_provider',
-        () => ref.read(materialPlaybackLoaderProvider.future),
+        () async =>
+            playbackLoader ??
+            await ref.read(materialPlaybackLoaderProvider.future),
       );
       if (!_isCurrent(generation)) return;
       final progressive = loader is ProgressivePlaybackLoader ? loader : null;
@@ -299,7 +311,10 @@ final class PlayerViewModel extends Notifier<PlayerViewState> {
             mediaSession: () => ref.read(audioMediaSessionProvider.future),
             progressRepository: () =>
                 ref.read(progressRepositoryProvider.future),
-            restorePosition: initialCueId == null,
+            restorePosition:
+                !bundle.isPreview &&
+                initialCueId == null &&
+                initialSubtitleMs == null,
             beforeResume: remoteProgress == null
                 ? null
                 : () async {
@@ -335,7 +350,8 @@ final class PlayerViewModel extends Notifier<PlayerViewState> {
           'local_subtitles_join',
           () => preparation!.localDone.future,
         );
-        if (initialCueId != null && _englishTrack(preparation.tracks) == null) {
+        if ((initialCueId != null || initialSubtitleMs != null) &&
+            _englishTrack(preparation.tracks) == null) {
           await traceStartupStage(
             trace,
             'requested_cue_subtitles',
@@ -352,20 +368,32 @@ final class PlayerViewModel extends Notifier<PlayerViewState> {
         _bundle = bundle;
       }
       final durationMs = _audioEngine.snapshot.durationMs;
-      if (durationMs != null &&
+      if (initialSubtitleMs != null && initialCueId == null) {
+        final offset = bundle.englishTrack?.offsetMs ?? 0;
+        final position = initialSubtitleMs + offset;
+        final bounded = position.clamp(
+          0,
+          durationMs ?? (position < 0 ? 0 : position),
+        );
+        await _audioEngine.seekTo(Duration(milliseconds: bounded));
+        if (!_isCurrent(generation)) return;
+      }
+      if (!bundle.isPreview &&
+          durationMs != null &&
           durationMs > 0 &&
           material.durationMs != durationMs) {
         unawaited(_persistDuration(material, durationMs, generation, trace));
       }
-      // Bookmark metadata is independent of transport readiness.
-      unawaited(
-        _refreshBookmarkAnchors(
-          material.id,
-          bundle.subtitleTracks,
-          generation,
-          trace,
-        ),
-      );
+      if (!bundle.isPreview) {
+        unawaited(
+          _refreshBookmarkAnchors(
+            material.id,
+            bundle.subtitleTracks,
+            generation,
+            trace,
+          ),
+        );
+      }
       if (!_isCurrent(generation)) return;
       await traceStartupStage(
         trace,
@@ -377,6 +405,7 @@ final class PlayerViewModel extends Notifier<PlayerViewState> {
         trace,
         'progress_recorder_start',
         () => _resources.startProgress(
+          recordProgress: !bundle.isPreview,
           audio: _audioEngine,
           repository: progressRepository,
           material: material,
@@ -995,7 +1024,9 @@ final class PlayerViewModel extends Notifier<PlayerViewState> {
   Future<void> resumeAfterOriginalContext(PlayerPreviewResume? resume) async {
     if (resume == null || !_isCurrent(resume.generation)) return;
     try {
-      final loader = await ref.read(materialPlaybackLoaderProvider.future);
+      final MaterialPlaybackLoader loader =
+          _sharedPlaybackLoader ??
+          (await ref.read(materialPlaybackLoaderProvider.future));
       final bundle = await loader.load(resume.material);
       if (!_isCurrent(resume.generation)) {
         await bundle.source.release?.call();
@@ -1005,11 +1036,13 @@ final class PlayerViewModel extends Notifier<PlayerViewState> {
       if (!_isCurrent(resume.generation)) return;
       await _audioEngine.seekTo(Duration(milliseconds: resume.positionMs));
       _bundle = bundle;
-      await _loadBookmarkAnchors(
-        resume.material.id,
-        bundle.subtitleTracks,
-        resume.generation,
-      );
+      if (!bundle.isPreview) {
+        await _loadBookmarkAnchors(
+          resume.material.id,
+          bundle.subtitleTracks,
+          resume.generation,
+        );
+      }
       if (!_isCurrent(resume.generation)) return;
       await _createSession(resume.generation);
       final progressRepository = await ref.read(
@@ -1017,6 +1050,7 @@ final class PlayerViewModel extends Notifier<PlayerViewState> {
       );
       if (!_isCurrent(resume.generation)) return;
       await _resources.startProgress(
+        recordProgress: !bundle.isPreview,
         audio: _audioEngine,
         repository: progressRepository,
         material: resume.material,

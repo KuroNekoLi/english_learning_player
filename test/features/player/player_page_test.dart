@@ -89,7 +89,13 @@ void main() {
   late _FixtureSpeech speech;
   OriginalWordContext? savedOriginalContext;
   late List<SavedDictionaryWord> savedWords;
-  late Widget Function({TextScaler textScaler, ThemeMode themeMode}) buildApp;
+  late Widget Function({
+    TextScaler textScaler,
+    ThemeMode themeMode,
+    int? initialSubtitleMs,
+    bool preview,
+  })
+  buildApp;
   var enableLearningNotes = false;
   LearningPlaybackIndex? learningIndex;
   Completer<LearningPlaybackIndex?>? pendingIndexRefresh;
@@ -163,6 +169,8 @@ void main() {
         ({
           TextScaler textScaler = TextScaler.noScaling,
           ThemeMode themeMode = ThemeMode.light,
+          int? initialSubtitleMs,
+          bool preview = false,
         }) => ProviderScope(
           overrides: [
             if (enableLearningNotes) ...[
@@ -226,6 +234,7 @@ void main() {
                   material: material,
                   source: MediaSource(materialId: material.id, uri: mediaUri),
                   subtitleTracks: tracks,
+                  isPreview: preview,
                 ),
               ),
             ),
@@ -241,7 +250,10 @@ void main() {
               data: MediaQuery.of(context).copyWith(textScaler: textScaler),
               child: child!,
             ),
-            home: PlayerPage(material: material),
+            home: PlayerPage(
+              material: material,
+              initialSubtitleMs: initialSubtitleMs,
+            ),
           ),
         );
   });
@@ -1434,6 +1446,64 @@ void main() {
     await tester.pumpAndSettle();
     expect(audio.snapshot.playing, isFalse);
   });
+
+  testWidgets(
+    'original subtitle link seeks and the main player crosses cue boundaries',
+    (tester) async {
+      tracks[0] = tracks[0].copyWith(offsetMs: 150);
+      progress.savedCanonical = CanonicalProgress(
+        checkpoint: ProgressCheckpoint(
+          stream: (
+            ownerId: material.ownerId,
+            materialId: material.id,
+            deviceId: 'other-device',
+            sessionId: 'previous-session',
+          ),
+          positionMs: 12000,
+          state: CheckpointState.paused,
+          sequence: 4,
+          baseRevision: 7,
+        ),
+        revision: 7,
+      );
+      await tester.pumpWidget(buildApp(initialSubtitleMs: 1000));
+      await tester.pumpAndSettle();
+      expect(audio.snapshot.positionMs, 1150);
+      expect(
+        find.byKey(const ValueKey('playbackPositionSlider')),
+        findsOneWidget,
+      );
+      final vm = ProviderScope.containerOf(
+        tester.element(find.byType(PlayerPage)),
+      ).read(playerViewModelProvider.notifier);
+      await vm.togglePlayback();
+      audio.advanceTo(3000);
+      await tester.pumpAndSettle();
+      expect(audio.snapshot.playing, isTrue);
+      expect(audio.snapshot.positionMs, 3000);
+    },
+  );
+
+  testWidgets(
+    'full previews play across cue boundaries without library checkpoints',
+    (tester) async {
+      await tester.pumpWidget(buildApp(preview: true, initialSubtitleMs: 1000));
+      await tester.pumpAndSettle();
+      final vm = ProviderScope.containerOf(
+        tester.element(find.byType(PlayerPage)),
+      ).read(playerViewModelProvider.notifier);
+      await vm.togglePlayback();
+      audio.advanceTo(3000);
+      await tester.pumpAndSettle();
+
+      expect(audio.snapshot.playing, isTrue);
+      expect(audio.playCalls, 1);
+      expect(audio.snapshot.positionMs, 3000);
+      await vm.seekTo(4500);
+      await vm.togglePlayback();
+      expect(progress.checkpoints, isEmpty);
+    },
+  );
 
   testWidgets('resumes confirmed canonical progress only on normal open', (
     tester,

@@ -1,3 +1,5 @@
+import '../../../core/design_system/editorial_components.dart';
+
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
@@ -45,7 +47,7 @@ final class WebAccountPage extends ConsumerWidget {
     return PopScope(
       canPop: true,
       child: Scaffold(
-        appBar: AppBar(title: const Text('帳號與同步')),
+        appBar: AppBar(title: const EditorialMasthead('ACCOUNT', '帳號與同步')),
         body: Center(
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 440),

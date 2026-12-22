@@ -70,7 +70,8 @@ final class CloudMaterialCriteria {
   ) {
     final unique = <String, LearningMaterial>{
       for (final m in materials)
-        if (m.ownerId == owner &&
+        if (m.isPlatform &&
+            m.ownerId == owner &&
             m.status == MaterialStatus.cloudReady &&
             m.sourceChannelId != null &&
             channelIds.contains(m.sourceChannelId))
@@ -91,7 +92,8 @@ Map<String, String> cloudMaterialSources(
   final sources = <String, String>{...knownNewsChannels};
   for (final m in items) {
     final id = m.sourceChannelId;
-    if (m.ownerId == owner &&
+    if (m.isPlatform &&
+        m.ownerId == owner &&
         m.status == MaterialStatus.cloudReady &&
         id != null) {
       sources.putIfAbsent(id, () => m.sourceChannelName ?? id);

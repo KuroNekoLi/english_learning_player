@@ -9,23 +9,15 @@ import re
 import shutil
 import subprocess
 import webbrowser
-from pack import ROOT, BASE, verify
-from sources import read
+from pack import ROOT, BASE
+from daily import LiveFeed, ASSET
 
 WEB=BASE/'app'
 
 def build(debug=False):
     subprocess.run([shutil.which('flutter') or 'flutter','build','web','--no-pub',
-      '--no-web-resources-cdn','--no-wasm-dry-run','--dart-define=ELP_WORKER_ISSUE=true',
+      '--no-web-resources-cdn','--no-wasm-dry-run',
       '--output=build/newsroom/app', '--debug' if debug else '--release'],cwd=ROOT,check=True)
-    (WEB/'index.html').write_text("""<!doctype html><html lang="zh-Hant"><head>
-<base href="/"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>ELP Newsroom · 原音選讀</title><link rel="icon" href="favicon.png">
-<style>body{margin:0;background:#f7f5ef}#load{font:600 34px Georgia;color:#38634f;display:grid;place-items:center;height:100vh}</style>
-</head><body><div id="load">ELP Newsroom</div>
-<script>addEventListener('flutter-first-frame',()=>document.getElementById('load')?.remove())</script>
-<script src="flutter_bootstrap.js" async></script></body></html>""",encoding='utf8')
-
 class Preview(SimpleHTTPRequestHandler):
     def __init__(self,*args,**kwargs):
         super().__init__(*args,directory=str(WEB),**kwargs)
@@ -36,13 +28,27 @@ class Preview(SimpleHTTPRequestHandler):
     def end_headers(self):
         self.send_header('Cache-Control','no-store')
         self.send_header('Cross-Origin-Resource-Policy','same-origin')
-        self.send_header('X-ELP-Issue',release.name)
+        self.send_header('X-ELP-Issue',revision)
         super().end_headers()
     def send_head(self):
         if self.headers.get('Host')!=host or self.headers.get('Sec-Fetch-Site')=='cross-site' and self.headers.get('Sec-Fetch-Mode')!='navigate':
             self.send_error(403)
             return
         path=urlsplit(self.path).path
+        if path == ASSET:
+            try:
+                feed.reload()
+            except (OSError, ValueError, KeyError, TypeError):
+                # Never switch to an incomplete issue. Keep the previous media available.
+                self.send_error(503)
+                return
+            data = feed.snapshot[0]
+            self.send_response(200)
+            self.send_header('Content-Type','application/json; charset=utf-8')
+            self.send_header('Content-Length',str(len(data)))
+            self.end_headers()
+            return io.BytesIO(data)
+        files = feed.snapshot[1]
         if path not in files:
             return super().send_head()
         target=files[path]
@@ -79,9 +85,7 @@ if __name__=='__main__':
     revision=(args.output/'CURRENT').read_text(encoding='ascii')
     if not re.fullmatch('[0-9a-f]{20}',revision):
         raise ValueError('Invalid edition revision')
-    release=args.output/revision
-    verify(release)
-    files={'/'+rel:release/rel for rel in read(release/'manifest.json')['files']}
+    feed=LiveFeed(args.output)
     host=f'127.0.0.1:{args.port}'
     url='http://'+host+'/'
     if not (WEB/'index.html').exists():

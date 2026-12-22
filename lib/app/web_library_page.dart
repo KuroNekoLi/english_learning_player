@@ -87,10 +87,15 @@ final class _WebLibraryPageState extends ConsumerState<WebLibraryPage> {
     final downloadProgress = syncState.downloadProgress.values.toList(
       growable: false,
     );
-    final materials = library.asData?.value ?? const <LearningMaterial>[];
+    final materials = (library.asData?.value ?? const <LearningMaterial>[])
+        .where(
+          (material) =>
+              !material.isPlatform && material.ownerId == account.ownerId,
+        )
+        .toList(growable: false);
     return Scaffold(
       appBar: AppBar(
-        title: const Text('教材庫'),
+        title: const EditorialMasthead('LIBRARY', '教材庫'),
         actions: [
           if (!widget.embedded) const OpenWordBankButton(),
           IconButton(

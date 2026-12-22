@@ -53,7 +53,7 @@ final class _WordBankPageState extends ConsumerState<WordBankPage> {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('我的單字庫')),
+    appBar: AppBar(title: const EditorialMasthead('VOCABULARY', '我的單字庫')),
     body: Center(
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 900),

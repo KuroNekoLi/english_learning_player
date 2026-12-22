@@ -913,9 +913,15 @@ final class SqliteMaterialRepository
     final defaultPath = catalogScope == 'platform'
         ? 'platform/assets/$assetId/$hash'
         : 'users/${_scope.cloudUid}/assets/$assetId/$hash';
-    final path = rawPath is String && rawPath.isNotEmpty ? rawPath : defaultPath;
+    final path = rawPath is String && rawPath.isNotEmpty
+        ? rawPath
+        : defaultPath;
     if (catalogScope == 'platform' &&
-        !CloudMaterialMetadata.isValidPlatformStoragePath(path, assetId, hash)) {
+        !CloudMaterialMetadata.isValidPlatformStoragePath(
+          path,
+          assetId,
+          hash,
+        )) {
       throw const SyncFailure(
         SyncFailureKind.invalidData,
         'invalid_account_snapshot',
@@ -1009,6 +1015,29 @@ final class SqliteMaterialRepository
       [_scope.ownerId, catalogScope, field, id, value, revision, opId],
     );
   }
+
+  /// Register an opened shared lesson for local bookmarks and playback history.
+  Future<void> rememberSharedPlayback(
+    CloudMaterialMetadata item,
+  ) => _database.transaction(() async {
+    final existing = await readCloudMaterial(item.materialId);
+    if (item.catalogScope != 'platform' ||
+        (existing != null && existing.catalogScope != 'platform')) {
+      throw const SyncFailure(SyncFailureKind.invalidData, 'invalid_catalog');
+    }
+    if (existing == null) {
+      final collision = await _database
+          .customSelect(
+            'SELECT id FROM materials WHERE owner_id = ? AND id = ?',
+            variables: [Variable(_scope.ownerId), Variable(item.materialId)],
+          )
+          .getSingleOrNull();
+      if (collision != null) {
+        throw const SyncFailure(SyncFailureKind.invalidData, 'invalid_catalog');
+      }
+    }
+    await upsertCloudMaterialDelta(item);
+  });
 
   /// Apply one remote material without deleting/replacing the complete catalog.
   /// Returns false when its user-visible and asset metadata are unchanged.

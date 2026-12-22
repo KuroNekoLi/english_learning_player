@@ -51,7 +51,7 @@ void main() {
       final state = container.read(firebaseSessionProvider);
 
       expect(state.uid, 'reader-uid');
-      expect(state.cloudUid, 'google-owner-uid');
+      expect(state.cloudUid, 'reader-uid');
       expect(state.readOnly, isTrue);
     },
   );

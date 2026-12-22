@@ -102,7 +102,16 @@ Article? readingFrom(LearningMaterial item, List<SubtitleTrack> tracks) {
     );
     final end = subtitleToAudioMs(cue.endMs, en.offsetMs);
     if (end <= 0 || english.isEmpty || chinese.isEmpty) continue;
-    lines.add((english: english, chinese: chinese, phrase: '', note: ''));
+    // The word is a literal highlight, never a generated gloss or a fabricated quiz.
+    final anchors =
+        RegExp(r'\b[a-z]{6,}\b').allMatches(english).map((m) => m[0]!).toList()
+          ..sort((a, b) => b.length.compareTo(a.length));
+    lines.add((
+      english: english,
+      chinese: chinese,
+      phrase: anchors.firstOrNull ?? '',
+      note: '',
+    ));
     starts.add(subtitleToAudioMs(cue.startMs, en.offsetMs).clamp(0, end));
     ends.add(end);
     cues.add(cue.id);

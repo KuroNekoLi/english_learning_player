@@ -2,20 +2,9 @@ const { createHash } = require('node:crypto');
 const {scheduledPointer,verifyProjectedArtifact}=require('./scheduled-publication-reader.cjs');
 const { TextDecoder } = require('node:util');
 const { HttpsError } = require('firebase-functions/v2/https');
-const { isReadOnlyLogin } = require('./access.cjs');
 
 const id = (value) => typeof value === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(value);
 const digestValue = (value) => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
-const ownerFor = (request) => {
-  const uid = request.auth?.uid;
-  if (!id(uid)) throw new HttpsError('unauthenticated', 'Sign in to read cloud files.');
-  const owner = isReadOnlyLogin(request.auth.token)
-    ? request.auth.token.elpReadOnlyOwnerUid
-    : uid;
-  if (!id(owner)) throw new HttpsError('permission-denied', 'Invalid library account.');
-  return owner;
-};
-
 const isValidPlatformTextPath = (storagePath, kindDir, materialId, allowedSuffixes) => {
   if (typeof storagePath !== 'string') return false;
   const parts = storagePath.split('/');
@@ -48,7 +37,7 @@ function createMaterialTextReader({ db, bucket }) {
     const resolveScoped = async (scope) => {
       const targetOwner = scope === 'platform'
         ? 'platform'
-        : ownerFor(request);
+        : uid;
       const rootPath = scope === 'platform' ? 'platformCatalog/v1' : `users/${targetOwner}`;
       const materialRef = db.doc(`${rootPath}/materials/${input.materialId}`);
       const tombstoneRef = db.doc(`${rootPath}/libraryChanges/materialDeleted_${input.materialId}`);

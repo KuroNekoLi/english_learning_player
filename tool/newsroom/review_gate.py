@@ -26,7 +26,7 @@ def tasks(folder):
     packet=[]
     for a,r in zip(feed,source,strict=True):
         f=a['feature']
-        i=f['cue']
+        i=r['cue']
         times,lines=parse_srt(a['srt'])
         key=str(a['id'])
         clip=f'edition/{key}-{i}.wav'
@@ -35,14 +35,18 @@ def tasks(folder):
         if a['video']:
             require(r['sourceUrl']=='https://www.youtube.com/watch?v='+a['video'],'Incorrect source link')
             require(r['kitSha256'],'Missing lesson binding')
-        require(len({x.strip().casefold() for x in f['options']})==3,'Repeated option')
-        require(not re.search(r'condensed|unclear|inaudible|聽不清|辨識保留',lines[i],re.I),'Uncertain evidence')
         instructions=dict(RULES)
+        if f is None:
+            instructions.pop('quiz')
+        else:
+            require(len({x.strip().casefold() for x in f['options']})==3,'Repeated option')
+            require(not re.search(r'condensed|unclear|inaudible|聽不清|辨識保留',lines[i],re.I),'Uncertain evidence')
         if a['pair']: instructions['pair']=PAIR
         packet.append(dict(id=key,source=r,clip=clip,clipHash=digest((root/clip).read_bytes()),
              allCues=len(lines),context=[dict(cue=j,ms=times[j],en=lines[j])
              for j in range(max(0,i-1),min(len(lines),i+2))],
-             blind=dict(question=f['question'],options=f['options']),answer=f['answer'],checks=instructions))
+             blind=None if f is None else dict(question=f['question'],options=f['options']),
+             answer=None if f is None else f['answer'],checks=instructions))
     return dict(schema='elp.review-request/1',revision=revision,
          manifestSha256=digest((root/'manifest.json').read_bytes()),items=packet)
 
@@ -60,8 +64,11 @@ def assess(packet,review,evidence):
         r=indexed[request['id']]
         require(r['clipHash']==request['clipHash'],'Wrong audio')
         require(r['reviewedCues']==list(range(request['allCues'])),'Missing or duplicate cues')
-        require(type(r['blindAnswer']) is int and r['blindAnswer']==request['answer'],'Blind answer mismatch')
-        require(len(r['optionReasons'])==3 and all(isinstance(t,str) and len(t.strip())>=6 for t in r['optionReasons']),'Explain every choice')
+        if request['answer'] is not None:
+            require(type(r['blindAnswer']) is int and r['blindAnswer']==request['answer'],'Blind answer mismatch')
+            require(len(r['optionReasons'])==3 and all(isinstance(t,str) and len(t.strip())>=6 for t in r['optionReasons']),'Explain every choice')
+        else:
+            require(r['blindAnswer'] is None and r['optionReasons']==[],'Reading-only entry has no question')
         require(r['openIssues']==[],'Unresolved issue')
         require(set(r['checks'])==set(request['checks']),'Incomplete criteria')
         for name,rule in r['checks'].items():
@@ -84,7 +91,7 @@ def prepare(folder):
     if not draft.exists():
         write(draft,dict(schema='elp.review-result/1',revision=bundle['revision'],
              manifestSha256=bundle['manifestSha256'],scope='local-preview',author='',reviewer='',
-             items=[dict(id=x['id'],clipHash=x['clipHash'],blindAnswer=None,optionReasons=['','',''],
+             items=[dict(id=x['id'],clipHash=x['clipHash'],blindAnswer=None,optionReasons=[] if x['blind'] is None else ['','',''],
                 reviewedCues=[],openIssues=['NOT_REVIEWED'],checks={k:dict(status='PENDING',note='',evidenceSha256='')
                 for k in x['checks']}) for x in bundle['items']]))
     print('Review request',out,len(bundle['items']),'articles')

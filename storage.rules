@@ -26,9 +26,7 @@ service firebase.storage {
       }
 
       function canReadOwner() {
-        return isOwner()
-          || (request.auth != null
-            && request.auth.token.get('elpReadOnlyOwnerUid', '') == uid);
+        return isOwner();
       }
 
       function canWriteOwner() {
@@ -57,9 +55,7 @@ service firebase.storage {
       }
 
       function canReadOwner() {
-        return isOwner()
-          || (request.auth != null
-            && request.auth.token.get('elpReadOnlyOwnerUid', '') == uid);
+        return isOwner();
       }
 
       function canWriteOwner() {
@@ -93,8 +89,7 @@ service firebase.storage {
 
     match /users/{uid}/learning/{materialId}/{objectId} {
       function canReadLearning() {
-        return request.auth != null && (request.auth.uid == uid ||
-          request.auth.token.get('elpReadOnlyOwnerUid', '') == uid);
+        return request.auth != null && request.auth.uid == uid;
       }
       function canWriteLearning() {
         return request.auth != null && request.auth.uid == uid &&

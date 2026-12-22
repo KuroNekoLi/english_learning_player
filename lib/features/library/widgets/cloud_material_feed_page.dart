@@ -151,7 +151,8 @@ class _FeedState extends ConsumerState<CloudMaterialFeedPage>
     final selected =
         _selected?.intersection(sources.keys.toSet()) ?? sources.keys.toSet();
     final criteria = _criteria(selected);
-    final recent = ref.watch(recentPlaybackProvider).asData?.value;
+    final latest = ref.watch(recentPlaybackProvider).asData?.value;
+    final recent = latest?.material.isPlatform == true ? latest : null;
     return CloudMaterialResultsPage(
       scope: scope,
       criteria: criteria,
@@ -249,7 +250,7 @@ class _FeedHeader extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Text(
-                'DAILY BRIEFING',
+                'SHARED ARCHIVE',
                 style: theme.labelSmall?.copyWith(
                   color: c.primary,
                   letterSpacing: 1.1,
@@ -258,7 +259,7 @@ class _FeedHeader extends StatelessWidget {
               Semantics(
                 header: true,
                 child: Text(
-                  '今天學點什麼？',
+                  '共用雲端教材',
                   style: wide ? theme.headlineMedium : theme.headlineSmall,
                 ),
               ),
@@ -270,7 +271,7 @@ class _FeedHeader extends StatelessWidget {
               const SizedBox(height: 12),
               Row(
                 children: [
-                  Expanded(child: Text('最新新聞', style: theme.titleLarge)),
+                  Expanded(child: Text('依日期與頻道瀏覽', style: theme.titleLarge)),
                   if (!wide)
                     IconButton(
                       tooltip: '自訂日期',

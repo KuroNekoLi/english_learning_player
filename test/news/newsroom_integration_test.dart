@@ -107,8 +107,7 @@ void main() {
     final other = await NewsRepository.load('other');
     expect(owner.last.importedPodcast, isTrue);
     expect(other.any((a) => a.id == owner.last.id), isFalse);
-    expect(other.where((a) => a.podcast), isNotEmpty);
-    expect(other.where((a) => a.paired).length, 2);
+    expect(other, isEmpty);
     final store = await EditionRepository.open();
     await store.forProfile('owner').save({'key': 'private'});
     expect(store.forProfile('other').read(), isEmpty);

@@ -143,7 +143,7 @@ class _ResultsState extends ConsumerState<CloudMaterialResultsPage> {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('雲端教材'),
+        title: const EditorialMasthead('ARCHIVE', '雲端教材'),
         actions: [
           if (widget.onSignIn == null)
             IconButton(

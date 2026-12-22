@@ -73,5 +73,7 @@ app.*.map.json
 
 /firebase-functions/node_modules/
 /firebase-functions/.env*
+/firebase-debug-functions/node_modules/
+/firebase-debug-functions/.env*
 
 **/SocialSignIn.local.xcconfig

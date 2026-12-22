@@ -43,6 +43,7 @@ LearningMaterial _lesson(
   title: title,
   audioAssetId: id,
   status: MaterialStatus.cloudReady,
+  isPlatform: true,
   createdAt: _now,
   publishedAt: DateTime.utc(2026, 12, day, hour),
   sourceChannelId: source,

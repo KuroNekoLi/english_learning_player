@@ -191,7 +191,7 @@ test('Firestore denies anonymous, cross UID, mismatched owner and invalid fields
   ));
 });
 
-test('separate reader UID reads owner materials but cannot write or cross owners', async () => {
+test('separate reader UID cannot read or write another private library', async () => {
   await environment.withSecurityRulesDisabled(async (context) => {
     await setDoc(doc(context.firestore(), 'users/shared-owner/materials/password-reader'), {
       ...materialDocument,
@@ -204,7 +204,7 @@ test('separate reader UID reads owner materials but cannot write or cross owners
     elpReadOnlyOwnerUid: 'shared-owner',
   }).firestore();
   const path = 'users/shared-owner/materials/password-reader';
-  await assertSucceeds(getDoc(doc(passwordUser, path)));
+  await assertFails(getDoc(doc(passwordUser, path)));
   await assertFails(getDoc(doc(passwordUser, 'users/another-owner/materials/password-reader')));
   await assertFails(setDoc(doc(passwordUser, 'users/shared-owner/materials/new'), {
     ...materialDocument,
@@ -285,7 +285,7 @@ test('Storage permits owner updates only when bytes and identity stay unchanged'
   await assertSucceeds(deleteObject(videoRef));
 });
 
-test('separate reader UID reads Storage but cannot mutate or cross owners', async () => {
+test('separate reader UID cannot read or write private Storage', async () => {
   const owner = environment.authenticatedContext('shared-storage-owner').storage();
   const passwordUser = environment.authenticatedContext('shared-storage-reader', {
     elpReadOnlyOwnerUid: 'shared-storage-owner',
@@ -300,7 +300,7 @@ test('separate reader UID reads Storage but cannot mutate or cross owners', asyn
     },
   };
   await assertSucceeds(uploadBytes(object, new Uint8Array([1, 2, 3]), metadata));
-  await assertSucceeds(getBytes(ref(passwordUser, storagePath)));
+  await assertFails(getBytes(ref(passwordUser, storagePath)));
   await assertFails(getBytes(ref(passwordUser,
     `users/another-storage-owner/assets/${assetId}/${sha}`)));
   await assertFails(uploadBytes(ref(passwordUser,
@@ -507,7 +507,7 @@ test('standalone SRT manifests preserve nested paths and remain owner scoped', a
     payloadHash,
   };
   await assertSucceeds(setDoc(doc(db, filePath), manifest));
-  await assertSucceeds(getDoc(doc(reader, filePath)));
+  await assertFails(getDoc(doc(reader, filePath)));
   await assertFails(getDoc(doc(environment.authenticatedContext('srt-other').firestore(), filePath)));
   await assertFails(setDoc(doc(db, filePath), { ...manifest, relativePath: '../outside.srt', revision: 2, updatedAtMs: 200 }));
   await assertFails(setDoc(doc(db, filePath), { ...manifest, revision: 2, updatedAtMs: 200, storagePath: `users/srt-owner/assets/x/${digest}` }));
@@ -521,7 +521,7 @@ test('standalone SRT manifests preserve nested paths and remain owner scoped', a
     contentType: 'application/x-subrip',
     customMetadata: { ownerId: 'srt-owner', sha256: digest },
   }));
-  await assertSucceeds(getBytes(ref(readerContext.storage(), objectPath)));
+  await assertFails(getBytes(ref(readerContext.storage(), objectPath)));
   await assertFails(deleteObject(object));
 });
 
@@ -549,7 +549,7 @@ test('library structure is UID-scoped and validates placement and persistent tom
   await assertFails(deleteDoc(tombstone));
 });
 
-test('word bank permits owner revisions and authorizes only its reader', async () => {
+test('word bank permits only its own account', async () => {
   const alice = environment.authenticatedContext('alice').firestore();
   const reader = environment.authenticatedContext('alice-reader', {
     elpReadOnlyOwnerUid: 'alice',
@@ -565,7 +565,7 @@ test('word bank permits owner revisions and authorizes only its reader', async (
   await assertFails(setDoc(word, { ...saved, revision: 2 }));
   await assertFails(setDoc(word, { ...saved, word: 'hello' }));
   await assertSucceeds(setDoc(word, saved));
-  await assertSucceeds(getDoc(doc(reader, path)));
+  await assertFails(getDoc(doc(reader, path)));
   await assertFails(getDoc(doc(bob, path)));
   await assertFails(getDoc(doc(guest, path)));
   const removed = { ...saved, payload: '', revision: 2, opId: 'b'.repeat(32) };
@@ -577,7 +577,7 @@ test('word bank permits owner revisions and authorizes only its reader', async (
   await assertFails(deleteDoc(word));
 });
 
-test('word contexts are append-only, UID-scoped, and readable by the owner reader', async () => {
+test('word contexts are append-only and UID-scoped', async () => {
   const alice = environment.authenticatedContext('alice').firestore();
   const reader = environment.authenticatedContext('alice-reader', {
     elpReadOnlyOwnerUid: 'alice',
@@ -602,7 +602,7 @@ test('word contexts are append-only, UID-scoped, and readable by the owner reade
     }),
   };
   await assertSucceeds(setDoc(doc(alice, path), context));
-  await assertSucceeds(getDoc(doc(reader, path)));
+  await assertFails(getDoc(doc(reader, path)));
   await assertFails(getDoc(doc(bob, path)));
   await assertFails(getDoc(doc(guest, path)));
   await assertFails(setDoc(doc(reader, path), context));
@@ -641,7 +641,7 @@ test('sync journal is readable by owner and assigned reader, never client writab
   });
 
   await assertSucceeds(getDoc(doc(owner, path)));
-  await assertSucceeds(getDoc(doc(reader, path)));
+  await assertFails(getDoc(doc(reader, path)));
   await assertFails(getDoc(doc(other, path)));
   await assertFails(setDoc(doc(owner, path), journal));
   await assertFails(deleteDoc(doc(owner, path)));
@@ -667,7 +667,7 @@ test('snapshot and Sync V2 state are readable by Owner/assigned Reader and serve
     elpReadOnlyOwnerUid: 'alice',
   }).firestore();
   const other = environment.authenticatedContext('mallory').firestore();
-  for (const context of [owner, reader]) {
+  for (const context of [owner]) {
     await assertSucceeds(getDoc(doc(context, snapshotPath)));
     await assertSucceeds(getDoc(doc(context, progressSnapshotPath)));
     await assertSucceeds(getDoc(doc(context, statePath)));
@@ -676,6 +676,9 @@ test('snapshot and Sync V2 state are readable by Owner/assigned Reader and serve
     await assertFails(setDoc(doc(context, snapshotPath), { schemaVersion: 1 }));
     await assertFails(setDoc(doc(context, progressSnapshotPath), { schemaVersion: 1 }));
     await assertFails(setDoc(doc(context, eventPath), { sequence: 2 }));
+  }
+  for (const path of [snapshotPath, progressSnapshotPath, statePath, eventPath]) {
+    await assertFails(getDoc(doc(reader, path)));
   }
   await assertFails(getDoc(doc(other, snapshotPath)));
   await assertFails(getDoc(doc(other, progressSnapshotPath)));
@@ -708,7 +711,7 @@ test('learning manifests allow immutable pointer migration and retain parent sco
   await assertFails(setDoc(doc(db, path), {...manifest, sourcePath: '/private/file'}));
   await assertSucceeds(setDoc(doc(db, path), manifest));
   await assertSucceeds(setDoc(doc(db, path), manifest));
-  await assertSucceeds(getDoc(doc(reader, path)));
+  await assertFails(getDoc(doc(reader, path)));
   await assertFails(getDoc(doc(other, path)));
   await assertFails(getDoc(doc(anonymous, path)));
   await assertFails(setDoc(doc(reader, path), manifest));
@@ -720,10 +723,10 @@ test('learning manifests allow immutable pointer migration and retain parent sco
   await assertSucceeds(setDoc(doc(db, current), currentManifest));
   await assertSucceeds(setDoc(doc(db, current), replacement));
   await assertFails(setDoc(doc(db, current), {...manifest, storagePath: manifest.storagePath.replace(digest, '0'.repeat(64))}));
-  assert.equal((await getDoc(doc(reader, current))).data().sha256, replacement.sha256);
+  assert.equal((await getDoc(doc(db, current))).data().sha256, replacement.sha256);
   const immutable = {...replacement, storagePath: 'users/' + owner + '/learning/' + material + '/' + replacement.sha256};
   await assertSucceeds(setDoc(doc(db, current), immutable));
-  await assertSucceeds(getDoc(doc(reader, current)));
+  await assertFails(getDoc(doc(reader, current)));
   await assertFails(setDoc(doc(db,current),replacement));
   await assertFails(setDoc(doc(db,current),{...immutable,storagePath:manifest.storagePath}));
   const next = {...immutable, documentId: 'b'.repeat(64),sha256:'c'.repeat(64),storagePath:'users/'+owner+'/learning/'+material+'/'+'c'.repeat(64)};
@@ -752,7 +755,7 @@ test('learning objects enforce immutable hashes and legacy current compatibility
   await assertFails(uploadBytes(ref(storage,path), Buffer.alloc(2097153), metadata));
   await assertFails(uploadBytes(ref(storage,path), bytes, {...metadata,customMetadata:{ownerId:'other',sha256:digest}}));
   await assertSucceeds(uploadBytes(ref(storage,path),bytes,metadata));
-  await assertSucceeds(getBytes(ref(reader,path)));
+  await assertFails(getBytes(ref(reader,path)));
   await assertFails(getBytes(ref(other,path)));
   await assertFails(getBytes(ref(guest,path)));
   await assertFails(uploadBytes(ref(reader,path),bytes,metadata));
@@ -762,7 +765,8 @@ test('learning objects enforce immutable hashes and legacy current compatibility
   const newMetadata = {...metadata, customMetadata:{ownerId:owner, sha256:newDigest}};
   await assertSucceeds(uploadBytes(ref(storage,current),bytes,metadata));
   await assertSucceeds(uploadBytes(ref(storage,current),replacement,newMetadata));
-  assert.equal(Buffer.from(await getBytes(ref(reader,current))).toString(), replacement.toString());
+  assert.equal(Buffer.from(await getBytes(ref(storage,current))).toString(), replacement.toString());
+  await assertFails(getBytes(ref(reader,current)));
   for (const actor of [reader, other, guest]) {
     await assertFails(uploadBytes(ref(actor,current),replacement,newMetadata));
     await assertFails(deleteObject(ref(actor,current)));
@@ -788,7 +792,7 @@ test('Word Bank V2 baseline and journal are owner/reader only and server-write o
   const reader = environment.authenticatedContext('alice-reader', {elpReadOnlyOwnerUid: 'alice'}).firestore();
   const other = environment.authenticatedContext('mallory').firestore();
   for (const path of paths) {
-    for (const context of [owner, reader]) {
+    for (const context of [owner]) {
       await assertSucceeds(getDoc(doc(context, path)));
       await assertFails(setDoc(doc(context, path), {schemaVersion: 2}));
     }
@@ -825,11 +829,11 @@ test('V3 published domains are owner/reader only; internal queues are server-onl
   const other=environment.authenticatedContext('mallory').firestore();
   const guest=environment.unauthenticatedContext().firestore();
   for(const path of published){
-    for(const db of [owner,reader]){
+    for(const db of [owner]){
       await assertSucceeds(getDoc(doc(db,path)));
       await assertFails(setDoc(doc(db,path),{protocolVersion:2}));
     }
-    for(const db of [other,guest])await assertFails(getDoc(doc(db,path)));
+    for(const db of [reader,other,guest])await assertFails(getDoc(doc(db,path)));
   }
   for(const path of internal)for(const db of [owner,reader,other,guest]){
     await assertFails(getDoc(doc(db,path)));

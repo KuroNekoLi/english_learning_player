@@ -21,15 +21,23 @@ class NewsRepository {
     }
   }
 
-  static Future<List<Article>> load(String profile) async {
-    // Only the loopback worker build requests an additional, verified issue.
-    const worker = bool.fromEnvironment('ELP_WORKER_ISSUE');
-    final json = jsonDecode(
-      await rootBundle.loadString(
-        worker ? 'news.json' : 'assets/newsroom/first_issue.json',
-      ),
-    ) as List;
-    final articles = json.map((m) => Article.parse(m)).toList();
+  static Future<List<Article>> load(
+    String profile, {
+    bool strict = false,
+  }) async {
+    final articles = <Article>[];
+    try {
+      final json = jsonDecode(
+        await rootBundle.loadString(
+          'assets/newsroom/current.json',
+          cache: false,
+        ),
+      ) as List;
+      articles.addAll(json.map((m) => Article.parse(m)).toList());
+    } catch (_) {
+      // An unavailable optional issue must not disable the live catalog or private imports.
+      if (strict) rethrow;
+    }
     try {
       final prefs = await SharedPreferences.getInstance();
       for (final s in prefs.getStringList('$storage.$profile') ?? <String>[]) {

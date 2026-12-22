@@ -1,5 +1,6 @@
 """Build immutable local ELP editions from upstream files; never publish to a cloud."""
 import argparse
+import re
 import json
 from concurrent.futures import ThreadPoolExecutor
 import os
@@ -63,6 +64,66 @@ def split_audio(audio, times, art, key):
             w.setparams((1,2,24000,0,'NONE',''))
             w.writeframes(chunk)
 
+def full_recording(audio, art, key):
+    # A single audio stream preserves the full timeline and original pauses.
+    pending = art / f'{key}.pending.m4a'
+    subprocess.run([
+        FFMPEG, '-nostdin', '-v', 'error', '-y', '-protocol_whitelist', 'file',
+        '-i', str(audio), '-map', '0:a:0', '-vn', '-map_metadata', '-1',
+        '-ac', '1', '-c:a', 'aac', '-b:a', '64k', '-movflags', '+faststart',
+        str(pending),
+    ], check=True, timeout=240)
+    if not 0 < pending.stat().st_size <= 10 * 1024 * 1024:
+        raise ValueError('Full recording exceeds the Debug media limit')
+    name = f'{key}-{digest(pending.read_bytes())[:16]}.m4a'
+    pending.replace(art / name)
+    return name
+
+
+def listening_guide(kit, text, lines, notes, target):
+    """Keep only verbatim references. A fragment can teach a phrase, never become a summary."""
+    topics = list(dict.fromkeys(v.strip() for v in (kit.get('summary',{}).get('topics') or [])
+                                if isinstance(v,str) and 2 <= len(v.strip()) <= 44))[:3]
+    blocks = re.split(r'\n\s*\n', text.replace('\r','').strip())
+    ranked = []
+    for i,line in enumerate(lines):
+        zh = ''.join(re.sub('<[^>]+>', '', r).strip() for r in blocks[i].splitlines()[2:]
+                     if re.search(r'[\u3400-\u9fff]',r))
+        if not zh or not line or len(line)>200:
+            continue
+        complete = bool(re.fullmatch(r'[A-Z].{12,159}[.?!]',line) and
+                        7 <= len(zh) <= 68 and zh[-1] in '。？！')
+        terms = [term for term,meaning in notes.get(i,[]) if meaning and term in line]
+        ranked.append((i, complete, bool(terms), any(' ' in v for v in terms)))
+    quote = next((i for i,complete,_,_ in ranked if complete and i != target), None)
+    # Spread selected moments through the report instead of three adjacent lines.
+    picks = []
+    for i,_,_,_ in sorted(ranked,key=lambda r:(r[0]==target,r[2],r[1],r[3]),reverse=True):
+        if any(abs(j-i)<max(1,len(lines)//8) for j in picks):
+            continue
+        picks.append(i)
+        if len(picks)==3:
+            break
+    return dict(topics=topics, quote=quote, cues=sorted(picks))
+
+
+def video_still(media, target, at_ms):
+    """Use only a real, non-attached video stream of the verified source."""
+    try:
+        result = subprocess.run([
+            FFMPEG, '-nostdin', '-v', 'error', '-protocol_whitelist', 'file,pipe',
+            '-ss', f'{at_ms / 1000:.3f}', '-i', str(media), '-map', '0:V:0', '-an',
+            '-frames:v', '1', '-vf', 'scale=960:-2,blackframe=0:32,metadata=mode=select:key=lavfi.blackframe.pblack:value=98:function=less',
+            '-q:v', '3', '-threads', '1', str(target)
+        ], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=25)
+        if result.returncode == 0 and target.exists() and 1000 <= target.stat().st_size <= 4000000:
+            return True
+    except subprocess.TimeoutExpired:
+        pass
+    target.unlink(missing_ok=True)
+    return False
+
+
 def build_item(item, args, art):
     worker = getattr(args,'worker_sources',{}).get(item.get('workerKey'))
     if 'workerKey' in item and worker is None:
@@ -96,39 +157,58 @@ def build_item(item, args, art):
                     sourceTitle=item.get('title',item['local']),sourceUrl='')
         thumb = ROOT/'design/news/sleep.png' if item.get('art')=='sleep.png' else None
         source = 'editorial' if thumb else ''
-    f = feature(item,lines,notes,kit,meta)
-    i = f['cue']
-    if i in notes:
-        notes[i].sort(key=lambda v:(v[0] not in f['anchor'], -len(v[0])))
-    if 'focus' in item or not any(p in f['anchor'] for p,_ in notes.get(i,[])):
-        focus = item.get('focus', f['anchor'])
-        if not focus or focus not in f['anchor']:
-            raise ValueError('Focus must be part of the evidence')
-        notes.setdefault(i,[]).insert(0,[focus,f['why']])
+    reading = item.get('questionMode') == 'reading-only'
+    if reading and (not worker or item.get('pair')):
+        raise ValueError('Reading-only requires verified worker input')
+    f = None if reading else feature(item,lines,notes,kit,meta)
+    i = 0 if reading else f['cue']
+    if f is not None:
+        if i in notes:
+            notes[i].sort(key=lambda v:(v[0] not in f['anchor'], -len(v[0])))
+        if 'focus' in item or not any(p in f['anchor'] for p,_ in notes.get(i,[])):
+            focus = item.get('focus', f['anchor'])
+            if not focus or focus not in f['anchor']:
+                raise ValueError('Focus must be part of the evidence')
+            notes.setdefault(i,[]).insert(0,[focus,f['why']])
     cover = ''
-    if item.get('art')=='waveform' and audio and not vid:
+    frame_ms = (times[i][0] + times[i][1]) // 2
+    still = art / f'{key}.jpg'
+    if audio and (not worker or worker['kind'] != 'original') and video_still(audio,still,frame_ms):
+        thumb, source = still, f'video-frame:{frame_ms}ms'
+        cover='edition/'+thumb.name
+    elif audio and not vid and (item.get('art')=='waveform' or worker and worker['kind']=='authentic'):
         thumb=art/(str(key)+'.png')
         subprocess.run([FFMPEG,'-nostdin','-v','error','-protocol_whitelist','file,pipe','-i',str(audio),
            '-filter_complex','aformat=channel_layouts=mono,showwavespic=s=1000x800:colors=0xe0f0b3:scale=sqrt[wave];color=c=0x184d47:s=1000x800[bg];[bg][wave]overlay=shortest=1',
-           '-frames:v','1',str(thumb)],check=True,timeout=90)
+           '-frames:v','1','-threads','1',str(thumb)],check=True,timeout=90)
         source='generated:audio-waveform'
         cover='edition/'+thumb.name
     elif thumb:
         target = art/(str(key)+thumb.suffix)
         shutil.copyfile(thumb,target)
         cover = 'edition/'+target.name
+    recording = None
     if audio:
         split_audio(audio,times,art,key)
+        # Long-form shared material streams the canonical original. Never fail
+        # official publication just because Debug has a smaller file limit.
+        if max(end for _,end in times) < 1240000:
+            recording = full_recording(audio, art, key)
         if digest(audio.read_bytes())!=media_hash:
             raise ValueError('Audio changed while decoding')
     a = dict(id=key,video=vid,kind=item.get('kind','news'),srt=text,sound=bool(audio),notes=notes,
              feature=f,cover=cover,pair=item.get('pair',''),**meta)
+    a['guide'] = listening_guide(kit, text, lines, notes, i if f else None)
+    if recording:
+        a['recording'] = recording
+    if reading:
+        a['name'] = item['title']
     evidence = dict(id=key,**meta,videoId=vid,srtSha256=sha,audioSha256=media_hash,
                     kitSha256=kit_hash,
                     cueCount=len(times),terms=len(kit.get('items',[])),coverSource=source,
                     coverSha256=digest(thumb.read_bytes()) if thumb else None,
                     questionMode=item.get('questionMode') or ('editor' if 'question' in item else 'extractive'),
-                    cue=i,evidenceMs=times[i],anchor=f['anchor'])
+                    cue=i,evidenceMs=times[i],anchor=lines[i] if reading else f['anchor'])
     if worker:
         evidence['upstream'] = worker['evidence']
     return a,evidence
@@ -158,8 +238,11 @@ def compile_issue(args):
         # Search hints must actually occur in at least two stories.
         hints = ['when it comes to','interest rates','in terms of','right now','at least','a lot of','I think']
         articles[0]['queries'] = [p for p in hints if sum(p.lower() in a['srt'].lower() for a in articles)>=2][:5]
-        if not articles[0]['queries']:
-            articles[0]['queries']=[articles[0]['feature']['anchor']]
+        # Suggest only brief, literal expressions from this issue. Never an entire answer.
+        if pair:
+            common = spec.get('edition','').strip()
+            if common and len(common)<=36 and all(common.lower() in a['srt'].lower() for a in pair):
+                articles[0]['queries'] = list(dict.fromkeys([common]+articles[0]['queries']))[:5]
         feed = stage/'assets/news.json'
         write(feed,articles)
         sums = {f.relative_to(stage).as_posix():digest(f.read_bytes()) for f in sorted(stage.rglob('*')) if f.is_file()}

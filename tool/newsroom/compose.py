@@ -8,8 +8,12 @@ from sources import resolve, media_info, video_id, read, write, digest, annotati
 
 # Only generic editorial policies live here. No source ID, headline or per-video question.
 HAN = r'[\u3400-\u9fff]'
-STOP = set("they this that there these other about after being their which where what would could should would could you've there's again really people because before going going think things something years country united states right first second well been with more just from have will much only very also some time still said since today than when into across those while much never already yeah want like been take look need going it's".split())
+STOP = set("they this that there these other about after being their which where what would could should would could you've there's again really people because before going going think things something years country united states right first second well been with more just from have will much only very also some time still said since today than when into across those while much never already yeah want like been take look need going it's know think meant thing actually really look going".split())
 BAD = re.compile(r'\[|［|（|…|unclear|inaudible|condensed|聽不清|不確定字|音譯|辨識保留|概述',re.I)
+
+class InsufficientQuizCues(ValueError):
+    pass
+
 
 def scan(args):
     if args.links:
@@ -47,7 +51,7 @@ def analyse(srt,kpath,source):
         score=(4 if teach else 0)+(2 if teach and ' ' in teach[0][0] else 0)+int(2600<=length<=8300)+int(len(zh[i])<=35)
         candidates.append(dict(index=i,en=line,zh=zh[i],ms=length,teach=teach,score=score))
     if len({c['zh'] for c in candidates})<3:
-        raise ValueError('Fewer than three unambiguous, complete bilingual cues')
+        raise InsufficientQuizCues('Fewer than three unambiguous, complete bilingual cues')
     candidates.sort(key=lambda x:(-x['score'],x['index']))
     grammar={t['displayText'].lower():t.get('details',{}).get('partOfSpeech') for t in kit.get('items',[])
              if re.fullmatch('[A-Za-z]{3,18}',t['displayText'])}
@@ -87,7 +91,10 @@ def find_pair(stories):
             linked=any(key==v.lower() for c in [x,y] for v,_ in c['teach'])
             if not linked and ' ' not in key:continue
             if ' ' not in key and (len(key)<6 or min(len(x['en']),len(y['en']))<18):continue
-            rank=(14*int(linked)+5*int(' ' in key)+x['score']+y['score']+
+            overlap = headline_overlap(stories[a], x) + headline_overlap(stories[b], y)
+            if not overlap and any(s.get('title') for s in (stories[a], stories[b])) and not linked:
+                continue
+            rank=(14*int(linked)+5*int(' ' in key)+x['score']+y['score']+4*min(overlap,4)+
                   2*min(4,len(zh))+int(zh in ''.join(stories[a]['topics']+stories[b]['topics']))*4)
             if best is None or rank>best[0]:
                 best=(rank,key,zh,[(a,x),(b,y)])
@@ -134,11 +141,35 @@ def question(s,c):
     return dict(anchor=c['en'],focus=focus,question='哪一句最接近你聽到的意思？',
                 options=choices,answer=choices.index(c['zh']),why=why)
 
+def headline_overlap(s, cue):
+    # Use source words only. "LIV Golf" outranks a generic term later in the interview.
+    terms = set(words(s.get('title',''))) - STOP - {'says', 'said', 'from', 'than', 'with'}
+    return len({w for w in terms if len(w) >= 3} & set(words(cue['en'])))
+
+
+def focus_cue(s):
+    return max(s['cues'], key=lambda row: (
+        headline_overlap(s, row), row['score'], -row['index']))
+
+
 def article(s,c):
-    topics=s['topics']
-    return {**s['source'],**s['pins'],**question(s,c),
-        'title':clean_title(s['title']),'section':topics[0][:12] if topics else '原音',
-        'zh':('・'.join(topics[:2])+'　｜　' if topics else '')+'聽懂 '+(c['teach'][0][0] if c['teach'] else '這段原話')}
+    # A translated excerpt is attributable. Don't pass unrelated kit tags off as a summary.
+    other = [r for r in s['cues'] if r['zh'] != c['zh'] and
+             (headline_overlap(s, r) or (headline_overlap(s, c) and
+                                         abs(r['index']-c['index']) == 1))]
+    excerpt = max(other, key=lambda r: (headline_overlap(s, r),
+                  -abs(r['index']-c['index']), r['score']), default=None)
+    # A question, accusation or opposing guest may say the reverse of the headline.
+    # Avoid turning it into a deck, especially when names or negation disagree.
+    if excerpt and (re.search(r"\b(?:not|never|no)\b|n['’]t\b", s['title'], re.I)
+                     or re.search(r'[A-Z][a-z]+ [A-Z][a-z]+', excerpt['zh'])):
+        excerpt = None
+    quiz = question(s,c)
+    subtitle = ('原文節選　「'+excerpt['zh']+'」' if excerpt else
+                '聽力焦點　'+quiz['focus']+'　／　對照逐句翻譯，聽清楚上下文。')
+    section = '原創節目' if s['source'].get('kind') == 'podcast' else '新聞聽讀'
+    return {**s['source'],**s['pins'],**quiz, 'title':clean_title(s['title']),
+            'section':section, 'zh':subtitle}
 
 def compose(stories,limit):
     pair=find_pair(stories) if limit>=2 else None
@@ -151,9 +182,6 @@ def compose(stories,limit):
         for n,(i,c) in enumerate(rows):
             story=stories[i]
             a=article(story,c)
-            if not n:
-                a['title']=key.title()+' in Context'
-                a['zh']='兩則新聞都提到「'+zh+'」。先聽第一段，你能聽出重點嗎？'
             a['pair']=('A　' if n==0 else 'B　')+story['publisher']
             word=re.search(r'\b'+re.escape(key)+r'\b',c['en'],re.I)
             tail=c['en'][word.end():].strip().rstrip('.?!')
@@ -168,13 +196,15 @@ def compose(stories,limit):
                 a['focus']=word[0]
                 note=next((meaning for term,meaning in c['teach'] if term.lower()==key),None)
                 a['why']=note or '原句與另一段都有「'+key+'」和「'+zh+'」。聽聽這次說的是什麼。'
+            if a['zh'].startswith('聽力焦點'):
+                a['zh']='對照兩段原音，聽聽「'+word[0]+'」在不同語境中的用法。'
             spec['items'].append(a)
             seen.add(i)
     others=[(i,s) for i,s in enumerate(stories) if i not in seen]
     others.sort(key=lambda p:(-p[1]['cues'][0]['score'],p[1]['duration']))
     for i,s in others:
         if len(spec['items'])>=limit:break
-        spec['items'].append(article(s,s['cues'][0]))
+        spec['items'].append(article(s,focus_cue(s)))
     return spec
 
 def original(path,args):

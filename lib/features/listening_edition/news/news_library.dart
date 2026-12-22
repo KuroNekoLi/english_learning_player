@@ -6,7 +6,7 @@ import '../edition_view_model.dart';
 import 'news_catalog.dart';
 import 'news_view_model.dart';
 import 'news_widgets.dart';
-import 'reader_page.dart';
+import 'article_player_route.dart';
 
 class Concordance extends ConsumerStatefulWidget {
   const Concordance(this.items, {super.key});
@@ -16,15 +16,21 @@ class Concordance extends ConsumerStatefulWidget {
 }
 
 class _ConcordanceState extends ConsumerState<Concordance> {
-  late final suggestions =
-      widget.items.firstOrNull?.issue?.queries ??
-      const [
-        'when it comes to',
-        'in terms of',
-        'at least',
-        'right now',
-        'control',
-      ];
+  List<String> get suggestions =>
+      {
+            for (final a in widget.items) ...?a.issue?.queries,
+            for (final a in widget.items)
+              for (final line in a.story.lines)
+                if (line.phrase.isNotEmpty) line.phrase,
+          }
+          .where(
+            (term) =>
+                term.isNotEmpty &&
+                term.length <= 36 &&
+                findLines(widget.items, term).isNotEmpty,
+          )
+          .take(5)
+          .toList();
   late final query = TextEditingController(text: suggestions.firstOrNull ?? '');
   int limit = 12;
   bool chinese = true;
@@ -85,9 +91,13 @@ class _ConcordanceState extends ConsumerState<Concordance> {
           ],
         ),
         if (hits.isEmpty)
-          const Padding(
-            padding: EdgeInsets.symmetric(vertical: 32),
-            child: Text('試試上方片語，或輸入其他關鍵字。'),
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 32),
+            child: Text(
+              widget.items.isEmpty
+                  ? '有雙語稿的教材會在這裡一起搜尋。也可以到「我的」匯入字幕。'
+                  : '輸入其他英文或中文關鍵字試試看。',
+            ),
           ),
         for (final hit in hits.take(limit)) ...[
           const Divider(height: 1),
@@ -95,11 +105,8 @@ class _ConcordanceState extends ConsumerState<Concordance> {
             hit,
             phrase: term,
             showChinese: chinese,
-            onOpen: () => pushNews(
-              context,
-              ref,
-              ReaderPage(hit.article, index: hit.index),
-            ),
+            onOpen: () =>
+                openArticlePlayer(context, ref, hit.article, index: hit.index),
           ),
         ],
         if (hits.length > limit)
@@ -155,14 +162,24 @@ class Revisit extends ConsumerWidget {
           ),
         for (final hit in lines) ...[
           const Divider(height: 24),
+          if (anotherVoice(hit, items) case final alternate?)
+            TextButton.icon(
+              icon: const Icon(Icons.hearing_outlined),
+              label: Text(
+                '換一篇聽「${hit.article.story.lines[hit.index].phrase}」　·　${alternate.article.publisher}',
+              ),
+              onPressed: () => openArticlePlayer(
+                context,
+                ref,
+                alternate.article,
+                index: alternate.index,
+              ),
+            ),
           if (!j.due(hit.clip.key, now)) Text('明天再練', style: context.meta),
           Example(
             hit,
-            onOpen: () => pushNews(
-              context,
-              ref,
-              ReaderPage(hit.article, index: hit.index),
-            ),
+            onOpen: () =>
+                openArticlePlayer(context, ref, hit.article, index: hit.index),
           ),
         ],
         const Divider(height: 48),
@@ -176,7 +193,7 @@ class Revisit extends ConsumerWidget {
             title: Text(a.story.title, style: context.serif(22)),
             subtitle: Text(a.story.subtitle),
             trailing: SaveButton(a.story.key),
-            onTap: () => pushNews(context, ref, ReaderPage(a)),
+            onTap: () => openArticlePlayer(context, ref, a),
           ),
       ],
     );

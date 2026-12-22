@@ -308,6 +308,15 @@ exports.openMaterialPlayback = onCall({
   },
 }));
 
+exports.readSharedNewsroom = onCall({
+  region: process.env.ELP_PROGRESS_REGION || 'us-central1',
+  timeoutSeconds: 30,
+  memory: '512MiB',
+  invoker: 'public',
+}, require('./shared-newsroom.cjs').createSharedNewsroom({
+  db: getFirestore(), bucket: getStorage().bucket(),
+}));
+
 exports.readMaterialText = onCall({
   region: process.env.ELP_PROGRESS_REGION || 'us-central1',
   timeoutSeconds: 30,

@@ -29,7 +29,9 @@ void main() {
       final container = ProviderContainer(
         overrides: [
           accountScopeProvider.overrideWith((ref) => ref.watch(testScope)),
-          libraryViewModelProvider.overrideWith((ref) async => []),
+          libraryViewModelProvider.overrideWith(
+            (ref) async => [item('Daily source', DateTime.utc(2026, 12, 19))],
+          ),
           recentPlaybackProvider.overrideWith(
             (ref) async => RecentPlayback(material: recent, positionMs: 252000),
           ),
@@ -63,10 +65,17 @@ void main() {
         findsOneWidget,
       );
       expect(find.text('Newsroom'), findsOneWidget);
-      expect(find.text('Can You Trust an AI Quote?'), findsOneWidget);
-      await t.tap(find.widgetWithText(NavigationDestination, '雲端教材'));
+      expect(find.text('Daily source'), findsWidgets);
+      expect(find.text('完整精讀'), findsNothing);
+      expect(find.text('開始聽讀'), findsOneWidget);
+      expect(find.text('選讀'), findsNothing);
+      expect(find.text('Can You Trust an AI Quote?'), findsNothing);
+      await t.tap(find.widgetWithText(NavigationDestination, '我的'));
       await t.pumpAndSettle();
-      expect(find.text('今天學點什麼？'), findsOneWidget);
+      await t.ensureVisible(find.text('共用雲端教材'));
+      await t.tap(find.text('共用雲端教材'));
+      await t.pumpAndSettle();
+      expect(find.text('共用雲端教材'), findsOneWidget);
       expect(find.text('查詢可用教材'), findsNothing);
       expect(wordReads, 0);
       expect(entryRefreshes, 0);
@@ -77,7 +86,10 @@ void main() {
         t.widget<ChoiceChip>(find.widgetWithText(ChoiceChip, '近七天')).selected,
         isTrue,
       );
-      await t.tap(find.widgetWithText(NavigationDestination, '單字庫'));
+      await t.tap(find.widgetWithText(NavigationDestination, '我的'));
+      await t.pumpAndSettle();
+      await t.ensureVisible(find.text('單字庫'));
+      await t.tap(find.text('單字庫'));
       await t.pumpAndSettle();
       expect(find.text('我的單字庫'), findsOneWidget);
       expect(wordReads, 1);
@@ -87,7 +99,9 @@ void main() {
       await t.pumpAndSettle();
       expect(entryRefreshes, 1);
       expect(find.byType(NavigationBar), findsNothing);
-      await t.tap(find.byTooltip('雲端教材'));
+      await t.tap(find.widgetWithText(TextButton, '我的').first);
+      await t.pumpAndSettle();
+      await t.tap(find.text('共用雲端教材'));
       await t.pumpAndSettle();
       expect(
         t.widget<ChoiceChip>(find.widgetWithText(ChoiceChip, '近七天')).selected,
@@ -99,15 +113,21 @@ void main() {
       expect(t.takeException(), isNull);
       t.view.physicalSize = const Size(390, 844);
       await t.pumpAndSettle();
-      await t.tap(find.widgetWithText(NavigationDestination, '單字庫'));
+      await t.tap(find.widgetWithText(NavigationDestination, '我的'));
+      await t.pumpAndSettle();
+      await t.ensureVisible(find.text('單字庫'));
+      await t.tap(find.text('單字庫'));
       await t.pumpAndSettle();
       expect(wordReads, 1);
       expect(entryRefreshes, 2);
       container.read(testScope.notifier).change(AccountScope('other'));
       await t.pumpAndSettle();
       expect(find.text('recent fixture'), findsNothing);
-      expect(find.text('Can You Trust an AI Quote?'), findsOneWidget);
-      await t.tap(find.widgetWithText(NavigationDestination, '雲端教材'));
+      expect(find.text('Can You Trust an AI Quote?'), findsNothing);
+      await t.tap(find.widgetWithText(NavigationDestination, '我的'));
+      await t.pumpAndSettle();
+      await t.ensureVisible(find.text('共用雲端教材'));
+      await t.tap(find.text('共用雲端教材'));
       await t.pumpAndSettle();
       expect(entryRefreshes, 2);
       expect(

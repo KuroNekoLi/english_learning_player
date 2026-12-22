@@ -40,7 +40,7 @@ final class FirebaseSubtitleSync {
   String _object(String materialId, String digest) =>
       'users/$uid/subtitles/$materialId/$digest';
 
-  bool _isValidPlatformSubtitlePath(
+  static bool _isValidPlatformSubtitlePath(
     String materialId,
     String digest,
     Object? path,
@@ -285,11 +285,7 @@ final class FirebaseSubtitleSync {
       final bytes = objectsByDigest[source.digest] ??= await (() async {
         onDownload?.call();
         return isPlatform
-            ? _verifiedPlatformRead(
-                materialId,
-                source.digest,
-                source.size,
-              )
+            ? _verifiedPlatformRead(materialId, source.digest, source.size)
             : _verifiedRead(
                 _object(materialId, source.digest),
                 source.digest,
@@ -352,7 +348,7 @@ final class FirebaseSubtitleSync {
     return (version: version, tracks: List<SubtitleTrack>.unmodifiable(tracks));
   }
 
-  String _version(List<_Source> sources) {
+  static String _version(List<_Source> sources) {
     final languages = sources
         .map((source) => source.language.split('-').first)
         .toSet();
@@ -370,6 +366,20 @@ final class FirebaseSubtitleSync {
     Map<String, Object> manifest,
     List<Map<String, Object>> manifests, {
     bool isPlatform = false,
+  }) => _manifestSource(
+    uid,
+    materialId,
+    manifest,
+    manifests,
+    isPlatform: isPlatform,
+  );
+
+  static _Source _manifestSource(
+    String uid,
+    String materialId,
+    Map<String, Object> manifest,
+    List<Map<String, Object>> manifests, {
+    required bool isPlatform,
   }) {
     final rawLanguage = manifest['languageTag'];
     final language = rawLanguage is String ? rawLanguage.toLowerCase() : null;
@@ -379,14 +389,16 @@ final class FirebaseSubtitleSync {
     final offsetMs = manifest['offsetMs'];
     final projection = manifest['cueProjection'];
     final expectedOwner = isPlatform ? 'platform' : uid;
-    final validStoragePath = digest is String &&
+    final validStoragePath =
+        digest is String &&
         (isPlatform
             ? _isValidPlatformSubtitlePath(
                 materialId,
                 digest,
                 manifest['storagePath'],
               )
-            : manifest['storagePath'] == _object(materialId, digest));
+            : manifest['storagePath'] ==
+                  'users/$uid/subtitles/$materialId/$digest');
     if (manifest['schemaVersion'] != 1 ||
         manifest['ownerId'] != expectedOwner ||
         manifest['materialId'] != materialId ||
@@ -449,6 +461,79 @@ final class FirebaseSubtitleSync {
           source.digest,
           source.size,
         );
+    return _parseTrack(localOwnerUid ?? uid, materialId, source, raw);
+  }
+
+  /// Read only the platform's verified editorial transcript for playback.
+  /// This path publishes no data and does not opt the account into sync.
+  static Future<List<SubtitleTrack>> readSharedTracks(
+    FirebaseDocuments documents, {
+    required String uid,
+    required String ownerId,
+    required String materialId,
+    required String englishSha256,
+  }) async {
+    final path = [
+      'platformCatalog',
+      'v1',
+      'materials',
+      materialId,
+      'subtitleTracks',
+    ];
+    final manifests = await documents.listPlatformDocuments(path);
+    final sources = [
+      for (final manifest in manifests)
+        _manifestSource(uid, materialId, manifest, manifests, isPlatform: true),
+    ];
+    if (!sources.any(
+      (s) => s.language.startsWith('en') && s.digest == englishSha256,
+    )) {
+      _invalid();
+    }
+    final objects = <String, Future<Uint8List>>{};
+    final tracks = await Future.wait(
+      sources.map((source) async {
+        final bytes = await (objects[source.digest] ??= documents
+            .readMaterialText(
+              kind: 'subtitle',
+              materialId: materialId,
+              sha256: source.digest,
+            ));
+        return _parseTrack(
+          ownerId,
+          materialId,
+          source,
+          bytes,
+        ).copyWith(isSelected: true);
+      }),
+    );
+    final current = await documents.listPlatformDocuments(path);
+    if (documents.session.uid != uid ||
+        _version(sources) !=
+            _version([
+              for (final manifest in current)
+                _manifestSource(
+                  uid,
+                  materialId,
+                  manifest,
+                  current,
+                  isPlatform: true,
+                ),
+            ])) {
+      throw const SyncFailure(
+        SyncFailureKind.transient,
+        'cloud_subtitle_changed_during_read',
+      );
+    }
+    return tracks;
+  }
+
+  static SubtitleTrack _parseTrack(
+    String ownerId,
+    String materialId,
+    _Source source,
+    Uint8List raw,
+  ) {
     if (raw.length != source.size) _invalid();
     final parsed = const SrtParser().parse(raw);
     if (parsed.cues.isEmpty) _invalid();
@@ -463,7 +548,7 @@ final class FirebaseSubtitleSync {
         : split.chinese;
     return SubtitleTrack(
       id: source.id,
-      ownerId: localOwnerUid ?? uid,
+      ownerId: ownerId,
       materialId: materialId,
       languageTag: source.language,
       sourceName: 'cloud-${source.language}.srt',

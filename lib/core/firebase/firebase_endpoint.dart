@@ -128,6 +128,8 @@ final class FirebaseEndpoint {
     ], null);
   }
 
+  Uri get sharedNewsroomFunction => _vocabularyFunction('readSharedNewsroom');
+
   Uri get mediaPlaybackFunction {
     final region = progressRegion ?? 'us-central1';
     return _uri('$region-$project.cloudfunctions.net', _functionsEmulatorPort, [

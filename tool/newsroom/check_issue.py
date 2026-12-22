@@ -22,17 +22,28 @@ def check(folder):
     total=0
     for item,record in zip(feed,sources):
         times,lines=parse_srt(item['srt'])
+        guide = item.get('guide', {})
+        picks = guide.get('cues', [])
+        quote = guide.get('quote')
+        require(len(picks)<=3 and picks==sorted(set(picks)) and
+                all(type(n) is int and 0<=n<len(lines) and lines[n]
+                    for n in picks + ([] if quote is None else [quote])), 'Invalid guide cue')
         f=item['feature']
-        i=f['cue']
+        reading = record['questionMode'] == 'reading-only'
+        i = record['cue']
         require(item['id']==record['id'] and len(times)==record['cueCount'],'Cues')
-        require(lines[i]==f['anchor']==record['anchor'] and list(times[i])==record['evidenceMs'],'Evidence')
-        require(len(set(f['options']))==3 and 0<=f['answer']<3,'Choices')
-        answer=f['options'][f['answer']]
-        if record['questionMode']=='generated-cloze':
-            require(f['question'].split('\n')[-1].replace('_____',answer).lower()==lines[i].lower(),'Cloze answer')
+        require(lines[i]==record['anchor'] and list(times[i])==record['evidenceMs'],'Evidence')
+        if reading:
+            require(f is None and item['name'] and not item['pair'],'Reading-only entry')
         else:
-            text=re.split(r'\n\s*\n',item['srt'].replace('\r','').strip())[i]
-            require(answer in text.replace('\n',''),'Meaning answer')
+            require(f['cue']==i and f['anchor']==lines[i],'Question anchor')
+            require(len(set(f['options']))==3 and 0<=f['answer']<3,'Choices')
+            answer=f['options'][f['answer']]
+            if record['questionMode']=='generated-cloze':
+                require(f['question'].split('\n')[-1].replace('_____',answer).lower()==lines[i].lower(),'Cloze answer')
+            else:
+                text=re.split(r'\n\s*\n',item['srt'].replace('\r','').strip())[i]
+                require(answer in text.replace('\n',''),'Meaning answer')
         if item['cover']:require((release/item['cover']).is_file(),'Cover missing')
         for j,(start,end) in enumerate(times):
             if not item['sound']: continue

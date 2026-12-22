@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -6,112 +8,247 @@ import '../edition_widgets.dart';
 import 'challenge_page.dart';
 import 'news_catalog.dart';
 import 'news_widgets.dart';
-import 'reader_page.dart';
+import 'article_player_route.dart';
 import 'daily_page.dart';
-import 'personal_lead.dart';
+import 'daily_catalog.dart';
+import 'daily_layout.dart';
+import 'listening_guide.dart';
+import 'news_view_model.dart';
+import '../../sync/firebase_sync_view_model.dart';
 
-class FrontView extends ConsumerWidget {
+class FrontView extends ConsumerStatefulWidget {
   const FrontView(
-    this.items, {
+    this.rows, {
     super.key,
-    this.library = const SizedBox.shrink(),
+    required this.select,
+    required this.signedIn,
   });
-  final Widget library;
-  final List<Article> items;
+  final List<DailyEntry> rows;
+  final ValueChanged<int> select;
+  final bool signedIn;
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final packed = items.where((a) => a.issue != null && !a.podcast).toList();
-    final lead =
-        packed.firstOrNull ?? items.where((a) => a.id == 100).firstOrNull;
-    final secondary = packed.isEmpty
-        ? items.where((a) => a.id == 101).firstOrNull
-        : packed.skip(1).where((a) => a.paired).firstOrNull;
-    final others = packed.isEmpty
-        ? items.where((a) => a.id >= 102 && a.id <= 105)
-        : packed.skip(1).where((a) => a != secondary);
-    final daily = dailyPicks(packed, DateTime.now());
-    final personal = items.where((a) => a.source != null).firstOrNull;
-    const worker = bool.fromEnvironment('ELP_WORKER_ISSUE');
-    final showPersonal = !worker && personal != null;
+  ConsumerState<FrontView> createState() => _FrontState();
+}
+
+class _FrontState extends ConsumerState<FrontView> with WidgetsBindingObserver {
+  DateTime? selected;
+  int limit = 9;
+  bool updating = false;
+  Timer? _updates;
+  String? error;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _updates = Timer.periodic(const Duration(minutes: 15), (_) {
+      if (mounted &&
+          TickerMode.valuesOf(context).enabled &&
+          ModalRoute.of(context)?.isCurrent == true &&
+          WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed) {
+        refresh();
+      }
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && widget.signedIn) {
+        ref
+            .read(firebaseSyncViewModelProvider.notifier)
+            .refreshCatalogIfStale();
+      }
+    });
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed &&
+        mounted &&
+        TickerMode.valuesOf(context).enabled) {
+      refresh();
+    }
+  }
+
+  @override
+  void dispose() {
+    _updates?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  Future<void> chooseDay(DateTime? day) async {
+    if (updating) return;
+    setState(() {
+      updating = true;
+      error = null;
+    });
+    try {
+      if (day != null && widget.signedIn) {
+        await ref.read(newsProvider.notifier).loadDay(day);
+      }
+      if (mounted) {
+        setState(() {
+          selected = day;
+          limit = 9;
+        });
+      }
+    } catch (_) {
+      if (mounted) setState(() => error = '這一期目前無法載入，請稍後再試。');
+    } finally {
+      if (mounted) setState(() => updating = false);
+    }
+  }
+
+  Future<void> refresh() async {
+    if (updating) return;
+    setState(() {
+      updating = true;
+      error = null;
+    });
+    try {
+      await ref.read(newsProvider.notifier).refresh();
+      if (mounted && widget.signedIn && selected != null) {
+        await ref.read(newsProvider.notifier).loadDay(selected!);
+      }
+      if (mounted && widget.signedIn) {
+        await ref
+            .read(firebaseSyncViewModelProvider.notifier)
+            .refreshCatalogIfStale();
+      }
+    } catch (_) {
+      if (mounted) setState(() => error = '暫時無法更新，保留已載入的教材。');
+    } finally {
+      if (mounted) setState(() => updating = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final issue = IssueSelection(widget.rows, selected);
+    final lead = issue.lead;
+    final daily = dailyPicks(issue.practice, issue.day ?? DateTime.now());
+    final article = lead?.article;
+    final sync = widget.signedIn
+        ? ref.watch(firebaseSyncViewModelProvider)
+        : null;
+    final pairs =
+        (issue.archive
+                ? issue.practice
+                : widget.rows.map((e) => e.article).whereType<Article>())
+            .where((a) => a.paired)
+            .toList();
+    final compared = pairs
+        .where(
+          (a) =>
+              a.issue?.compare.isNotEmpty == true &&
+              pairs
+                      .where((b) => b.issue?.editionId == a.issue?.editionId)
+                      .length ==
+                  2,
+        )
+        .firstOrNull;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (showPersonal) ...[
-          PersonalLead(personal),
-          const Divider(height: 48),
-        ],
-        if (lead != null) ...[
-          _Lead(lead, secondary != null),
-          const SizedBox(height: 32),
-          Divider(height: 1, thickness: 1.4, color: context.ink.textPrimary),
-        ],
-        library,
-        if (daily.length == 3) DailyStrip(daily),
-        if (others.isNotEmpty) ...[
+        IssueBar(
+          issue: issue,
+          refresh: refresh,
+          busy: updating || sync?.syncing == true,
+          archiveDays: widget.signedIn
+              ? ref.read(newsProvider.notifier).archiveDays
+              : const [],
+          change: chooseDay,
+        ),
+        if (error != null || sync?.catalogRefreshIssue != null)
           Padding(
-            padding: const EdgeInsets.symmetric(vertical: 18),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.center,
-              children: [
-                Text(
-                  '新聞選讀',
-                  style: Theme.of(context).textTheme.titleLarge
-                      ?.copyWith(fontWeight: FontWeight.w600),
+            padding: const EdgeInsets.only(bottom: 14),
+            child: Text(error ?? '雲端目錄更新失敗，顯示上次的教材。', style: context.meta),
+          ),
+        if (lead == null)
+          EmptyEdition(
+            signedIn: widget.signedIn,
+            select: widget.select,
+            hasPodcast: widget.rows.any((e) => e.podcast),
+          )
+        else ...[
+          if (lead.hasChallenge)
+            _Lead(lead, article == compared)
+          else
+            CatalogLead(lead),
+          const SizedBox(height: 28),
+          Divider(height: 1, thickness: 1.35, color: context.ink.textPrimary),
+          if (daily.length == 3) DailyStrip(daily),
+          if (compared != null && compared != article)
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton.icon(
+                icon: const Icon(Icons.compare_arrows_rounded),
+                onPressed: () => pushNews(context, ref, ComparePage(compared)),
+                label: Text(
+                  '${compared.playable ? "同題對聽" : "同題對讀"}　${compared.issue!.compare}',
                 ),
-                const Spacer(),
-                if (!context.largeType)
-                  Text(
-                    'THE BRIEFING',
-                    style: context.meta.copyWith(
-                      letterSpacing: 2,
-                      fontSize: 11,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-              ],
+              ),
             ),
-          ),
-          LayoutBuilder(
-            builder: (context, box) {
-              final count = box.maxWidth < 530 || context.largeType
-                  ? 1
-                  : box.maxWidth < 930
-                  ? 2
-                  : packed.isNotEmpty && others.length != 4
-                  ? 3
-                  : 4;
-              const gap = 22.0;
-              final width = (box.maxWidth - (count - 1) * gap) / count;
-              return Wrap(
-                spacing: gap,
-                runSpacing: 28,
+          if (issue.remaining.isNotEmpty) ...[
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 22),
+              child: Wrap(
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
-                  for (final a in others)
-                    SizedBox(width: width, child: _StoryTile(a)),
+                  Text(
+                    issue.archive ? '同日報導' : '最新上架',
+                    style: context.serif(24),
+                  ),
+                  Text(
+                    issue.archive
+                        ? 'ARCHIVE'
+                        : 'LATEST   /   ${issue.remaining.length}',
+                    style: context.meta.copyWith(letterSpacing: 2),
+                  ),
                 ],
-              );
-            },
-          ),
+              ),
+            ),
+            LayoutBuilder(
+              builder: (context, box) {
+                final count = box.maxWidth < 560 || context.largeType
+                    ? 1
+                    : box.maxWidth < 940 || issue.remaining.length == 2
+                    ? 2
+                    : 3;
+                final width = (box.maxWidth - 24 * (count - 1)) / count;
+                return Wrap(
+                  spacing: 24,
+                  runSpacing: 26,
+                  children: [
+                    for (final row in issue.remaining.take(limit))
+                      SizedBox(
+                        width: width,
+                        child: row.hasChallenge
+                            ? _StoryTile(row)
+                            : CatalogTile(row),
+                      ),
+                  ],
+                );
+              },
+            ),
+            if (issue.remaining.length > limit)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 24),
+                child: OutlinedButton(
+                  onPressed: () => setState(() => limit += 9),
+                  child: const Text('載入更多報導'),
+                ),
+              ),
+          ],
         ],
-        if (secondary != null) ...[
-          const Divider(height: 56),
-          Overline(
-            secondary.issue == null
-                ? '另一個角度'
-                : '另一個角度　 /　 ${secondary.publisher}',
-          ),
-          ArticleRow(secondary),
-        ],
-        if (lead == null && secondary == null && others.isEmpty)
-          const Text('尚未載入新聞。可從「匯入字幕」開始。'),
       ],
     );
   }
 }
 
 class _Lead extends ConsumerWidget {
-  const _Lead(this.a, this.hasPair);
-  final Article a;
+  const _Lead(this.row, this.hasPair);
+  final DailyEntry row;
+  Article get a => row.article!;
   final bool hasPair;
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -121,11 +258,13 @@ class _Lead extends ConsumerWidget {
     return LayoutBuilder(
       builder: (context, box) {
         final stacked = box.maxWidth < 740 || context.largeType;
-        final size = stacked
-            ? (box.maxWidth * .12).clamp(40.0, 59.0)
-            : (box.maxWidth * .057).clamp(46.0, 73.0);
+        final size =
+            (a.story.title.length > 54 ? .78 : 1.0) *
+            (stacked
+                ? (box.maxWidth * .12).clamp(40.0, 59.0)
+                : (box.maxWidth * .057).clamp(46.0, 73.0));
         final art = InkWell(
-          onTap: () => pushNews(context, ref, ChallengePage(a)),
+          onTap: () => openRecording(context, ref, row),
           excludeFromSemantics: true,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -155,18 +294,21 @@ class _Lead extends ConsumerWidget {
                   : '本期焦點　 /　 ${a.story.category}　 /　 ${a.duration}',
             ),
             SizedBox(height: stacked ? 14 : 20),
-            Text(
-              a.story.title,
-              style: context
-                  .serif(size, height: 1.01)
-                  .copyWith(
-                    fontWeight: FontWeight.w600,
-                    letterSpacing: -.046 * size,
-                  ),
+            InkWell(
+              onTap: () => openRecording(context, ref, row),
+              child: Text(
+                a.story.title,
+                style: context
+                    .serif(size, height: 1.06)
+                    .copyWith(
+                      fontWeight: FontWeight.w600,
+                      letterSpacing: -.034 * size,
+                    ),
+              ),
             ),
             const SizedBox(height: 14),
             Text(
-              a.story.subtitle,
+              a.standfirst,
               style: TextStyle(
                 fontSize: stacked ? 16 : 19,
                 color: context.ink.textSecondary,
@@ -190,17 +332,23 @@ class _Lead extends ConsumerWidget {
                       : Icons.menu_book_outlined,
                   () => pushNews(context, ref, ChallengePage(a)),
                 ),
-                TextButton(
-                  onPressed: () => pushNews(context, ref, ReaderPage(a)),
-                  child: const Text('完整雙語稿'),
-                ),
+                if (a.moments.isNotEmpty)
+                  GuideButton(
+                    a,
+                    onOpen: (hit) => openArticlePlayer(
+                      context,
+                      ref,
+                      hit.article,
+                      index: hit.index,
+                    ),
+                  ),
                 SaveButton(a.story.key),
               ],
             ),
             if (hasPair) ...[
               const SizedBox(height: 8),
               TextButton.icon(
-                onPressed: () => pushNews(context, ref, const ComparePage()),
+                onPressed: () => pushNews(context, ref, ComparePage(a)),
                 icon: const Icon(Icons.compare_arrows_rounded),
                 label: Text(
                   a.issue == null
@@ -230,8 +378,9 @@ class _Lead extends ConsumerWidget {
 }
 
 class _StoryTile extends ConsumerWidget {
-  const _StoryTile(this.a);
-  final Article a;
+  const _StoryTile(this.row);
+  final DailyEntry row;
+  Article get a => row.article!;
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final j = ref.watch(editionProvider);
@@ -240,14 +389,14 @@ class _StoryTile extends ConsumerWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         InkWell(
-          onTap: () => pushNews(context, ref, ReaderPage(a)),
+          onTap: () => openRecording(context, ref, row),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Cover(a, ratio: a.issue == null ? 1.64 : 16 / 9),
               const SizedBox(height: 14),
               Text(
-                '${s.category}　/　${a.publisher.isEmpty ? "" : "${a.publisher}　/　"}${a.duration}${j.progress.containsKey(s.key) ? "　·　續聽 ${clock(a.starts[j.start(s)])}" : ""}',
+                '${a.issue?.issuedAt == null ? '' : shortDate(a.issue!.issuedAt!)}${s.category}　/　${a.publisher.isEmpty ? "" : "${a.publisher}　/　"}${a.duration}${j.progress.containsKey(s.key) ? "　·　續聽 ${clock(a.starts[j.start(s)])}" : ""}',
                 style: context.meta.copyWith(
                   color: context.ink.primary,
                   fontWeight: FontWeight.w600,
@@ -256,7 +405,7 @@ class _StoryTile extends ConsumerWidget {
               const SizedBox(height: 6),
               Text(s.title, style: context.serif(24, height: 1.15)),
               const SizedBox(height: 6),
-              Text(s.subtitle, style: context.meta.copyWith(fontSize: 15)),
+              Text(a.standfirst, style: context.meta.copyWith(fontSize: 15)),
             ],
           ),
         ),
@@ -277,6 +426,16 @@ class _StoryTile extends ConsumerWidget {
                 ),
               ),
             ),
+            if (a.moments.isNotEmpty)
+              GuideButton(
+                a,
+                onOpen: (hit) => openArticlePlayer(
+                  context,
+                  ref,
+                  hit.article,
+                  index: hit.index,
+                ),
+              ),
             SaveButton(s.key),
           ],
         ),
@@ -296,9 +455,12 @@ class ArticleRow extends ConsumerWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text(s.title, style: context.serif(32)),
+          InkWell(
+            onTap: () => openArticlePlayer(context, ref, a),
+            child: Text(s.title, style: context.serif(32)),
+          ),
           const SizedBox(height: 8),
-          Text(s.subtitle, style: context.meta.copyWith(fontSize: 16)),
+          Text(a.standfirst, style: context.meta.copyWith(fontSize: 16)),
           const SizedBox(height: 12),
           Text(
             '${a.duration}　/　${s.lines.length} 段字幕　/　${a.playable ? "原音配對" : "純字幕"}',
@@ -310,10 +472,20 @@ class ArticleRow extends ConsumerWidget {
             runSpacing: 8,
             children: [
               ActionButton(
-                a.playable || a.source != null ? '開啟雙語聽讀' : '開啟雙語稿',
+                readingLabel(a),
                 Icons.subject,
-                () => pushNews(context, ref, ReaderPage(a)),
+                () => openArticlePlayer(context, ref, a),
               ),
+              if (a.moments.isNotEmpty)
+                GuideButton(
+                  a,
+                  onOpen: (hit) => openArticlePlayer(
+                    context,
+                    ref,
+                    hit.article,
+                    index: hit.index,
+                  ),
+                ),
               if (a.feature != null)
                 TextButton(
                   onPressed: () => pushNews(context, ref, ChallengePage(a)),
