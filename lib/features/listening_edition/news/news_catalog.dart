@@ -91,6 +91,371 @@ const features = <int, Feature>{
 String clock(int ms) =>
     '${(ms ~/ 60000).toString().padLeft(2, "0")}:${(ms ~/ 1000 % 60).toString().padLeft(2, "0")}';
 
+class PaceAnalysis {
+  const PaceAnalysis({
+    required this.words,
+    required this.spanMs,
+    required this.wpm,
+    required this.coverage,
+  });
+  final int words, spanMs, wpm;
+  final double coverage;
+
+  static PaceAnalysis? parse(Object? raw) {
+    if (raw is! Map) return null;
+    final words = raw['words'], spanMs = raw['spanMs'], wpm = raw['wpm'];
+    final coverage = raw['coverage'];
+    if (words is! int ||
+        spanMs is! int ||
+        wpm is! int ||
+        coverage is! num ||
+        words < 40 ||
+        spanMs < 20000 ||
+        wpm < 55 ||
+        wpm > 320 ||
+        coverage < 0.70 ||
+        coverage > 1.0) {
+      return null;
+    }
+    return PaceAnalysis(
+      words: words,
+      spanMs: spanMs,
+      wpm: wpm,
+      coverage: coverage.toDouble(),
+    );
+  }
+}
+
+class SentenceAnalysis {
+  const SentenceAnalysis({
+    required this.count,
+    required this.meanWords,
+    this.tokenRule = '',
+  });
+  final int count;
+  final double meanWords;
+  final String tokenRule;
+
+  static SentenceAnalysis? parse(Object? raw) {
+    if (raw is! Map) return null;
+    final count = raw['count'], mean = raw['meanWords'];
+    if (count is! int || mean is! num || count < 3 || mean < 3) return null;
+    return SentenceAnalysis(
+      count: count,
+      meanWords: mean.toDouble(),
+      tokenRule: raw['tokenRule'] is String ? raw['tokenRule'] as String : '',
+    );
+  }
+}
+
+class VocabularyAnalysis {
+  const VocabularyAnalysis({
+    required this.lexicon,
+    required this.total,
+    required this.top1000,
+    required this.next2000,
+    required this.otherKnown,
+    required this.properNames,
+    required this.unknown,
+  });
+  final String lexicon;
+  final int total, top1000, next2000, otherKnown, properNames, unknown;
+
+  double get knownShare =>
+      total <= 0 ? 0 : (top1000 + next2000 + otherKnown) / total;
+
+  static VocabularyAnalysis? parse(Object? raw) {
+    if (raw is! Map) return null;
+    final lexicon = raw['lexicon'], bands = raw['bands'];
+    if (lexicon is! String || lexicon.isEmpty || bands is! Map) return null;
+    final top = bands['top1000'],
+        next = bands['next2000'],
+        other = bands['otherKnown'],
+        proper = bands['properNames'],
+        unk = bands['unknown'];
+    if (top is! int ||
+        next is! int ||
+        other is! int ||
+        proper is! int ||
+        unk is! int ||
+        top < 0 ||
+        next < 0 ||
+        other < 0 ||
+        proper < 0 ||
+        unk < 0) {
+      return null;
+    }
+    final sum = top + next + other + proper + unk;
+    final total = raw['total'] is int ? raw['total'] as int : sum;
+    if (sum <= 0 || total != sum) return null;
+    return VocabularyAnalysis(
+      lexicon: lexicon,
+      total: total,
+      top1000: top,
+      next2000: next,
+      otherKnown: other,
+      properNames: proper,
+      unknown: unk,
+    );
+  }
+}
+
+class SyntaxAnalysis {
+  const SyntaxAnalysis({
+    required this.method,
+    required this.multiClause,
+    required this.assessed,
+  });
+  final String method;
+  final int multiClause, assessed;
+  double get multiClauseRatio => assessed <= 0 ? 0 : multiClause / assessed;
+
+  static SyntaxAnalysis? parse(Object? raw) {
+    if (raw is! Map) return null;
+    final method = raw['method'],
+        multi = raw['multiClause'],
+        assessed = raw['assessed'];
+    if (method is! String ||
+        method.isEmpty ||
+        multi is! int ||
+        assessed is! int ||
+        assessed < 3 ||
+        multi < 0 ||
+        multi > assessed) {
+      return null;
+    }
+    return SyntaxAnalysis(
+      method: method,
+      multiClause: multi,
+      assessed: assessed,
+    );
+  }
+}
+
+class PreviewAnalysis {
+  const PreviewAnalysis({
+    required this.firstCue,
+    required this.lastCue,
+    required this.startMs,
+    required this.endMs,
+  });
+  final int firstCue, lastCue, startMs, endMs;
+  int get durationMs => endMs - startMs;
+
+  static PreviewAnalysis? parse(Object? raw) {
+    if (raw is! Map) return null;
+    final f = raw['firstCue'],
+        l = raw['lastCue'],
+        s = raw['startMs'],
+        e = raw['endMs'];
+    if (f is! int ||
+        l is! int ||
+        s is! int ||
+        e is! int ||
+        f < 0 ||
+        l < f ||
+        s < 0 ||
+        e <= s ||
+        e - s > 12500) {
+      return null;
+    }
+    return PreviewAnalysis(firstCue: f, lastCue: l, startMs: s, endMs: e);
+  }
+}
+
+class ContextPrerequisite {
+  const ContextPrerequisite({required this.textZh, required this.cue});
+  final String textZh;
+  final int cue;
+}
+
+class ContextAnalysis {
+  const ContextAnalysis({
+    required this.topics,
+    required this.prerequisites,
+  });
+  final List<String> topics;
+  final List<ContextPrerequisite> prerequisites;
+
+  static ContextAnalysis? parse(Object? raw) {
+    if (raw is! Map) return null;
+    final topicsRaw = raw['topics'];
+    final prereqRaw = raw['prerequisites'];
+    final topics = <String>[
+      if (topicsRaw is List)
+        for (final t in topicsRaw)
+          if (t is String && t.trim().isNotEmpty) t.trim(),
+    ].take(3).toList();
+    final prerequisites = <ContextPrerequisite>[
+      if (prereqRaw is List)
+        for (final p in prereqRaw)
+          if (p is Map &&
+              p['textZh'] is String &&
+              (p['textZh'] as String).trim().isNotEmpty &&
+              p['cue'] is int &&
+              (p['cue'] as int) >= 0)
+            ContextPrerequisite(
+              textZh: (p['textZh'] as String).trim(),
+              cue: p['cue'] as int,
+            ),
+    ].take(3).toList();
+    if (topics.isEmpty && prerequisites.isEmpty) return null;
+    return ContextAnalysis(
+      topics: List.unmodifiable(topics),
+      prerequisites: List.unmodifiable(prerequisites),
+    );
+  }
+}
+
+class ArticleAnalysis {
+  const ArticleAnalysis({
+    required this.version,
+    required this.analyzer,
+    required this.voice,
+    this.pace,
+    this.sentences,
+    this.vocabulary,
+    this.syntax,
+    this.preview,
+    this.context,
+    this.missing = const {},
+  });
+  final int version;
+  final String analyzer, voice;
+  final PaceAnalysis? pace;
+  final SentenceAnalysis? sentences;
+  final VocabularyAnalysis? vocabulary;
+  final SyntaxAnalysis? syntax;
+  final PreviewAnalysis? preview;
+  final ContextAnalysis? context;
+  final Map<String, String> missing;
+
+  bool get isSynthetic => voice == 'synthetic';
+
+  /// Gracefully ignore unknown versions or malformed sub-fields.
+  static ArticleAnalysis? parse(Object? raw) {
+    if (raw is! Map) return null;
+    final version = raw['version'];
+    final analyzer = raw['analyzer'];
+    if (version != 1 || analyzer is! String || analyzer.isEmpty) return null;
+    final voice = raw['voice'] == 'synthetic' ? 'synthetic' : 'authentic';
+    final missingRaw = raw['missing'];
+    final missing = <String, String>{
+      if (missingRaw is Map)
+        for (final e in missingRaw.entries)
+          if (e.key is String && e.value is String)
+            e.key as String: e.value as String,
+    };
+    return ArticleAnalysis(
+      version: version as int,
+      analyzer: analyzer,
+      voice: voice,
+      pace: PaceAnalysis.parse(raw['pace']),
+      sentences: SentenceAnalysis.parse(raw['sentences']),
+      vocabulary: VocabularyAnalysis.parse(raw['vocabulary']),
+      syntax: SyntaxAnalysis.parse(raw['syntax']),
+      preview: PreviewAnalysis.parse(raw['preview']),
+      context: ContextAnalysis.parse(raw['context']),
+      missing: Map.unmodifiable(missing),
+    );
+  }
+}
+
+/// Verified cross-recording usage link (e.g., News -> Muse situational Podcast).
+class ReviewLink {
+  const ReviewLink({
+    required this.sourceMaterialId,
+    required this.sourceAudioSha256,
+    required this.sourceSubtitleSha256,
+    required this.sourceCue,
+    required this.targetCue,
+    required this.term,
+    required this.exactSpan,
+    required this.senseId,
+    required this.whySameUseZh,
+    required this.scenarioZh,
+    required this.voiceKind,
+    required this.verified,
+    this.availableFrom,
+  });
+  final String sourceMaterialId,
+      sourceAudioSha256,
+      sourceSubtitleSha256,
+      term,
+      exactSpan,
+      senseId,
+      whySameUseZh,
+      scenarioZh,
+      voiceKind;
+  final int sourceCue, targetCue;
+  final bool verified;
+  final DateTime? availableFrom;
+
+  bool get isSynthetic => voiceKind == 'synthetic';
+
+  static List<ReviewLink> parseList(Object? raw) {
+    if (raw is! List) return const [];
+    final links = <ReviewLink>[];
+    for (final item in raw) {
+      if (item is! Map) continue;
+      final srcId = item['sourceMaterialId'],
+          srcAudio = item['sourceAudioSha256'],
+          srcSub = item['sourceSubtitleSha256'],
+          srcCue = item['sourceCue'],
+          tgtCue = item['targetCue'],
+          term = item['term'],
+          span = item['exactSpan'],
+          senseId = item['senseId'],
+          why = item['whySameUseZh'];
+      if (srcId is! String ||
+          srcId.isEmpty ||
+          srcAudio is! String ||
+          srcAudio.isEmpty ||
+          srcSub is! String ||
+          srcSub.isEmpty ||
+          srcCue is! int ||
+          srcCue < 0 ||
+          tgtCue is! int ||
+          tgtCue < 0 ||
+          term is! String ||
+          term.trim().isEmpty ||
+          span is! String ||
+          span.trim().isEmpty ||
+          senseId is! String ||
+          senseId.isEmpty ||
+          why is! String ||
+          why.trim().isEmpty) {
+        continue;
+      }
+      final available = item['availableFrom'] is String
+          ? DateTime.tryParse(item['availableFrom'] as String)?.toUtc()
+          : null;
+      links.add(
+        ReviewLink(
+          sourceMaterialId: srcId,
+          sourceAudioSha256: srcAudio,
+          sourceSubtitleSha256: srcSub,
+          sourceCue: srcCue,
+          targetCue: tgtCue,
+          term: term.trim(),
+          exactSpan: span.trim(),
+          senseId: senseId,
+          whySameUseZh: why.trim(),
+          scenarioZh: item['scenarioZh'] is String
+              ? (item['scenarioZh'] as String).trim()
+              : '',
+          voiceKind: item['voiceKind'] == 'synthetic'
+              ? 'synthetic'
+              : 'authentic',
+          verified: item['verified'] == true,
+          availableFrom: available,
+        ),
+      );
+    }
+    return List.unmodifiable(links);
+  }
+}
+
 class IssueInfo {
   IssueInfo(Map<String, dynamic> m)
     : editionId = m['editionId'] ?? '',
@@ -109,7 +474,9 @@ class IssueInfo {
       queries = List<String>.from(m['queries'] ?? const []),
       topics = List<String>.from(m['guide']?['topics'] ?? const []),
       moments = List<int>.from(m['guide']?['cues'] ?? const []),
-      quote = m['guide']?['quote'] as int?;
+      quote = m['guide']?['quote'] as int?,
+      analysis = ArticleAnalysis.parse(m['analysis']),
+      reviewLinks = ReviewLink.parseList(m['reviewLinks']);
   final List<String> topics;
   final List<int> moments;
   final int? quote;
@@ -118,6 +485,8 @@ class IssueInfo {
   final String? cloudCover;
   final DateTime? issuedAt;
   final String editionId, materialId, audioSha256, subtitleSha256;
+  final ArticleAnalysis? analysis;
+  final List<ReviewLink> reviewLinks;
 }
 
 Feature parseFeature(Map m) => (
@@ -131,6 +500,8 @@ Feature parseFeature(Map m) => (
   cue: m['cue'],
 );
 
+typedef CueNote = ({int index, String term, String meaning});
+
 class Article {
   Article(
     this.story,
@@ -140,6 +511,7 @@ class Article {
     this.video,
     this.feature,
     this.issue, {
+    this.notes = const [],
     this.source,
     this.previewRecording,
     this.previewSrt,
@@ -148,6 +520,7 @@ class Article {
   final ({String materialId, List<String> cues})? source;
   final Uri? previewRecording;
   final String? previewSrt;
+  final List<CueNote> notes;
   final Story story;
   final List<int> starts, ends;
   final bool playable;
@@ -183,6 +556,7 @@ class Article {
     final lines = <Line>[];
     final starts = <int>[], ends = <int>[];
     final notes = data['notes'] as Map? ?? {};
+    final annotations = <CueNote>{};
     for (final (i, c) in cues.indexed) {
       final rows = c.text
           .replaceAll(RegExp(r'<[^>]+>'), '')
@@ -201,10 +575,24 @@ class Article {
       if (english.isEmpty && cn.isEmpty) continue;
       String phrase = '', note = '';
       for (final item in (notes['$i'] as List? ?? [])) {
-        if (english.contains(item[0] as String)) {
-          phrase = item[0];
-          note = item[1];
-          break;
+        if (item case [String rawTerm, String rawMeaning]) {
+          final term = rawTerm.trim(), meaning = rawMeaning.trim();
+          if (term.isEmpty || meaning.isEmpty || !english.contains(term)) {
+            continue;
+          }
+          // These two legacy question prompts are not vocabulary definitions.
+          if (!meaning.startsWith('原句與另一段都有「') &&
+              !meaning.startsWith('對照原句中的「')) {
+            annotations.add((
+              index: lines.length,
+              term: term,
+              meaning: meaning,
+            ));
+          }
+          if (phrase.isEmpty) {
+            phrase = term;
+            note = meaning;
+          }
         }
       }
       lines.add((
@@ -268,6 +656,7 @@ class Article {
       data['video'] ?? '',
       f,
       packed != null || revision.isNotEmpty ? IssueInfo(data) : null,
+      notes: List.unmodifiable(annotations),
       importedPodcast: packed == null && data["podcast"] == true,
       previewRecording: recording,
       previewSrt: recording == null ? null : raw,

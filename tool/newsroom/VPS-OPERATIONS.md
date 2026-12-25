@@ -40,3 +40,33 @@ Coordinator 與 Publisher 仍提供來源擷取、字幕、教材內容、原生
 - 若只需停止新版候選，停用 `elp-newsroom-candidates.timer`，保留候選與審查證據，不需重建 Coordinator 或 Publisher。新作業的版本與實際 ExecStart 以 systemd 服務及部署回條為準。若新程式中途失敗，先查該服務日誌、剩餘容量與上一個已驗證候選。
 - 正式 Web 已部署且經全新測試帳號驗證可從首頁開啟原音挑戰，使用後刪除測試帳號。2026-12-20 的正式 Hosting 為 7b9d9f9446dba40a，前一版 42dd4e36f6596af2。正式發行未重新散布原生安裝包。現行 VPS 已驗證新聞重建、媒體發布與後續同批不重複發布。原創與非 YouTube 轉接器只接已進共用正式目錄的驗證素材，本次沒有新發布的正式樣本可做端對端驗收。
 - Debug 站只提供私人試用。不把歷史驗收快照交由正式部署，也不使用 Debug 密碼當正式帳號權限。
+
+## V1 六項教材分析、`reviewLinks` 與 Muse D+1 Podcast（2026-12-23）
+
+### 資料契約
+
+- `analysis`（由 `tool/newsroom/analyze.py` 確定性產出，詞頻表 `tool/newsroom/lexicon_v1.json`）：
+  - `version: 1`、`analyzer: "elp-1"`、`voice: "synthetic" | "authentic"`
+  - 六大欄位：`pace`（`wpm`、覆蓋率、停頓）、`sentences`（句數、平均/最長句長）、`vocabulary`（`lexicon: "elp-core-v1"`、`total`/`top1000`/`next2000`/`properNames`/`unknown` 分桶加總一致性檢查）、`syntax`（`method: "clause-proxy-v1"`）、`preview`（試聽 cue 與時間碼）、`context`（背景前提與對應 cue）。
+  - 缺證據時寫入 `missing`，禁止代填虛構分數；`check_issue.py` 會驗證 `analysis` 結構，App `news_catalog.dart` 忽略未知版本或分桶總和不符的資料並退回本機計算。
+  - `backfill_analysis.py` 支援 `--dry-run` 與稽核報表，不更動正式指標或已封存憑證；`run_vps_worker.py` `version()` 雜湊已納入 `.json` 檔案。
+- `reviewLinks`（由 `tool/newsroom/daily_podcast.py` 產出，狀態 `PENDING_INDEPENDENT_REVIEW`）：
+  - 每筆綁定 `sourceMaterialId`、`sourceAudioSha256`、`sourceSubtitleSha256`、`sourceCue`、`targetCue`、`exactSpan`、`senseId`、`scenarioZh`、`whySameUseZh`、`voiceKind`、`availableFrom`、`verified`。
+  - App 端 `matchVerifiedRevisit` 嚴格檢查來源雜湊、cue 邊界、`exactSpan` 子字串與 `availableFrom`，過期或未來日期會被排除，且不把 `revisit_new` 樣本混入舒適語速基準（`ComfortBaseline`）。
+- 既有 `daily.py`、`publish_vps_debug.mjs`、`publish_vps_platform.mjs` 與 `firebase-functions/shared-newsroom.cjs` 透過物件展開保留 `analysis` 與 `reviewLinks`，不需更動正式 Cloud Function。
+
+### 每日/重試/成本上限（Muse D+1 Podcast 規範）
+
+- 每日上限：預設每日最多 1 集雙人情境 Podcast，每集 2–3 個經核對的真實新聞片語（不含個人私密複習紀錄）。
+- 音訊規範：嚴禁由語言模型猜測時間碼；每輪 TTS 產出後須以真實解碼 WAV 長度重建 SRT 句界，再壓製單檔連續 M4A 與原音波形封面。
+- 重試與熔斷：單句 TTS/合成失敗最多重試 1 次，整集失敗保留當日新聞出刊不阻塞流程；超過 Debug 限制（14 日、60 篇、4 MiB 索引）時停止寫入並警示。
+- 費用控管：外部 LLM/TTS 呼叫需設獨立每日配額，目前尚未將 Coordinator `original_content_request` 接入 D→D+1 片語連結雙人對話範本。
+
+### 部署與誠實狀態（2026-12-23）
+
+- **Debug 已部署**：
+  - 網址：`https://english-learning-player-auth--debug-6udrwkp4.web.app`（效期至 `2027-01-22T13:04:36+08:00`）。
+  - 索引指針 `platformCatalog/v1/newsroom/debug`：`1c0a704d187bf0855330d9ca7a30a4a9ae6c058a3f060f085d438053f87f1998`（34 篇、568,664 bytes，含 33 篇回補 V1 分析 + 1 集真實合成示範 Podcast `orig_3f86d0d568bd81d5` / edition `663bae5f7663b2243b30`）。
+  - **Debug 回滾指針**：`eac32dd28c4acba22dd741c89c4dfa99329c9ba6aa4bd2adcc9fed6a7634e7d3`（33 篇、532,349 bytes）；若需回滾，以 Firestore `currentDocument.updateTime` 條件將 `platformCatalog/v1/newsroom/debug.indexSha256` 切回上述舊摘要即可，不可刪除已發布物件。
+- **正式環境未變更**：`live` Hosting 版本仍為 `0cd074a37d99694e`，`platformCatalog/v1/newsroom/current` 仍為 `0025f59dda885b35c9dc17257349c7169c1b12703c2b34076c451019ac0d723e`（`updateTime: 2026-12-22T20:48:37.156748Z`），未更動 Rules、Auth、正式 Cloud Functions 或 VPS systemd。
+- **VPS 真實排程驗證（尚未完成 / Blocked）**：此 Windows 工作階段呼叫 `vps_connect` 回傳 `VPS_SSH_WINDOWS_OWNER_SETUP_REQUIRED`，直接 SSH 至 `ubuntu@15.235.244.186` 亦回傳 `Permission denied (publickey,password)`。待 Owner 完成 Windows SSH 授權並核准後，再部署新版 `tool/newsroom/`（含 `analyze.py`、`lexicon_v1.json`、`backfill_analysis.py`、`daily_podcast.py`）至 VPS 並驗證 `elp-newsroom-candidates.timer`。

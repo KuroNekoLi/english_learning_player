@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import '../edition_widgets.dart';
 import '../edition_view_model.dart';
 import '../practice_view_model.dart';
+import 'listening_picks.dart';
 import 'news_catalog.dart';
 import 'news_view_model.dart';
 import 'news_widgets.dart';
@@ -23,6 +24,8 @@ class _ChallengeState extends ConsumerState<ChallengePage> {
   Hit get evidence => (article: a, index: a.target);
   final misses = <int>{};
   bool solved = false;
+  bool _recorded = false;
+  bool _replayed = false;
   @override
   void initState() {
     super.initState();
@@ -31,12 +34,39 @@ class _ChallengeState extends ConsumerState<ChallengePage> {
     });
   }
 
+  void _recordAttempt(bool correct) {
+    if (_recorded || a.podcast || a.issue == null) return;
+    _recorded = true;
+    final wpm =
+        a.issue?.analysis?.pace?.wpm ?? ListeningProfile.measure(a)?.wpm ?? 0;
+    final slowed =
+        a.playable &&
+        ref.read(practiceProvider.exists) &&
+        ref.read(practiceProvider).speed < 0.99;
+    ref
+        .read(editionProvider.notifier)
+        .recordFirstListen(
+          FirstListenRecord(
+            materialId: a.issue!.materialId,
+            wpm: wpm,
+            correct: correct,
+            assisted: misses.isNotEmpty || !a.playable,
+            slowed: slowed,
+            replayed: _replayed,
+            contextType: 'news',
+            atMs: DateTime.now().millisecondsSinceEpoch,
+          ),
+        );
+  }
+
   void _answer(int i) {
     if (solved) return;
     if (i == task.answer) {
+      _recordAttempt(true);
       ref.read(editionProvider.notifier).finish(a.story);
       setState(() => solved = true);
     } else {
+      _recordAttempt(false);
       ref.markHard(evidence);
       setState(() => misses.add(i));
       ref.play(evidence);
@@ -73,7 +103,15 @@ class _ChallengeState extends ConsumerState<ChallengePage> {
                   ],
                 ),
               ),
-              if (a.playable) ListenButton(sample, name: '重聽題目'),
+              if (a.playable)
+                OutlinedButton.icon(
+                  onPressed: () {
+                    setState(() => _replayed = true);
+                    ref.play(sample);
+                  },
+                  icon: const Icon(Icons.replay_rounded, size: 18),
+                  label: const Text('重聽題目'),
+                ),
             ],
           ),
           const Divider(height: 40),

@@ -7,12 +7,16 @@ import '../edition_view_model.dart';
 import '../edition_widgets.dart';
 import 'challenge_page.dart';
 import 'news_catalog.dart';
+import 'vocabulary_page.dart';
 import 'news_widgets.dart';
 import 'article_player_route.dart';
 import 'daily_page.dart';
 import 'daily_catalog.dart';
 import 'daily_layout.dart';
 import 'listening_guide.dart';
+import 'listening_picks.dart';
+import 'pick_view.dart';
+import 'study_modes.dart';
 import 'news_view_model.dart';
 import '../../sync/firebase_sync_view_model.dart';
 
@@ -32,6 +36,13 @@ class FrontView extends ConsumerStatefulWidget {
 
 class _FrontState extends ConsumerState<FrontView> with WidgetsBindingObserver {
   DateTime? selected;
+  ListeningLane lane = ListeningLane.edition;
+  void chooseLane(ListeningLane next) {
+    if (lane == next) return;
+    ref.stopNews();
+    setState(() => lane = next);
+  }
+
   int limit = 9;
   bool updating = false;
   Timer? _updates;
@@ -76,6 +87,7 @@ class _FrontState extends ConsumerState<FrontView> with WidgetsBindingObserver {
 
   Future<void> chooseDay(DateTime? day) async {
     if (updating) return;
+    ref.stopNews();
     setState(() {
       updating = true;
       error = null;
@@ -87,6 +99,7 @@ class _FrontState extends ConsumerState<FrontView> with WidgetsBindingObserver {
       if (mounted) {
         setState(() {
           selected = day;
+          lane = ListeningLane.edition;
           limit = 9;
         });
       }
@@ -162,12 +175,20 @@ class _FrontState extends ConsumerState<FrontView> with WidgetsBindingObserver {
               : const [],
           change: chooseDay,
         ),
+        if (lead != null) LaneBar(lane, chooseLane),
         if (notice != null)
           Padding(
             padding: const EdgeInsets.only(bottom: 14),
             child: Text(notice, style: context.meta),
           ),
-        if (lead == null)
+        if (lead != null && lane != ListeningLane.edition)
+          PickView(
+            lane,
+            widget.rows.map((r) => r.article).whereType<Article>().toList(),
+            archive: issue.archive ? issue.practice : null,
+            onReset: () => chooseLane(ListeningLane.edition),
+          )
+        else if (lead == null)
           EmptyEdition(
             signedIn: widget.signedIn,
             select: widget.select,
@@ -178,8 +199,18 @@ class _FrontState extends ConsumerState<FrontView> with WidgetsBindingObserver {
             _Lead(lead, article == compared)
           else
             CatalogLead(lead),
+          if (article != null)
+            StudyModeStrip(
+              article,
+              pairedArticle: article == compared ? compared : null,
+            ),
           const SizedBox(height: 28),
           Divider(height: 1, thickness: 1.35, color: context.ink.textPrimary),
+          WordFocus(
+            issue.practice,
+            widget.rows.map((r) => r.article).whereType<Article>().toList(),
+            archive: issue.archive,
+          ),
           if (daily.length == 3) DailyStrip(daily),
           if (compared != null && compared != article)
             Align(
@@ -350,6 +381,7 @@ class _Lead extends ConsumerWidget {
                 SaveButton(a.story.key),
               ],
             ),
+            VocabularyLink(a),
             if (hasPair) ...[
               const SizedBox(height: 8),
               TextButton.icon(
@@ -444,6 +476,8 @@ class _StoryTile extends ConsumerWidget {
             SaveButton(s.key),
           ],
         ),
+        if (a.notes.isNotEmpty)
+          Align(alignment: Alignment.centerLeft, child: VocabularyLink(a)),
       ],
     );
   }
@@ -491,6 +525,7 @@ class ArticleRow extends ConsumerWidget {
                     index: hit.index,
                   ),
                 ),
+              VocabularyLink(a),
               if (a.feature != null)
                 TextButton(
                   onPressed: () => pushNews(context, ref, ChallengePage(a)),

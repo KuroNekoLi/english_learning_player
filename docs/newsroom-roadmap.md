@@ -1,12 +1,49 @@
 # ELP Newsroom 下一步可以做什麼？
 
-2026-12-19 · 產品提案。以下各節是開發順序建議，尚未部署。
+2026-12-23 更新（A/B/C/D Debug 體驗版已部署）。下方四節保留原始產品方向。實際進度以本節和 [VPS 操作手冊](../tool/newsroom/VPS-OPERATIONS.md) 為準。
 
-我會先做「明天再聽一次」。想像你在早餐時聽到一則能源新聞，聽漏了 *pass on the cost*。今天你靠字幕弄懂，明天換一位主播、換成一則運費新聞，你還聽得出來嗎？這個問題比連續登入天數更能說明 ELP 有沒有幫上忙。
+> **目前狀態矩陣（誠實區分）**
+>
+> | 項目 | 狀態 | 說明 |
+> | --- | --- | --- |
+> | A. V1 六項教材分析（`tool/newsroom/analyze.py`、`lexicon_v1.json`、`backfill_analysis.py`） | 已實作 / 本機驗證 / Debug 可用 | 整合進 `pack.py`、`check_issue.py`、`run_vps_worker.py`；33 篇既有 Debug 教材回補 + 1 篇原創 Podcast 皆具完整 `analysis` V1（`missingFieldCounts: {}`），Python 單元測試 40/40 通過 |
+> | B. App 個人化推薦（`news_catalog.dart`、`edition_view_model.dart`、`listening_picks.dart`、`pick_view.dart`、`challenge_page.dart`、`word_practice.dart`、`listening_guide.dart`） | 已實作 / 本機驗證 / Debug 可用 | 沿用 `accountScopeProvider` 帳號隔離 `Journal`；新增 `ComfortBaseline`、`personalRankNews`（預設關閉，可於「怎麼挑選？」開啟與清除紀錄）、`VerifiedReencounter`（嚴格核對來源 `audioSha256`、`subtitleSha256`、cue 範圍、`exactSpan`、`availableFrom`）與合成語音標示 |
+> | C. Daily News → D+1 情境 Podcast（`tool/newsroom/daily_podcast.py`） | 已實作 / 本機驗證 / Debug 可用 | 已以真實新聞片語產出 1 集雙人情境對話 `orig_3f86d0d568bd81d5`（`早班牛奶要換供應商嗎？`，63.2 秒、10 輪，對接 `bbc_PlCKFy9U2BA` cue 52 `"at the end of the day"` 與 `bbc_HVDm03G76s0` cue 60 `"a big bottleneck"`），以 FFmpeg 實測音檔時長重建句界；「溫故知新」採先盲聽 0.8× → 揭曉英文 → 揭曉中文與 `whySameUseZh` → 跳回原新聞 |
+> | D. 三種學法（`lib/features/listening_edition/news/study_modes.dart`、`front_view.dart`） | 已實作 / 本機驗證 / Debug 可用 | 首頁精選區加入 `StudyModeStrip`：30 秒快聽、3 分鐘前後文對照（`ContextContrastPage`）、兩段說法對照（`SpeakerContrastPage`，無可靠標記時自動省略） |
+> | VPS systemd 部署與真實排程驗證 | 尚未完成（待 Owner SSH/核准） | 本機 Windows 環境 `vps_connect` 回傳 `VPS_SSH_WINDOWS_OWNER_SETUP_REQUIRED`，直接 SSH 金鑰驗證失敗，故尚未更新 VPS `elp-newsroom-candidates.service` / timer |
+> | Muse / Gemini API 自動化生成接線 | 尚未完成 | 目前 Coordinator `original_content_request` 尚未接上 D→D+1 片語連結雙人對話範本；本次 Debug 示範集由 `daily_podcast.py` 搭配本機 SAPI（`Microsoft Zira Desktop` + FFmpeg 變調區分說話者）與實測時長合成 |
+> | 正式站（`live` Hosting、`platformCatalog/v1/newsroom/current`、規則、Auth、Cloud Functions） | 未變更（待驗收與核准） | 正式 Hosting 仍為 `0cd074a37d99694e`，`current` 指標仍為 `0025f59dda885b35c9dc17257349c7169c1b12703c2b34076c451019ac0d723e` |
 
-## 先看今天已經能做什麼
+## 本次 Debug 體驗版（A/B/C/D）
 
-一般安裝的首頁會呈現本機已選取的雙語音軌與內建練習。最近加入的教材可以開啟播放器，符合條件的雙語字幕能逐句讀、跨篇搜尋、填空和收藏。已產出的 Worker 期刊能再提供原音切片、封面、理解題、對讀和每日三句。正式雲端目前不會自動送達這些期刊。接線位置見 [執行手冊](../tool/newsroom/README.md)。
+- Debug 網址：`https://english-learning-player-auth--debug-6udrwkp4.web.app`（受保護頻道，效期至 `2027-01-22T13:04:36+08:00`）。
+- Debug 索引：`1c0a704d187bf0855330d9ca7a30a4a9ae6c058a3f060f085d438053f87f1998`（共 34 篇：32 篇新聞、2 集 Podcast，568,664 bytes，全部含 V1 `analysis`）。
+- Debug 回滾指標：`eac32dd28c4acba22dd741c89c4dfa99329c9ba6aa4bd2adcc9fed6a7634e7d3`（33 篇、532,349 bytes）。
+- 驗證摘要：Python 40/40、Node Gateway 5/5、`flutter analyze --no-pub lib test` 0 issues、Flutter `test/news test/listening_edition` 45/45、`architecture_gate.py` `PASS_WITH_WARNINGS`（blockers=0）。
+
+## 現在可以試什麼
+
+- 正式站已有 VPS 出刊、往期、新聞和 Podcast、聽前導讀、單句挑戰、雙語原音、查句與收藏。第 4 節的出刊接線已完成，離線、撤權與跨裝置仍需持續驗收。
+- 本次 Debug 版在新聞和 Podcast 加入「本篇詞彙」。點英文可展開原句、翻譯與其他教材的用例。按播放鍵聽該句，按時間回到原播放器。逐字稿的導讀清單也可跳轉，雙語模式的當前字幕會列出同句多筆解釋。原有點字查字典仍保留。
+- 「查句 → 教材詞彙」可查已載入教材的英文詞語與中文解釋，或篩選單字和片語。「複習 → 收藏詞彙」可重聽、取消收藏、標成明天再練。原有字典的單字庫獨立保留。
+- 「聽辨」每輪最多三題。選項來自現有教材，優先同篇、長度相近，並排除原句中同時存在的干擾項。點「看挖空原句」後答對會計入答對數，另列無提示答對數。答錯自動加入複習，已收藏的詞答對後隔天再練。沒有適合的音檔或選項時保留閱讀，不出題。
+
+## WP-26 選新聞聽（Debug）
+
+首頁預設「精選」。選「輕鬆聽」或「想挑戰」時，比較已載入的可播放新聞。選往期後，候選新聞限當期。點原音試聽一小段，再決定是否進入完整播放器。切換分類或日期會停止試聽。
+
+- 語速按英文詞數除以首尾字幕跨度估算，包含停頓。至少要有 20 秒、40 個詞、3 句、70% 字幕時間覆蓋與可試聽的雙語原句。這些條件能排除部分殘缺資料，無法證明字幕涵蓋整段錄音。
+- 排序採用語速、平均句長和同批報導的用字重複率，公式在 `listening_picks.dart` 的 `rankNews`。從接近中位數的不同分數處分組，同分不拆開。可比較的報導不足兩篇或全部同分時回到精選。這是同批相對排序，沒有推算 TOEIC、CEFR 或個人單字量。
+- 「溫故知新」以已載入的收藏詞語、收藏句的註解與本機字典收藏，在其他新聞找完整用字相符的原句。可先聽、揭曉雙語字幕、從該句繼續播放。相同拼字可能有不同意思，不會自動取代排程複習的原音。無配對時可以從標明「試聽範例」的真實跨篇用例開始。
+- 選材與比對在裝置上完成，不為排名另讀取雲端教材。播放原音與載入圖片仍需網路。下一步可邀請 5 位學習者比較選材時間、放棄率與理解題表現。
+
+## 資料與驗收
+
+1. 以 Learning Kit 的 matchedText、explanationZhTw 及時間碼對應原字幕。出刊端核對原始字幕摘要和片段，App 讀取 notes，保留同一句所有可定位且不同的註記。排除兩種舊題目提示。這一版不更動 VPS、權限與原教材。
+2. 用 12 月 22 日 Debug 索引核對 30 篇共 701 筆原始註記。依上述條件留下 678 筆，包含 108 筆同句額外註記。計數單位為原句中的用例，同一詞在不同句會分列。正式站當期與 Debug 往期涵蓋範圍可能不同。
+3. 詞彙收藏沿用本機帳號分區，只保存日期與教材、音檔、字幕、時間、原句及用法的組合摘要，隔日按裝置當地午夜算。當期之外可從「複習」按日期讀取仍有權存取的舊期。帳號切換、教材變更或下架時不可拿其他版本的原句代替。未提供跨裝置詞彙同步。
+4. 「換個情境聽」只提供原文比對，不推定同義。正式替換複習音檔還要求不同來源錄音、不同句子及相同詞語與解釋。目前樣本沒有合格跨篇配對，因此複習用原句。後續優先由出刊端提供人工核對的 senseId、詞條原形與詞性，配對時必須確認語意和使用情境，避免多義字誤教。
+5. 下一步可讓 Muse 或 Gemini 依核准的共用詞語製作對話，再以實際語音重建句界，與第 3 節串接。不要把私人複習紀錄傳給內容生成服務。尚未上線自動改寫節目、跨裝置排程或學習成效追蹤。
 
 ## 1. 讓今天聽漏的字，在明天的新故事中出現
 

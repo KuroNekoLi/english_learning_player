@@ -42,7 +42,7 @@ def version(source, image):
             ORDER BY publication_id
             """, (int(start.timestamp()*1000),)).fetchall()
     files = {f.name: sha256(f.read_bytes()).hexdigest() for f in sorted(source.iterdir())
-             if f.suffix in {'.py', '.mjs'}}
+             if f.suffix in {'.py', '.mjs', '.json'}}
     evidence = [files, image, rows, start.isoformat()]
     return sha256(json.dumps(evidence, sort_keys=True).encode()).hexdigest()
 

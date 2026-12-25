@@ -12,6 +12,72 @@ final editionProvider = NotifierProvider<EditionViewModel, Journal>(
   EditionViewModel.new,
 );
 
+/// Per-account listening attempt record used for opt-in comfort-pace estimation.
+/// Separates unassisted normal-speed news answers from hints, slow play, replays,
+/// and revisit contexts. Never sent to any shared index or content generator.
+class FirstListenRecord {
+  const FirstListenRecord({
+    required this.materialId,
+    required this.wpm,
+    required this.correct,
+    required this.assisted,
+    required this.slowed,
+    required this.replayed,
+    required this.contextType,
+    required this.atMs,
+  });
+  final String materialId;
+  final int wpm;
+  final bool correct, assisted, slowed, replayed;
+  final String contextType; // 'news' | 'revisit_new' | 'revisit_same'
+  final int atMs;
+
+  bool get isValidComfortSample =>
+      contextType == 'news' &&
+      correct &&
+      !assisted &&
+      !slowed &&
+      !replayed &&
+      wpm >= 55 &&
+      wpm <= 320 &&
+      materialId.isNotEmpty;
+
+  Map<String, dynamic> toJson() => {
+    'm': materialId,
+    'w': wpm,
+    'c': correct,
+    'a': assisted,
+    's': slowed,
+    'r': replayed,
+    't': contextType,
+    'ts': atMs,
+  };
+
+  static FirstListenRecord? fromJson(Object? raw) {
+    if (raw is! Map) return null;
+    final m = raw['m'], w = raw['w'], c = raw['c'], t = raw['t'], ts = raw['ts'];
+    if (m is! String ||
+        m.isEmpty ||
+        w is! int ||
+        c is! bool ||
+        t is! String ||
+        ts is! int) {
+      return null;
+    }
+    if (t != 'news' && t != 'revisit_new' && t != 'revisit_same') return null;
+    return FirstListenRecord(
+      materialId: m,
+      wpm: w,
+      correct: c,
+      assisted: raw['a'] == true,
+      slowed: raw['s'] == true,
+      replayed: raw['r'] == true,
+      contextType: t,
+      atMs: ts,
+    );
+  }
+}
+
 class Journal {
   const Journal({
     this.saved = const {},
@@ -21,9 +87,13 @@ class Journal {
     this.temporary = false,
     this.learned = const {},
     this.reviewAfter = const {},
+    this.personalRecommendations = false,
+    this.firstListens = const [],
   });
   final Set<String> saved, done, learned;
   final Map<String, int> progress, reviewAfter;
+  final bool personalRecommendations;
+  final List<FirstListenRecord> firstListens;
   bool due(String key, DateTime now) =>
       !learned.contains(key) ||
       (reviewAfter[key] ?? 9007199254740991) <= now.millisecondsSinceEpoch;
@@ -45,6 +115,8 @@ class Journal {
     Map<String, int>? reviewAfter,
     bool? dark,
     bool? temporary,
+    bool? personalRecommendations,
+    List<FirstListenRecord>? firstListens,
   }) => Journal(
     saved: saved ?? this.saved,
     done: done ?? this.done,
@@ -53,6 +125,9 @@ class Journal {
     reviewAfter: reviewAfter ?? this.reviewAfter,
     dark: dark ?? this.dark,
     temporary: temporary ?? this.temporary,
+    personalRecommendations:
+        personalRecommendations ?? this.personalRecommendations,
+    firstListens: firstListens ?? this.firstListens,
   );
   Map<String, dynamic> json() => {
     'saved': saved.toList(),
@@ -61,10 +136,14 @@ class Journal {
     'reviewAfter': reviewAfter,
     'dark': dark,
     'learned': learned.toList(),
+    'personalRecommendations': personalRecommendations,
+    'firstListens': firstListens.map((r) => r.toJson()).toList(),
   };
 }
 
 class EditionViewModel extends Notifier<Journal> {
+  static const _maxFirstListens = 50;
+
   @override
   Journal build() {
     final repo = ref.watch(editionRepositoryProvider);
@@ -72,6 +151,10 @@ class EditionViewModel extends Notifier<Journal> {
       final data = repo.read();
       Set<String> keys(String name) =>
           (data[name] as List? ?? []).whereType<String>().toSet();
+      final listens = <FirstListenRecord>[
+        for (final entry in (data['firstListens'] as List? ?? const []))
+          ?FirstListenRecord.fromJson(entry),
+      ];
       return Journal(
         saved: keys('saved'),
         done: keys('done'),
@@ -80,11 +163,28 @@ class EditionViewModel extends Notifier<Journal> {
         temporary: repo.temporary,
         learned: keys('learned'),
         reviewAfter: Map<String, int>.from(data['reviewAfter'] ?? {}),
+        personalRecommendations: data['personalRecommendations'] == true,
+        firstListens: List.unmodifiable(listens),
       );
     } catch (_) {
       return const Journal(temporary: true);
     }
   }
+
+  void setPersonalRecommendations(bool enabled) =>
+      _set(state.copy(personalRecommendations: enabled));
+
+  void recordFirstListen(FirstListenRecord record) {
+    final next = [
+      record,
+      ...state.firstListens,
+    ].take(_maxFirstListens).toList(growable: false);
+    _set(state.copy(firstListens: List.unmodifiable(next)));
+  }
+
+  void clearPersonalHistory() => _set(
+    state.copy(personalRecommendations: false, firstListens: const []),
+  );
 
   void _set(Journal value) {
     state = value;
@@ -123,21 +223,35 @@ class EditionViewModel extends Notifier<Journal> {
       progress: {...state.progress}..remove(story.key),
     ),
   );
-  void rate(Clip clip, bool understood, {DateTime? reviewDay}) {
+  void rate(Clip clip, bool understood, {DateTime? reviewDay}) =>
+      _rate(clip.key, understood, reviewDay);
+
+  void rateTerm(String key, bool understood, DateTime now) {
+    if (understood && !state.saved.contains(key)) return;
+    _rate(key, understood, now);
+  }
+
+  void _rate(String key, bool understood, DateTime? reviewDay) {
     final learned = {...state.learned};
     if (understood) {
-      learned.add(clip.key);
+      learned.add(key);
     } else {
-      learned.remove(clip.key);
+      learned.remove(key);
     }
-    final due = {...state.reviewAfter}..remove(clip.key);
+    final due = {...state.reviewAfter}..remove(key);
     if (understood && reviewDay != null) {
-      due[clip.key] = DateTime(
+      due[key] = DateTime(
         reviewDay.year,
         reviewDay.month,
         reviewDay.day + 1,
       ).millisecondsSinceEpoch;
     }
-    _set(state.copy(learned: learned, reviewAfter: due));
+    _set(
+      state.copy(
+        saved: key.startsWith('vocab/') ? {key, ...state.saved} : state.saved,
+        learned: learned,
+        reviewAfter: due,
+      ),
+    );
   }
 }

@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import '../edition_widgets.dart';
 import '../edition_view_model.dart';
 import 'news_catalog.dart';
+import 'vocabulary_page.dart';
 import 'news_view_model.dart';
 import 'news_widgets.dart';
 import 'article_player_route.dart';
@@ -31,7 +32,7 @@ class _ConcordanceState extends ConsumerState<Concordance> {
           )
           .take(5)
           .toList();
-  late final query = TextEditingController(text: suggestions.firstOrNull ?? '');
+  late final query = TextEditingController();
   int limit = 12;
   bool chinese = true;
   @override
@@ -78,42 +79,52 @@ class _ConcordanceState extends ConsumerState<Concordance> {
               ),
           ],
         ),
-        const SizedBox(height: 14),
-        Wrap(
-          alignment: WrapAlignment.spaceBetween,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          children: [
-            Text('$count 篇教材　·　${hits.length} 段字幕', style: context.meta),
-            TextButton(
-              onPressed: () => setState(() => chinese = !chinese),
-              child: Text(chinese ? '隱藏翻譯' : '顯示翻譯'),
+        WordIndexLink(widget.items, query: term),
+        if (term.isNotEmpty) ...[
+          const SizedBox(height: 14),
+          Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Text('$count 篇教材　·　${hits.length} 段字幕', style: context.meta),
+              TextButton(
+                onPressed: () => setState(() => chinese = !chinese),
+                child: Text(chinese ? '隱藏翻譯' : '顯示翻譯'),
+              ),
+            ],
+          ),
+          if (hits.isEmpty)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 32),
+              child: Text(
+                widget.items.isEmpty
+                    ? '有雙語稿的教材會在這裡一起搜尋。也可以到「我的」匯入字幕。'
+                    : '輸入其他英文或中文關鍵字試試看。',
+              ),
+            ),
+          for (final hit in hits.take(limit)) ...[
+            const Divider(height: 1),
+            Example(
+              hit,
+              phrase: term,
+              showChinese: chinese,
+              onOpen: () => openArticlePlayer(
+                context,
+                ref,
+                hit.article,
+                index: hit.index,
+              ),
             ),
           ],
-        ),
-        if (hits.isEmpty)
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: 32),
-            child: Text(
-              widget.items.isEmpty
-                  ? '有雙語稿的教材會在這裡一起搜尋。也可以到「我的」匯入字幕。'
-                  : '輸入其他英文或中文關鍵字試試看。',
+          if (hits.length > limit)
+            OutlinedButton(
+              onPressed: () => setState(() => limit += 12),
+              child: const Text('更多例句'),
             ),
-          ),
-        for (final hit in hits.take(limit)) ...[
-          const Divider(height: 1),
-          Example(
-            hit,
-            phrase: term,
-            showChinese: chinese,
-            onOpen: () =>
-                openArticlePlayer(context, ref, hit.article, index: hit.index),
-          ),
+        ] else if (suggestions.isNotEmpty) ...[
+          const SizedBox(height: 12),
+          Text('選一個上方的說法，聽聽它在不同報導中怎麼用。', style: context.meta),
         ],
-        if (hits.length > limit)
-          OutlinedButton(
-            onPressed: () => setState(() => limit += 12),
-            child: const Text('更多例句'),
-          ),
       ],
     );
   }
@@ -134,6 +145,8 @@ class Revisit extends ConsumerWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         const Overline('我的複習'),
+        WordIndexLink(items, review: true),
+        ArchiveWords(items),
         const SizedBox(height: 18),
         Wrap(
           alignment: WrapAlignment.spaceBetween,

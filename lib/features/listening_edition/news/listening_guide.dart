@@ -95,6 +95,27 @@ class _Guide extends StatelessWidget {
                   style: context.meta.copyWith(height: 1.6),
                 ),
               ),
+            if (info.analysis?.isSynthetic == true)
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: Text('原創情境・合成語音', style: context.meta),
+              ),
+            if (info.analysis?.context?.prerequisites.isNotEmpty == true) ...[
+              const SizedBox(height: 16),
+              const Overline('先備概念　 /　 來自本篇核准註解'),
+              for (final p in info.analysis!.context!.prerequisites)
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: Text(
+                    p.cue < a.starts.length ? clock(a.starts[p.cue]) : '--:--',
+                    style: context.meta,
+                  ),
+                  title: Text(p.textZh, style: const TextStyle(height: 1.5)),
+                  onTap: p.cue < a.starts.length
+                      ? () => Navigator.pop(context, (article: a, index: p.cue))
+                      : null,
+                ),
+            ],
             if (quote != null &&
                 quote >= 0 &&
                 quote < a.story.lines.length) ...[
@@ -117,6 +138,22 @@ class _Guide extends StatelessWidget {
             for (final i in a.moments) ...[
               const Divider(height: 1),
               _Moment((article: a, index: i)),
+            ],
+            if (!allowRelated && a.notes.isNotEmpty) ...[
+              const SizedBox(height: 18),
+              Overline('本篇詞彙　 /　 ${a.notes.length}'),
+              for (final note in a.notes)
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: Text(
+                    clock(a.starts[note.index]),
+                    style: context.meta,
+                  ),
+                  title: Text(note.term, style: context.serif(19)),
+                  subtitle: Text(note.meaning),
+                  onTap: () =>
+                      Navigator.pop(context, (article: a, index: note.index)),
+                ),
             ],
             if (other != null) ...[
               const SizedBox(height: 18),

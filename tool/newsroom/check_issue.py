@@ -5,6 +5,7 @@ import wave
 from pathlib import Path
 from pack import BASE, verify
 from sources import read,parse_srt
+from analyze import validate_analysis
 
 def require(cond,why):
     if not cond:raise ValueError(why)
@@ -28,6 +29,8 @@ def check(folder):
         require(len(picks)<=3 and picks==sorted(set(picks)) and
                 all(type(n) is int and 0<=n<len(lines) and lines[n]
                     for n in picks + ([] if quote is None else [quote])), 'Invalid guide cue')
+        if 'analysis' in item:
+            validate_analysis(item['analysis'], len(lines), kind=item.get('kind', 'news'))
         f=item['feature']
         reading = record['questionMode'] == 'reading-only'
         i = record['cue']

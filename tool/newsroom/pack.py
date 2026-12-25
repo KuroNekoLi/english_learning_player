@@ -10,6 +10,7 @@ import subprocess
 import tempfile
 import wave
 from sources import read, write, digest, resolve, media_info, parse_srt, annotations
+from analyze import analyze_article, analysis_rebuild_key, DEFAULT_LEXICON_PATH, load_lexicon
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
@@ -54,7 +55,8 @@ def split_audio(audio, times, art, key):
     raw = subprocess.run([FFMPEG,'-nostdin','-v','error','-protocol_whitelist','file,pipe',
         '-i',str(audio),'-vn','-ac','1','-ar','24000','-f','s16le','pipe:1'],
         check=True,stdout=subprocess.PIPE,timeout=180).stdout
-    if max(end for _,end in times)>len(raw)//48+200:
+    decoded_ms = len(raw) // 48
+    if max(end for _,end in times)>decoded_ms+200:
         raise ValueError(f'{key}: cue past end of media')
     for i,(start,end) in enumerate(times):
         chunk=raw[start*48:end*48]
@@ -63,6 +65,7 @@ def split_audio(audio, times, art, key):
         with wave.open(str(art/f'{key}-{i}.wav'),'wb') as w:
             w.setparams((1,2,24000,0,'NONE',''))
             w.writeframes(chunk)
+    return decoded_ms
 
 def full_recording(audio, art, key):
     # A single audio stream preserves the full timeline and original pauses.
@@ -188,8 +191,9 @@ def build_item(item, args, art):
         shutil.copyfile(thumb,target)
         cover = 'edition/'+target.name
     recording = None
+    decoded_ms = None
     if audio:
-        split_audio(audio,times,art,key)
+        decoded_ms = split_audio(audio,times,art,key)
         # Long-form shared material streams the canonical original. Never fail
         # official publication just because Debug has a smaller file limit.
         if max(end for _,end in times) < 1240000:
@@ -199,6 +203,14 @@ def build_item(item, args, art):
     a = dict(id=key,video=vid,kind=item.get('kind','news'),srt=text,sound=bool(audio),notes=notes,
              feature=f,cover=cover,pair=item.get('pair',''),**meta)
     a['guide'] = listening_guide(kit, text, lines, notes, i if f else None)
+    lex_path = getattr(args, 'lexicon', DEFAULT_LEXICON_PATH)
+    lex = load_lexicon(lex_path)
+    a['analysis'] = analyze_article(
+        srt_text=text, times=times, lines=lines, notes=notes, guide=a['guide'],
+        sound=bool(audio), kind=a['kind'], decoded_duration_ms=decoded_ms,
+        quiz_cue=(f['cue'] if f else None), quiz_anchor=(f['anchor'] if f else ''),
+        lexicon_path=lex_path,
+    )
     if recording:
         a['recording'] = recording
     if reading:
@@ -208,7 +220,12 @@ def build_item(item, args, art):
                     cueCount=len(times),terms=len(kit.get('items',[])),coverSource=source,
                     coverSha256=digest(thumb.read_bytes()) if thumb else None,
                     questionMode=item.get('questionMode') or ('editor' if 'question' in item else 'extractive'),
-                    cue=i,evidenceMs=times[i],anchor=lines[i] if reading else f['anchor'])
+                    cue=i,evidenceMs=times[i],anchor=lines[i] if reading else f['anchor'],
+                    analysisKey=analysis_rebuild_key(
+                        source_id=str(vid or item.get('workerKey') or item.get('local') or key),
+                        audio_sha256=media_hash, srt_sha256=sha, kit_sha256=kit_hash,
+                        lexicon_id=lex['lexicon'] if lex else None,
+                    ))
     if worker:
         evidence['upstream'] = worker['evidence']
     return a,evidence

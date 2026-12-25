@@ -6,6 +6,7 @@ import '../../player/player_page.dart';
 import '../edition_widgets.dart';
 import 'daily_catalog.dart';
 import 'news_catalog.dart';
+import 'vocabulary_page.dart';
 import 'news_widgets.dart';
 import 'article_player_route.dart';
 import 'gap_page.dart';
@@ -234,6 +235,8 @@ class CatalogTile extends ConsumerWidget {
             ],
           ),
         ),
+        if (article != null && article.notes.isNotEmpty)
+          VocabularyLink(article),
         if (article != null && article.moments.isNotEmpty)
           GuideButton(
             article,

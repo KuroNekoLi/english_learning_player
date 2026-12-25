@@ -14,6 +14,8 @@ import '../../player/services/material_playback_loader.dart';
 import '../edition_widgets.dart';
 import '../edition_view_model.dart';
 import 'news_catalog.dart';
+import 'vocabulary.dart';
+import 'term_bookmark.dart';
 import 'news_widgets.dart';
 import 'gap_page.dart';
 import 'listening_guide.dart';
@@ -201,7 +203,7 @@ class _ReaderState extends ConsumerState<ReaderPage> {
           overflow: TextOverflow.ellipsis,
         ),
         actions: [
-          if (a.moments.isNotEmpty)
+          if (a.moments.isNotEmpty || a.notes.isNotEmpty)
             GuideButton(
               a,
               inReader: true,
@@ -520,17 +522,30 @@ class _ReaderState extends ConsumerState<ReaderPage> {
                             ),
                           ),
                         ),
-                      if (focused && language == 0 && line.note.isNotEmpty)
-                        Padding(
-                          padding: const EdgeInsets.only(top: 12),
-                          child: Text(
-                            line.note,
-                            style: TextStyle(
-                              color: context.ink.primary,
-                              height: 1.6,
+                      if (focused && language == 0) ...[
+                        for (final note in a.notes.where((n) => n.index == i))
+                          Padding(
+                            padding: const EdgeInsets.only(top: 10),
+                            child: Row(
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    note.meaning.contains(note.term)
+                                        ? note.meaning
+                                        : '${note.term}　${note.meaning}',
+                                    style: TextStyle(
+                                      color: context.ink.primary,
+                                      height: 1.6,
+                                    ),
+                                  ),
+                                ),
+                                TermBookmark(WordUse(a, note)),
+                              ],
                             ),
                           ),
-                        ),
+                        if (a.notes.isEmpty && line.note.isNotEmpty)
+                          Text(line.note, style: context.meta),
+                      ],
                     ],
                   ],
                 ),

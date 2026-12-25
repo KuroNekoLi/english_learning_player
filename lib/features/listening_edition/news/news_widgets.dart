@@ -184,14 +184,21 @@ class ListenButton extends ConsumerWidget {
 }
 
 class QuoteText extends StatelessWidget {
-  const QuoteText(this.value, {super.key, this.phrase = '', this.size = 23});
+  const QuoteText(
+    this.value, {
+    super.key,
+    this.phrase = '',
+    this.phraseOffset,
+    this.size = 23,
+  });
+  final int? phraseOffset;
   final String value, phrase;
   final double size;
   @override
   Widget build(BuildContext context) {
     final begin = phrase.isEmpty
         ? -1
-        : value.toLowerCase().indexOf(phrase.toLowerCase());
+        : phraseOffset ?? value.toLowerCase().indexOf(phrase.toLowerCase());
     final end = begin + phrase.length;
     final style = context
         .serif(size, height: 1.35)
