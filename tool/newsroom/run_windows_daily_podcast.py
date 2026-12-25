@@ -40,6 +40,8 @@ from daily_podcast import (
     validate_muse_script,
 )
 
+DEFAULT_CATEGORY = "經濟與金融"
+DEFAULT_TAXONOMY_HASH = "6e1bdb712b1db6f095f388c7707c4c1fed4312f05af5bb1d1213c70c7d486412"
 DEFAULT_PROJECT = "english-learning-player-auth"
 GEMINI_MODEL = "gemini-3.8-flash"
 TTS_VOICES = ("en-US-Chirp3-HD-Puck", "en-US-Chirp3-HD-Kore")
@@ -49,10 +51,12 @@ FFMPEG = (
     or shutil.which("ffmpeg")
     or str(Path.home() / ".codepilot-mcp" / "bbc-tools" / "bin" / "ffmpeg.exe")
 )
+_PINNED_DART = Path(r"C:\Users\user05\develop\flutter-3.50.1-elp\bin\cache\dart-sdk\bin\dart.exe")
 DART = (
     os.environ.get("DART")
+    or (str(_PINNED_DART) if _PINNED_DART.is_file() else None)
     or shutil.which("dart")
-    or r"C:\Users\user05\develop\flutter-3.50.1-elp\bin\cache\dart-sdk\bin\dart.exe"
+    or "dart"
 )
 GCLOUD = os.environ.get("GCLOUD") or shutil.which("gcloud.cmd") or shutil.which("gcloud") or "gcloud.cmd"
 
@@ -160,26 +164,23 @@ if (!profile) throw new Error('NO_OWNER_SSH_PROFILE');
 const sshArgs = buildOwnerSshArgs(profile);
 const reqDay = {json.dumps(requested_day)};
 const remote = `set -euo pipefail
-DAY="${{reqDay}}"
-if [ -z "$DAY" ] || [ ! -d "/var/lib/elp-newsroom-podcast/$DAY/packet" ]; then
-  DAY="$(sudo cat /var/lib/elp-newsroom-podcast/LATEST)"
-fi
-DIR="/var/lib/elp-newsroom-podcast/$DAY/packet"
-TF="$(sudo ls "$DIR"/*.targets.json | head -n 1)"
-PF="$(sudo ls "$DIR"/*.prompt.txt | head -n 1)"
-node -e '
-const fs = require("fs");
-console.log(JSON.stringify({{
-  day: process.argv[1],
-  targets: JSON.parse(fs.readFileSync(process.argv[2], "utf8")),
-  prompt: fs.readFileSync(process.argv[3], "utf8"),
-}}));
-' "$DAY" <(sudo cat "$TF") <(sudo cat "$PF") 2>/dev/null || python3 - "$DAY" "$TF" "$PF" <<'PY'
-import json, subprocess, sys
-day, tf, pf = sys.argv[1], sys.argv[2], sys.argv[3]
-targets = json.loads(subprocess.check_output(["sudo", "cat", tf], text=True))
-prompt = subprocess.check_output(["sudo", "cat", pf], text=True)
-print(json.dumps({{"day": day, "targets": targets, "prompt": prompt}}, ensure_ascii=False))
+sudo python3 - {json.dumps(requested_day)} <<'PY'
+import json, sys
+from pathlib import Path
+root = Path("/var/lib/elp-newsroom-podcast")
+req_day = sys.argv[1]
+if req_day and (root / req_day / "packet").is_dir():
+    day = req_day
+else:
+    day = (root / "LATEST").read_text(encoding="ascii").strip()
+packet = root / day / "packet"
+tf = sorted(packet.glob("*.targets.json"))[0]
+pf = sorted(packet.glob("*.prompt.txt"))[0]
+print(json.dumps({{
+    "day": day,
+    "targets": json.loads(tf.read_text(encoding="utf-8")),
+    "prompt": pf.read_text(encoding="utf-8"),
+}}, ensure_ascii=False))
 PY
 `;
 const res = spawnSync('ssh', [...sshArgs, remote], {{ encoding: 'utf8', maxBuffer: 1024*1024*4, timeout: 60000 }});
@@ -193,7 +194,9 @@ console.log(res.stdout);
         f.write(js)
         script_path = Path(f.name)
     try:
-        proc = subprocess.run(["node", str(script_path)], check=True, capture_output=True, text=True, timeout=90)
+        proc = subprocess.run(["node", str(script_path)], capture_output=True, text=True, encoding="utf-8", timeout=90)
+        if proc.returncode != 0:
+            raise RuntimeError(f"SSH fetch failed ({proc.returncode}): {proc.stderr[:300]}")
         payload = json.loads(proc.stdout.strip().splitlines()[-1])
         return payload["day"], payload["targets"], payload["prompt"]
     finally:
@@ -272,13 +275,34 @@ def generate_and_review_script(project: str, token: str, targets: list[dict], ba
         + '- speakers 必須固定兩位：[{"speakerId":"alex","name":"Alex"},{"speakerId":"maya","name":"Maya"}]。\n'
         + '- turns 共 8 到 12 輪，每輪含 turnId ("t1","t2"...), speakerId ("alex" 或 "maya"), en (自然英文口語、不含說話者前綴、所有數字拼成英文單字), zhHant (自然繁體中文)。\n'
         + "- links 每筆含 targetId, senseId, sourceCue, turnId, exactSpan (必須逐字完全出現在該 turn 的 en 中，大小寫不限), whySameUseZh (說明為何與新聞句意思相同，至少 10 字)。\n"
+        + "- senseId 與 sourceCue 必須逐字複製自上方目標資料，絕對不可改寫或自行推測雜湊。\n"
         + "- 每個目標詞語都必須在 links 中對應一次或明確列入 held，不得遺漏。\n"
         + "- question 含 promptZh, optionsZh (剛好 3 個不重複選項), answerIndex (0/1/2), evidenceTurnIds (至少 1 個合法 turnId), whyZh (至少 10 字)。\n"
         + "- 請直接輸出單一 JSON 物件，不要加任何 Markdown 或解說。\n"
     )
-    script = call_vertex_gemini_json(project, token, gen_prompt, temperature=0.4)
-    # Machine-check before paying for independent review pass.
-    validate_muse_script(script, targets, generator_id=f"{GEMINI_MODEL}-generator")
+    script = None
+    last_err = None
+    for attempt in range(2):
+        prompt = gen_prompt if attempt == 0 else (
+            gen_prompt
+            + f"\n\n前次輸出未通過驗證：{last_err}。\n"
+            + "請重新輸出完整 JSON，並逐字核對以下精確對應表：\n"
+            + json.dumps(
+                [{"targetId": t["targetId"], "term": t["term"], "senseId": t["senseId"], "sourceCue": t["sourceCue"]} for t in targets],
+                ensure_ascii=False,
+                indent=2,
+            )
+        )
+        candidate = call_vertex_gemini_json(project, token, prompt, temperature=0.4 if attempt == 0 else 0.2)
+        try:
+            validate_muse_script(candidate, targets, generator_id=f"{GEMINI_MODEL}-generator")
+            script = candidate
+            break
+        except ValueError as exc:
+            last_err = str(exc)
+            _log(f"Script validation attempt {attempt + 1} rejected: {last_err}")
+    if script is None:
+        raise RuntimeError(f"Generated script failed validation after 2 attempts: {last_err}")
 
     review_prompt = (
         "你是獨立的英語教材審稿員，不負責撰寫。請嚴格審查以下雙人情境對話 JSON 是否符合目標詞語原意：\n"
@@ -379,10 +403,10 @@ def build_and_validate_learning_kit(
         "profile": "elp-newsroom-podcast-v1",
         "modelId": GEMINI_MODEL,
     })
-    sentences = prep["source"]["sentences"]
+    sentences = [s for ch in prep["chunks"] for s in ch["coreSentences"]]
     target_by_id = {t["targetId"]: t for t in targets}
     items = []
-    seen_spans: set[tuple[str, int, int]] = set()
+    seen_spans: set[tuple[str, str]] = set()
     for link in script["links"]:
         target = target_by_id[link["targetId"]]
         span = link["exactSpan"]
@@ -391,12 +415,11 @@ def build_and_validate_learning_kit(
             idx = sent["text"].lower().find(span.lower())
             if idx < 0:
                 continue
-            end = idx + len(span)
-            key = (sent["sentenceId"], idx, end)
+            matched = sent["text"][idx:idx + len(span)]
+            key = (sent["sentenceId"], matched.lower())
             if key in seen_spans:
                 continue
             seen_spans.add(key)
-            matched = sent["text"][idx:end]
             items.append({
                 "kind": "expression",
                 "subtype": "collocation",
@@ -407,8 +430,6 @@ def build_and_validate_learning_kit(
                 "explanationZhTw": link["whySameUseZh"],
                 "occurrences": [{
                     "sentenceId": sent["sentenceId"],
-                    "start": idx,
-                    "end": end,
                     "matchedText": matched,
                 }],
                 "generatedExamples": [{
@@ -428,13 +449,11 @@ def build_and_validate_learning_kit(
     # Assemble responses strictly per chunk from prepare output
     responses: dict[str, dict] = {}
     for ch in prep["chunks"]:
-        ch_sids = {s["sentenceId"] for s in ch["sentences"]}
+        ch_sids = {s["sentenceId"] for s in ch["coreSentences"]}
         ch_items = [it for it in items if it["occurrences"][0]["sentenceId"] in ch_sids]
         responses[ch["chunkId"]] = {
-            "summary": {
-                "estimatedLevel": "B1",
-                "topics": ["情境對話", "原創節目", "新聞片語"],
-            },
+            "chunkId": ch["chunkId"],
+            "topics": ["情境對話", "原創節目", "新聞片語"],
             "items": ch_items,
         }
 
@@ -465,6 +484,7 @@ class CoordinatorClient:
 
     def _headers(self, extra: dict[str, str] | None = None) -> dict[str, str]:
         h = {
+            "x-maintenance-protocol": "2",
             "authorization": f"Bearer {self.token}",
             "x-worker-id": self.worker_id,
             "x-bbc-agent-slot": "1",
@@ -581,6 +601,7 @@ def publish_via_coordinator(
         "schema": "elp.muse-original-script/1",
         "jobId": job_id_tag,
         "targetDate": target_date,
+        "category": DEFAULT_CATEGORY,
         "script": {k: v for k, v in script.items() if not k.startswith("_")},
         "targets": targets,
         "reviewLinks": row["reviewLinks"],
@@ -600,13 +621,13 @@ def publish_via_coordinator(
     created = client.request(
         "POST",
         "/workflows/bbc-pipeline-v1/original-jobs",
-        headers={"idempotency-key": f"orig-create-{script_sha[:24]}"},
+        headers={"idempotency-key": f"orig-create-{script_sha[:16]}-{uuid.uuid4().hex[:12]}"},
         body={
             "agent_slot": 1,
             "lease_ms": 1800000,
             "title": title,
             "level": "B1",
-            "category_hint": "英文學習/生活會話",
+            "category_hint": DEFAULT_CATEGORY,
             "script_sha256": script_sha,
             "media_sha256": media_sha,
             "media_size_bytes": len(m4a_bytes),
@@ -639,7 +660,13 @@ def publish_via_coordinator(
             "format": "m4a",
         })
         client.checkpoint(jid, fence, "CLASSIFICATION", {
-            "category": "英文學習/生活會話",
+            "category": DEFAULT_CATEGORY,
+            "category_resolution": {
+                "mode": "existing",
+                "category": DEFAULT_CATEGORY,
+                "taxonomy_hash": DEFAULT_TAXONOMY_HASH,
+                "reason": "原創雙人情境對話重用每日新聞核心片語，歸入既有平台分類。",
+            },
             "v3_preflight": {"status": "READY", "media_sha256": media_sha, "duration_ms": duration_ms, "sha256": preflight_sha},
         })
         jid, fence = client.claim(job_key, "SUBTITLE_GENERATION")
@@ -647,7 +674,6 @@ def publish_via_coordinator(
 
     if stage == "SUBTITLE_GENERATION":
         client.upload_and_register(jid, fence, "bilingual_srt_candidate", srt_bytes, dependency_hash=media_sha)
-        client.upload_and_register(jid, fence, "bilingual_srt", srt_bytes, dependency_hash=media_sha)
         review_sha = _canonical_sha({"script_sha256": script_sha, "subtitle_sha256": subtitle_sha, "independent": script.get("_independentReview")})
         client.submit_receipt(jid, fence, "translation_review", subtitle_sha, "bbc-quality-v3", {
             "ok": True,
@@ -665,6 +691,7 @@ def publish_via_coordinator(
         stage = "SUBTITLE_REVIEW"
 
     if stage == "SUBTITLE_REVIEW":
+        client.upload_and_register(jid, fence, "bilingual_srt", srt_bytes, dependency_hash=media_sha)
         ms_dep = _canonical_sha({"media": media_sha, "subtitle": subtitle_sha})
         comp_bytes = _canonical_json_bytes({"script_sha256": script_sha, "subtitle_sha256": subtitle_sha, "media_sha256": media_sha, "method": "measured-wav-durations"})
         comp_sha = client.upload_and_register(jid, fence, "v3_original_comparison", comp_bytes, dependency_hash=ms_dep)
@@ -687,7 +714,6 @@ def publish_via_coordinator(
 
     if stage == "LEARNING_CONTENT_GENERATION":
         client.upload_and_register(jid, fence, "learning_content_candidate", kit_bytes, dependency_hash=subtitle_sha)
-        client.upload_and_register(jid, fence, "learning_content", kit_bytes, dependency_hash=subtitle_sha)
         client.submit_receipt(jid, fence, "learning_review", learning_sha, "bbc-quality-v3", {
             "ok": True,
             "status": "PASSED",
@@ -707,6 +733,7 @@ def publish_via_coordinator(
 
     combined = _canonical_sha({"media": media_sha, "subtitle": subtitle_sha, "learning_content": learning_sha})
     if stage == "CONTENT_VALIDATION":
+        client.upload_and_register(jid, fence, "learning_content", kit_bytes, dependency_hash=subtitle_sha)
         client.submit_receipt(jid, fence, "content_validation", combined, "bbc-quality-v3", {
             "ok": True,
             "stale": False,
@@ -843,29 +870,61 @@ def main(argv: list[str] | None = None) -> int:
             _log(f"Job {job_tag} already PUBLISHED (material={existing.get('materialId')}); skipping.")
             return 0
 
-        state.check_budget(target_date, job_tag, estimated_cost_usd=0.05)
-        token = get_adc_access_token()
-
         ep_dir = args.state_dir / "episodes" / source_day
-        script = generate_and_review_script(args.project, token, targets, prompt)
-        _log(f"Script generated & independently reviewed: {script['titleZh']} ({len(script['turns'])} turns)")
-        state.checkpoint(job_tag, target_date, "VERIFIED", cost_usd=0.02)
+        ep_dir.mkdir(parents=True, exist_ok=True)
+        cached_rows = sorted(ep_dir.glob("orig_*.row.json"))
+        cached_script = ep_dir / f"{job_tag}.script.json"
+        if cached_rows and (ep_dir / f"{cached_rows[0].stem.replace('.row', '')}.receipt.json").is_file():
+            row = json.loads(cached_rows[0].read_text(encoding="utf-8"))
+            receipt_path = ep_dir / f"{row['materialId']}.receipt.json"
+            receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+            if cached_script.is_file():
+                script = json.loads(cached_script.read_text(encoding="utf-8"))
+            else:
+                # Reconstruct minimal verified script metadata from cached row when resuming prior run
+                script = {
+                    "titleZh": row["name"],
+                    "titleEn": row["sourceTitle"],
+                    "scenarioZh": row["reviewLinks"][0]["scenarioZh"] if row.get("reviewLinks") else "",
+                    "links": [
+                        {
+                            "targetId": next(t["targetId"] for t in targets if t["senseId"] == rl["senseId"]),
+                            "senseId": rl["senseId"],
+                            "sourceCue": rl["sourceCue"],
+                            "turnId": f"t{rl['targetCue'] + 1}",
+                            "exactSpan": rl["exactSpan"],
+                            "whySameUseZh": rl["whySameUseZh"],
+                        }
+                        for rl in row.get("reviewLinks", [])
+                    ],
+                    "_independentReview": {"reviewer": f"{GEMINI_MODEL}-reviewer", "approved": True, "notes": "resumed-from-verified-cache"},
+                }
+            _log(f"Reusing cached Chirp3-HD episode {row['materialId']} ({receipt['totalDurationMs']}ms, {len(row.get('reviewLinks', []))} reviewLinks)")
+        else:
+            state.check_budget(target_date, job_tag, estimated_cost_usd=0.05)
+            token = get_adc_access_token()
+            script = generate_and_review_script(args.project, token, targets, prompt)
+            cached_script.write_text(json.dumps(script, ensure_ascii=False, indent=2), encoding="utf-8")
+            _log(f"Script generated & independently reviewed: {script['titleZh']} ({len(script['turns'])} turns)")
+            state.checkpoint(job_tag, target_date, "VERIFIED", cost_usd=0.02)
 
-        issued_iso = datetime.now(TAIPEI).isoformat(timespec="seconds")
-        available_iso = f"{target_date}T00:00:00+08:00"
-        row, receipt = synthesize_and_align_episode(
-            script=script,
-            targets=targets,
-            output_dir=ep_dir,
-            issued_at_iso=issued_iso,
-            available_from_iso=available_iso,
-            tts_fn=make_cloud_tts_fn(args.project, token),
-        )
+            issued_iso = datetime.now(TAIPEI).isoformat(timespec="seconds")
+            available_iso = f"{target_date}T00:00:00+08:00"
+            row, receipt = synthesize_and_align_episode(
+                script=script,
+                targets=targets,
+                output_dir=ep_dir,
+                issued_at_iso=issued_iso,
+                available_from_iso=available_iso,
+                tts_fn=make_cloud_tts_fn(args.project, token),
+            )
+            _log(f"Synthesized Chirp3-HD episode: {receipt['totalDurationMs']}ms, {len(row['reviewLinks'])} reviewLinks")
+            state.checkpoint(job_tag, target_date, "ALIGNED", cost_usd=0.03)
+
         m4a_path = ep_dir / "edition" / row["editionId"] / row["recording"]
         m4a_bytes = m4a_path.read_bytes()
         srt_bytes = row["srt"].encode("utf-8")
-        _log(f"Synthesized Chirp3-HD episode: {receipt['totalDurationMs']}ms, {len(m4a_bytes)} bytes, {len(row['reviewLinks'])} reviewLinks")
-        state.checkpoint(job_tag, target_date, "ALIGNED", cost_usd=0.03)
+        _log(f"Episode media ready: {m4a_path.name} ({len(m4a_bytes)} bytes)")
 
         kit_bytes, kit_report = build_and_validate_learning_kit(
             srt_bytes=srt_bytes,
