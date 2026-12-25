@@ -696,6 +696,57 @@ class PodcastPipelineState:
         return rec
 
 
+def collect_recent_sense_ids(
+    history_dir: Path,
+    *,
+    current_day: str,
+    days: int = 7,
+) -> set[str]:
+    """Collect senseIds used within [current_day - days, current_day) for dedupe."""
+    if not history_dir.is_dir():
+        return set()
+    try:
+        cur_dt = datetime.strptime(current_day, "%Y-%m-%d").date()
+    except ValueError:
+        return set()
+    start_dt = cur_dt - timedelta(days=max(1, days))
+    found: set[str] = set()
+    day_dir_re = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+
+    def _scan_file(path: Path) -> None:
+        try:
+            doc = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            return
+        for t in (doc.get("targets") or []):
+            sid = t.get("senseId") if isinstance(t, dict) else None
+            if isinstance(sid, str) and sid.strip():
+                found.add(sid.strip())
+
+    for child in sorted(history_dir.iterdir()):
+        if child.is_dir() and day_dir_re.match(child.name):
+            try:
+                d = datetime.strptime(child.name, "%Y-%m-%d").date()
+            except ValueError:
+                continue
+            if start_dt <= d < cur_dt:
+                packet = child / "packet"
+                scan_root = packet if packet.is_dir() else child
+                for tf in scan_root.glob("*.targets.json"):
+                    _scan_file(tf)
+        elif child.is_file() and child.name.endswith(".targets.json"):
+            m = re.match(r"^(\d{4}-\d{2}-\d{2})[-_]", child.name)
+            if m:
+                try:
+                    d = datetime.strptime(m.group(1), "%Y-%m-%d").date()
+                except ValueError:
+                    continue
+                if not (start_dt <= d < cur_dt):
+                    continue
+            _scan_file(child)
+    return found
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--index", type=Path, required=True)
@@ -704,12 +755,23 @@ def main() -> int:
     parser.add_argument("--script", type=Path, help="Optional returned Muse script JSON to validate & synthesize")
     parser.add_argument("--generator-id", default="muse-manual")
     parser.add_argument("--reviewer-id")
+    parser.add_argument("--history-dir", type=Path, help="Optional directory of prior days' targets packets for 7-day dedupe")
+    parser.add_argument("--recent-sense-ids", default="", help="Optional comma-separated senseIds to exclude")
     parser.add_argument("--allow-any-day", action="store_true")
     parser.add_argument("--immediate-debug", action="store_true", help="Set availableFrom to issuedAt for Debug preview testing")
     args = parser.parse_args()
 
+    recent_ids = {s.strip() for s in args.recent_sense_ids.split(",") if s.strip()}
+    if args.history_dir:
+        recent_ids |= collect_recent_sense_ids(args.history_dir, current_day=args.day, days=7)
+
     rows = json.loads(args.index.read_text(encoding="utf-8"))
-    targets, reason = select_daily_targets(rows, day_taipei=args.day, allow_any_day=args.allow_any_day)
+    targets, reason = select_daily_targets(
+        rows,
+        day_taipei=args.day,
+        recent_sense_ids=recent_ids,
+        allow_any_day=args.allow_any_day,
+    )
     if not targets:
         print(json.dumps({"status": "SKIPPED", "reason": reason}, ensure_ascii=False))
         return 0

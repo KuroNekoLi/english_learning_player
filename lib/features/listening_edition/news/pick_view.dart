@@ -92,6 +92,9 @@ extension on Widget {
   );
 }
 
+String revisitSkipKey(VerifiedReencounter item) =>
+    '${item.link.senseId}:${item.hit.article.issue?.materialId ?? item.hit.article.id}:${item.hit.index}';
+
 class PickView extends ConsumerWidget {
   const PickView(
     this.lane,
@@ -117,9 +120,14 @@ class PickView extends ConsumerWidget {
           for (final w in words)
             w.key: {for (final c in w.originalContexts) c.materialId},
       });
-      final verified = matchVerifiedRevisit(seeds, scope);
+      final now = DateTime.now();
+      final verified = matchVerifiedRevisit(seeds, scope, now: now)
+          .where((item) => !journal.isRevisitSkipped(revisitSkipKey(item), now))
+          .toList();
       final verifiedExamples = verified.isEmpty
-          ? matchVerifiedRevisit(seeds, scope, includeExamples: true)
+          ? matchVerifiedRevisit(seeds, scope, now: now, includeExamples: true)
+              .where((item) => !journal.isRevisitSkipped(revisitSkipKey(item), now))
+              .toList()
           : const <VerifiedReencounter>[];
       final pairs = matchReview(seeds, news);
       return _RevisitList(
@@ -436,9 +444,23 @@ class _RevisitList extends ConsumerWidget {
         ? firstPair(articles, targets)
         : null;
     final original = seeds.map((s) => s.original).whereType<Hit>().firstOrNull;
+    final stats = RevisitStats.compute(ref.watch(editionProvider).firstListens);
+    final statsLine = stats.hasData
+        ? [
+            if (stats.newTotal > 0)
+              '新語境無提示 ${stats.newUnassisted}/${stats.newTotal} 次',
+            if (stats.sameTotal > 0)
+              '原句重聽無提示 ${stats.sameUnassisted}/${stats.sameTotal} 次',
+          ].join('　／　')
+        : null;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        if (statsLine != null)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: Text(statsLine, style: context.meta),
+          ),
         if (verified.isNotEmpty) ...[
           _PickHeader('新聞用法，在生活對話裡再聽一次', '先不看字聽 5–12 秒原音，按「沒聽清」可慢放與揭示雙語字幕。'),
           for (final item in verified.take(6))
@@ -473,6 +495,27 @@ class _RevisitList extends ConsumerWidget {
                 style: context.serif(20),
               ),
               subtitle: Text('收藏原句　/　${original.timestamp}'),
+              trailing: TextButton(
+                onPressed: () {
+                  final mid = original.article.issue?.materialId ?? '';
+                  final wpm = original.article.issue?.analysis?.pace?.wpm ?? 0;
+                  if (mid.isNotEmpty) {
+                    ref.read(editionProvider.notifier).recordFirstListen(
+                      FirstListenRecord(
+                        materialId: mid,
+                        wpm: wpm,
+                        correct: true,
+                        assisted: false,
+                        slowed: false,
+                        replayed: false,
+                        contextType: 'revisit_same',
+                        atMs: DateTime.now().millisecondsSinceEpoch,
+                      ),
+                    );
+                  }
+                },
+                child: const Text('原句已聽懂'),
+              ),
               onTap: () => openArticlePlayer(
                 context,
                 ref,
@@ -520,7 +563,6 @@ class _VerifiedEchoState extends ConsumerState<_VerifiedEcho> {
   // 0: blind audio, 1: slowed 0.8x, 2: English revealed, 3: bilingual revealed
   int _stage = 0;
   bool _done = false;
-  bool _skipped = false;
 
   void _stepUnclear() {
     if (_stage == 0) {
@@ -563,7 +605,10 @@ class _VerifiedEchoState extends ConsumerState<_VerifiedEcho> {
 
   @override
   Widget build(BuildContext context) {
-    if (_skipped) return const SizedBox.shrink();
+    final skipKey = revisitSkipKey(widget.item);
+    if (ref.watch(editionProvider).isRevisitSkipped(skipKey, DateTime.now())) {
+      return const SizedBox.shrink();
+    }
     final item = widget.item;
     final link = item.link;
     final hit = item.hit;
@@ -661,7 +706,7 @@ class _VerifiedEchoState extends ConsumerState<_VerifiedEcho> {
             TextButton(
               onPressed: () {
                 ref.stopNews();
-                setState(() => _skipped = true);
+                ref.read(editionProvider.notifier).skipRevisitToday(skipKey);
               },
               child: const Text('今天跳過'),
             ),

@@ -584,3 +584,35 @@ List<VerifiedReencounter> matchVerifiedRevisit(
   });
   return results;
 }
+
+/// Separate factual accuracy metrics for new-context revisits vs same-sentence
+/// replays, kept isolated from general `news` baseline records.
+class RevisitStats {
+  const RevisitStats({
+    required this.newTotal,
+    required this.newUnassisted,
+    required this.sameTotal,
+    required this.sameUnassisted,
+  });
+  final int newTotal, newUnassisted, sameTotal, sameUnassisted;
+  bool get hasData => newTotal > 0 || sameTotal > 0;
+
+  static RevisitStats compute(List<FirstListenRecord> records) {
+    var newTotal = 0, newUnassisted = 0, sameTotal = 0, sameUnassisted = 0;
+    for (final r in records) {
+      if (r.contextType == 'revisit_new') {
+        newTotal++;
+        if (r.correct && !r.assisted && !r.slowed) newUnassisted++;
+      } else if (r.contextType == 'revisit_same') {
+        sameTotal++;
+        if (r.correct && !r.assisted && !r.slowed) sameUnassisted++;
+      }
+    }
+    return RevisitStats(
+      newTotal: newTotal,
+      newUnassisted: newUnassisted,
+      sameTotal: sameTotal,
+      sameUnassisted: sameUnassisted,
+    );
+  }
+}

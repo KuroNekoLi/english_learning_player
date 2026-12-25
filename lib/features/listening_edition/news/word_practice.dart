@@ -44,7 +44,10 @@ class RoundButton extends ConsumerWidget {
         pushNews(
           context,
           ref,
-          WordPractice(round.length == questions.length ? round : questions),
+          WordPractice(
+            round.length == questions.length ? round : questions,
+            revisit: revisit,
+          ),
         );
       },
     );
@@ -52,8 +55,9 @@ class RoundButton extends ConsumerWidget {
 }
 
 class WordPractice extends ConsumerStatefulWidget {
-  const WordPractice(this.questions, {super.key});
+  const WordPractice(this.questions, {super.key, this.revisit = false});
   final List<ListeningQuestion> questions;
+  final bool revisit;
   @override
   ConsumerState<WordPractice> createState() => _RoundState();
 }
@@ -88,7 +92,9 @@ class _RoundState extends ConsumerState<WordPractice> {
     final wpm = current.heard.article.issue?.analysis?.pace?.wpm ?? 0;
     final contextType = current.heard != current.original
         ? 'revisit_new'
-        : (current.heard.article.podcast ? 'revisit_same' : 'news');
+        : (widget.revisit || current.heard.article.podcast
+              ? 'revisit_same'
+              : 'news');
     if (materialId.isNotEmpty) {
       ref
           .read(editionProvider.notifier)

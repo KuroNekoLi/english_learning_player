@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../../core/db/account_database_providers.dart';
+import '../../dictionary/dictionary_dependencies.dart';
 import '../edition_view_model.dart';
 import '../edition_widgets.dart';
 import 'challenge_page.dart';
@@ -141,10 +143,43 @@ class _FrontState extends ConsumerState<FrontView> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) {
+    ref.listen<String>(accountScopeProvider.select((s) => s.storageKey), (
+      prev,
+      next,
+    ) {
+      if (prev != null && prev != next) {
+        ref.stopNews();
+        if (mounted) {
+          setState(() {
+            lane = ListeningLane.edition;
+            selected = null;
+            error = null;
+            limit = 9;
+          });
+        }
+      }
+    });
     final issue = IssueSelection(widget.rows, selected);
     final lead = issue.lead;
     final daily = dailyPicks(issue.practice, issue.day ?? DateTime.now());
     final article = lead?.article;
+    final journal = ref.watch(editionProvider);
+    final allArticles =
+        widget.rows.map((r) => r.article).whereType<Article>().toList();
+    VerifiedReencounter? bannerMatch;
+    if (lead != null && lane == ListeningLane.edition && !issue.archive) {
+      final scope = allArticles.where((a) => a.issue != null && a.playable).toList();
+      final words = ref.watch(savedDictionaryWordsProvider).asData?.value;
+      final seeds = reviewSeeds(scope, journal, {
+        if (words != null)
+          for (final w in words)
+            w.key: {for (final c in w.originalContexts) c.materialId},
+      });
+      final now = DateTime.now();
+      bannerMatch = matchVerifiedRevisit(seeds, scope, now: now)
+          .where((m) => m.fromSavedSeed && !journal.isRevisitSkipped(revisitSkipKey(m), now))
+          .firstOrNull;
+    }
     final unavailable = ref.read(newsProvider.notifier).sharedUnavailable;
     final notice = error ?? (unavailable ? '新聞暫時無法載入，請按更新重試。' : null);
     final pairs =
@@ -176,6 +211,17 @@ class _FrontState extends ConsumerState<FrontView> with WidgetsBindingObserver {
           change: chooseDay,
         ),
         if (lead != null) LaneBar(lane, chooseLane),
+        if (bannerMatch != null)
+          _RevisitBanner(
+            bannerMatch,
+            onListen: () => chooseLane(ListeningLane.revisit),
+            onSkip: () {
+              ref.stopNews();
+              ref
+                  .read(editionProvider.notifier)
+                  .skipRevisitToday(revisitSkipKey(bannerMatch!));
+            },
+          ),
         if (notice != null)
           Padding(
             padding: const EdgeInsets.only(bottom: 14),
@@ -277,6 +323,66 @@ class _FrontState extends ConsumerState<FrontView> with WidgetsBindingObserver {
           ],
         ],
       ],
+    );
+  }
+}
+
+class _RevisitBanner extends StatelessWidget {
+  const _RevisitBanner(
+    this.match, {
+    required this.onListen,
+    required this.onSkip,
+  });
+  final VerifiedReencounter match;
+  final VoidCallback onListen;
+  final VoidCallback onSkip;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      margin: const EdgeInsets.only(bottom: 18),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      decoration: BoxDecoration(
+        color: context.ink.activeSubtitle,
+        border: Border.all(color: Theme.of(context).dividerColor),
+      ),
+      child: Wrap(
+        spacing: 12,
+        runSpacing: 8,
+        alignment: WrapAlignment.spaceBetween,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Overline('隔日情境複習'),
+              const SizedBox(height: 4),
+              Text(
+                match.link.scenarioZh.isNotEmpty
+                    ? '你收藏的說法今天出現在「${match.link.scenarioZh}」'
+                    : '你收藏的說法有新的情境對話可以盲聽',
+                style: context.meta.copyWith(
+                  color: context.ink.textPrimary,
+                  fontSize: 15,
+                ),
+              ),
+            ],
+          ),
+          Wrap(
+            spacing: 6,
+            runSpacing: 4,
+            children: [
+              OutlinedButton.icon(
+                icon: const Icon(Icons.headphones_rounded, size: 17),
+                label: const Text('前往盲聽'),
+                onPressed: onListen,
+              ),
+              TextButton(onPressed: onSkip, child: const Text('今天跳過')),
+            ],
+          ),
+        ],
+      ),
     );
   }
 }

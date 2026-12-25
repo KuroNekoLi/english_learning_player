@@ -19,6 +19,7 @@ import 'term_bookmark.dart';
 import 'news_widgets.dart';
 import 'gap_page.dart';
 import 'listening_guide.dart';
+import 'study_modes.dart';
 
 class ReaderPage extends ConsumerStatefulWidget {
   const ReaderPage(
@@ -306,6 +307,14 @@ class _ReaderState extends ConsumerState<ReaderPage> {
                     controller: scroll,
                     child: Column(
                       children: [
+                        if (a.issue != null && !a.podcast)
+                          Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 14),
+                            child: Align(
+                              alignment: Alignment.centerLeft,
+                              child: StudyModeStrip(a),
+                            ),
+                          ),
                         for (int i = 0; i < keys.length; i++) _cue(i, compact),
                       ],
                     ),

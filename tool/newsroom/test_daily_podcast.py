@@ -196,6 +196,42 @@ class DailyPodcastTests(unittest.TestCase):
         })
         self.assertEqual(extracted, {"ok": True})
 
+    def test_collect_recent_sense_ids_and_dynamic_taxonomy(self):
+        import run_windows_daily_podcast as rwdp
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            # Inside 7-day window (2026-12-20 vs 2026-12-25)
+            recent_dir = root / "2026-12-20" / "packet"
+            recent_dir.mkdir(parents=True)
+            (recent_dir / "j1.targets.json").write_text(
+                json.dumps({"targets": [{"senseId": "recent.111"}]}),
+                encoding="utf-8",
+            )
+            # Outside 7-day window (2026-12-10 vs 2026-12-25)
+            old_dir = root / "2026-12-10" / "packet"
+            old_dir.mkdir(parents=True)
+            (old_dir / "j0.targets.json").write_text(
+                json.dumps({"targets": [{"senseId": "old.222"}]}),
+                encoding="utf-8",
+            )
+            # Same day should not exclude itself
+            same_dir = root / "2026-12-25" / "packet"
+            same_dir.mkdir(parents=True)
+            (same_dir / "j2.targets.json").write_text(
+                json.dumps({"targets": [{"senseId": "same.333"}]}),
+                encoding="utf-8",
+            )
+            found = dp.collect_recent_sense_ids(root, current_day="2026-12-25", days=7)
+            self.assertEqual(found, {"recent.111"})
+
+        cat, th = rwdp.resolve_podcast_category({"category": "科技與人工智慧"})
+        self.assertEqual(cat, "科技與人工智慧")
+        self.assertEqual(th, rwdp.TAXONOMY_CATEGORIES["科技與人工智慧"])
+        fb_cat, fb_th = rwdp.resolve_podcast_category({"category": "不存在的分類"})
+        self.assertEqual(fb_cat, "社會文化與教育")
+        self.assertEqual(fb_th, rwdp.TAXONOMY_CATEGORIES["社會文化與教育"])
+
 
 if __name__ == "__main__":
     unittest.main()

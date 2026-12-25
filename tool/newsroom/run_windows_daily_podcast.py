@@ -40,8 +40,26 @@ from daily_podcast import (
     validate_muse_script,
 )
 
-DEFAULT_CATEGORY = "經濟與金融"
-DEFAULT_TAXONOMY_HASH = "6e1bdb712b1db6f095f388c7707c4c1fed4312f05af5bb1d1213c70c7d486412"
+TAXONOMY_CATEGORIES = {
+    "經濟與金融": "6e1bdb712b1db6f095f388c7707c4c1fed4312f05af5bb1d1213c70c7d486412",
+    "科技與人工智慧": "6e1bdb712b1db6f095f388c7707c4c1fed4312f05af5bb1d1213c70c7d486412",
+    "社會文化與教育": "236bcfb785a4e61108a305bbfcaa29590da3b0bdacb629fa35b2cdc2c2f17174",
+    "政治與公共政策": "236bcfb785a4e61108a305bbfcaa29590da3b0bdacb629fa35b2cdc2c2f17174",
+    "國際局勢與戰爭": "236bcfb785a4e61108a305bbfcaa29590da3b0bdacb629fa35b2cdc2c2f17174",
+    "法律與社會治安": "236bcfb785a4e61108a305bbfcaa29590da3b0bdacb629fa35b2cdc2c2f17174",
+    "娛樂與媒體": "236bcfb785a4e61108a305bbfcaa29590da3b0bdacb629fa35b2cdc2c2f17174",
+    "事故與災害": "236bcfb785a4e61108a305bbfcaa29590da3b0bdacb629fa35b2cdc2c2f17174",
+}
+DEFAULT_CATEGORY = "社會文化與教育"
+
+
+def resolve_podcast_category(script: dict) -> tuple[str, str]:
+    raw = str(script.get("category") or "").strip()
+    if raw in TAXONOMY_CATEGORIES:
+        return raw, TAXONOMY_CATEGORIES[raw]
+    return DEFAULT_CATEGORY, TAXONOMY_CATEGORIES[DEFAULT_CATEGORY]
+
+
 DEFAULT_PROJECT = "english-learning-player-auth"
 GEMINI_MODEL = "gemini-3.8-flash"
 TTS_VOICES = ("en-US-Chirp3-HD-Puck", "en-US-Chirp3-HD-Kore")
@@ -277,6 +295,7 @@ def generate_and_review_script(project: str, token: str, targets: list[dict], ba
         + "- links 每筆含 targetId, senseId, sourceCue, turnId, exactSpan (必須逐字完全出現在該 turn 的 en 中，大小寫不限), whySameUseZh (說明為何與新聞句意思相同，至少 10 字)。\n"
         + "- senseId 與 sourceCue 必須逐字複製自上方目標資料，絕對不可改寫或自行推測雜湊。\n"
         + "- 每個目標詞語都必須在 links 中對應一次或明確列入 held，不得遺漏。\n"
+        + f"- category 必須從以下 8 個既有分類中擇一最符合對話主題者：{', '.join(TAXONOMY_CATEGORIES)}。\n"
         + "- question 含 promptZh, optionsZh (剛好 3 個不重複選項), answerIndex (0/1/2), evidenceTurnIds (至少 1 個合法 turnId), whyZh (至少 10 字)。\n"
         + "- 請直接輸出單一 JSON 物件，不要加任何 Markdown 或解說。\n"
     )
@@ -597,11 +616,12 @@ def publish_via_coordinator(
     kit_bytes: bytes,
     kit_report: dict,
 ) -> dict:
+    category_name, taxonomy_hash = resolve_podcast_category(script)
     script_envelope = {
         "schema": "elp.muse-original-script/1",
         "jobId": job_id_tag,
         "targetDate": target_date,
-        "category": DEFAULT_CATEGORY,
+        "category": category_name,
         "script": {k: v for k, v in script.items() if not k.startswith("_")},
         "targets": targets,
         "reviewLinks": row["reviewLinks"],
@@ -627,7 +647,7 @@ def publish_via_coordinator(
             "lease_ms": 1800000,
             "title": title,
             "level": "B1",
-            "category_hint": DEFAULT_CATEGORY,
+            "category_hint": category_name,
             "script_sha256": script_sha,
             "media_sha256": media_sha,
             "media_size_bytes": len(m4a_bytes),
@@ -660,12 +680,12 @@ def publish_via_coordinator(
             "format": "m4a",
         })
         client.checkpoint(jid, fence, "CLASSIFICATION", {
-            "category": DEFAULT_CATEGORY,
+            "category": category_name,
             "category_resolution": {
                 "mode": "existing",
-                "category": DEFAULT_CATEGORY,
-                "taxonomy_hash": DEFAULT_TAXONOMY_HASH,
-                "reason": "原創雙人情境對話重用每日新聞核心片語，歸入既有平台分類。",
+                "category": category_name,
+                "taxonomy_hash": taxonomy_hash,
+                "reason": f"原創雙人情境對話重用每日新聞核心片語，依內容主題歸入既有分類「{category_name}」。",
             },
             "v3_preflight": {"status": "READY", "media_sha256": media_sha, "duration_ms": duration_ms, "sha256": preflight_sha},
         })

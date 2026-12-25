@@ -87,16 +87,19 @@ class Journal {
     this.temporary = false,
     this.learned = const {},
     this.reviewAfter = const {},
+    this.skippedRevisits = const {},
     this.personalRecommendations = false,
     this.firstListens = const [],
   });
   final Set<String> saved, done, learned;
-  final Map<String, int> progress, reviewAfter;
+  final Map<String, int> progress, reviewAfter, skippedRevisits;
   final bool personalRecommendations;
   final List<FirstListenRecord> firstListens;
   bool due(String key, DateTime now) =>
       !learned.contains(key) ||
       (reviewAfter[key] ?? 9007199254740991) <= now.millisecondsSinceEpoch;
+  bool isRevisitSkipped(String key, DateTime now) =>
+      (skippedRevisits[key] ?? 0) > now.millisecondsSinceEpoch;
   final bool dark, temporary;
   List<Clip> get sentences => [
     for (final key in saved)
@@ -113,6 +116,7 @@ class Journal {
     Set<String>? learned,
     Map<String, int>? progress,
     Map<String, int>? reviewAfter,
+    Map<String, int>? skippedRevisits,
     bool? dark,
     bool? temporary,
     bool? personalRecommendations,
@@ -123,6 +127,7 @@ class Journal {
     learned: learned ?? this.learned,
     progress: progress ?? this.progress,
     reviewAfter: reviewAfter ?? this.reviewAfter,
+    skippedRevisits: skippedRevisits ?? this.skippedRevisits,
     dark: dark ?? this.dark,
     temporary: temporary ?? this.temporary,
     personalRecommendations:
@@ -134,6 +139,7 @@ class Journal {
     'done': done.toList(),
     'progress': progress,
     'reviewAfter': reviewAfter,
+    'skippedRevisits': skippedRevisits,
     'dark': dark,
     'learned': learned.toList(),
     'personalRecommendations': personalRecommendations,
@@ -155,6 +161,13 @@ class EditionViewModel extends Notifier<Journal> {
         for (final entry in (data['firstListens'] as List? ?? const []))
           ?FirstListenRecord.fromJson(entry),
       ];
+      final rawSkipped = data['skippedRevisits'];
+      final skipped = <String, int>{
+        if (rawSkipped is Map)
+          for (final entry in rawSkipped.entries)
+            if (entry.key is String && entry.value is int)
+              entry.key as String: entry.value as int,
+      };
       return Journal(
         saved: keys('saved'),
         done: keys('done'),
@@ -163,6 +176,7 @@ class EditionViewModel extends Notifier<Journal> {
         temporary: repo.temporary,
         learned: keys('learned'),
         reviewAfter: Map<String, int>.from(data['reviewAfter'] ?? {}),
+        skippedRevisits: skipped,
         personalRecommendations: data['personalRecommendations'] == true,
         firstListens: List.unmodifiable(listens),
       );
@@ -182,8 +196,24 @@ class EditionViewModel extends Notifier<Journal> {
     _set(state.copy(firstListens: List.unmodifiable(next)));
   }
 
+  void skipRevisitToday(String key, {DateTime? now}) {
+    final t = now ?? DateTime.now();
+    final nowMs = t.millisecondsSinceEpoch;
+    final midnightMs = DateTime(t.year, t.month, t.day + 1).millisecondsSinceEpoch;
+    final next = <String, int>{
+      for (final entry in state.skippedRevisits.entries)
+        if (entry.value > nowMs) entry.key: entry.value,
+      key: midnightMs,
+    };
+    _set(state.copy(skippedRevisits: next));
+  }
+
   void clearPersonalHistory() => _set(
-    state.copy(personalRecommendations: false, firstListens: const []),
+    state.copy(
+      personalRecommendations: false,
+      firstListens: const [],
+      skippedRevisits: const {},
+    ),
   );
 
   void _set(Journal value) {

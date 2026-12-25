@@ -1,18 +1,20 @@
 # ELP Newsroom 下一步可以做什麼？
 
-2026-12-23 更新（A/B/C/D Debug 體驗版已部署）。下方四節保留原始產品方向。實際進度以本節和 [VPS 操作手冊](../tool/newsroom/VPS-OPERATIONS.md) 為準。
+2026-12-25 更新（A/B/C/D、VPS 排程、每日 Gemini + Chirp3-HD 自動管線、正式站 Hosting 與 Roadmap 收尾工程項皆已上線）。下方四節保留原始產品方向。實際操作與回滾請見 [VPS 操作手冊](../tool/newsroom/VPS-OPERATIONS.md)。
 
 > **目前狀態矩陣（誠實區分）**
 >
 > | 項目 | 狀態 | 說明 |
 > | --- | --- | --- |
-> | A. V1 六項教材分析（`tool/newsroom/analyze.py`、`lexicon_v1.json`、`backfill_analysis.py`） | 已實作 / 本機驗證 / Debug 可用 | 整合進 `pack.py`、`check_issue.py`、`run_vps_worker.py`；33 篇既有 Debug 教材回補 + 1 篇原創 Podcast 皆具完整 `analysis` V1（`missingFieldCounts: {}`），Python 單元測試 40/40 通過 |
-> | B. App 個人化推薦（`news_catalog.dart`、`edition_view_model.dart`、`listening_picks.dart`、`pick_view.dart`、`challenge_page.dart`、`word_practice.dart`、`listening_guide.dart`） | 已實作 / 本機驗證 / Debug 可用 | 沿用 `accountScopeProvider` 帳號隔離 `Journal`；新增 `ComfortBaseline`、`personalRankNews`（預設關閉，可於「怎麼挑選？」開啟與清除紀錄）、`VerifiedReencounter`（嚴格核對來源 `audioSha256`、`subtitleSha256`、cue 範圍、`exactSpan`、`availableFrom`）與合成語音標示 |
-> | C. Daily News → D+1 情境 Podcast（`tool/newsroom/daily_podcast.py`） | 已實作 / 本機驗證 / Debug 可用 | 已以真實新聞片語產出 1 集雙人情境對話 `orig_3f86d0d568bd81d5`（`早班牛奶要換供應商嗎？`，63.2 秒、10 輪，對接 `bbc_PlCKFy9U2BA` cue 52 `"at the end of the day"` 與 `bbc_HVDm03G76s0` cue 60 `"a big bottleneck"`），以 FFmpeg 實測音檔時長重建句界；「溫故知新」採先盲聽 0.8× → 揭曉英文 → 揭曉中文與 `whySameUseZh` → 跳回原新聞 |
-> | D. 三種學法（`lib/features/listening_edition/news/study_modes.dart`、`front_view.dart`） | 已實作 / 本機驗證 / Debug 可用 | 首頁精選區加入 `StudyModeStrip`：30 秒快聽、3 分鐘前後文對照（`ContextContrastPage`）、兩段說法對照（`SpeakerContrastPage`，無可靠標記時自動省略） |
-> | VPS systemd 部署與真實排程驗證 | 尚未完成（待 Owner SSH/核准） | 本機 Windows 環境 `vps_connect` 回傳 `VPS_SSH_WINDOWS_OWNER_SETUP_REQUIRED`，直接 SSH 金鑰驗證失敗，故尚未更新 VPS `elp-newsroom-candidates.service` / timer |
-> | Muse / Gemini API 自動化生成接線 | 尚未完成 | 目前 Coordinator `original_content_request` 尚未接上 D→D+1 片語連結雙人對話範本；本次 Debug 示範集由 `daily_podcast.py` 搭配本機 SAPI（`Microsoft Zira Desktop` + FFmpeg 變調區分說話者）與實測時長合成 |
-> | 正式站（`live` Hosting、`platformCatalog/v1/newsroom/current`、規則、Auth、Cloud Functions） | 未變更（待驗收與核准） | 正式 Hosting 仍為 `0cd074a37d99694e`，`current` 指標仍為 `0025f59dda885b35c9dc17257349c7169c1b12703c2b34076c451019ac0d723e` |
+> | A. V1 六項教材分析（`tool/newsroom/analyze.py`、`lexicon_v1.json`、`backfill_analysis.py`） | 已實作 / 正式與 Debug 100% 覆蓋 | `platform_active`、`platform_archive_2026-12-18`～`22`、`debug_active` 全部通過 SHA-256 回讀驗證，100% 具備 `analysis` V1（`missingFieldCounts: {}`）；`stage_vps_editions.py` / `export_coordinator.py` 已支援補證憑證 `recovery-explicit-v3-verified` |
+> | B. App 個人化推薦（`news_catalog.dart`、`edition_view_model.dart`、`listening_picks.dart`、`pick_view.dart`、`challenge_page.dart`、`word_practice.dart`、`listening_guide.dart`） | 已實作 / 正式站已發布 | 沿用 `accountScopeProvider` 帳號隔離 `Journal`；新增 `ComfortBaseline`、`personalRankNews`（預設關閉，可於「怎麼挑選？」開啟與清除紀錄）、`VerifiedReencounter`、首頁隔日盲聽橫幅、`skippedRevisits` 持久化跳過、`RevisitStats` 分開呈現新語境與原句無提示答對率，以及帳號切換重設 |
+> | C. Daily News → D+1 情境 Podcast（`tool/newsroom/daily_podcast.py`、`run_windows_daily_podcast.py`） | 已實作 / 正式與 Debug 已上架真實集數 | 首集全自動生成 `orig_7b77645ce233bcc7`（`市場壓力下的供應商抉擇`，10 輪雙聲道 85.15s，Chirp3-HD `Puck`/`Kore` + Vertex AI `gemini-3.8-flash` 雙階段生成與獨立審稿，Dart VM 3.14.0 與伺服端原生驗證通過，3 筆 verified `reviewLinks`）；新增 7 日 `recent_sense_ids` 去重與 8 個既有 taxonomy 動態分類 |
+> | D. 三種學法（`lib/features/listening_edition/news/study_modes.dart`、`front_view.dart`、`reader_page.dart`） | 已實作 / 正式站已發布 | 首頁精選區與單篇新聞閱讀器（非 Podcast）皆提供 `StudyModeStrip`：30 秒快聽、3 分鐘前後文對照（`ContextContrastPage`）、兩段說法對照（`SpeakerContrastPage`，無可靠標記時自動省略） |
+> | VPS systemd 部署與真實排程驗證 | 已上線 / `active` | `elp-newsroom-candidates.timer`（每 15 分鐘，`skipped: {}`）與 `elp-newsroom-podcast-prompt.timer`（每日台北時間 `00:20` 出題，含 7 日歷史去重）皆為 `active`；保留舊版目錄供回滾 |
+> | Windows 每日 Gemini + Chirp3-HD 自動排程 | 已註冊 / 首次實跑已驗證 | `ELP-Newsroom-DailyPodcast`（每日台北時間 `00:35`，接續 VPS 出題）已註冊為 `Ready`；首次無人手動觸發的凌晨排程證據將於 `2026-12-26 00:20 / 00:35` 產出 |
+> | 正式站（`live` Hosting、`platformCatalog/v1/newsroom/current`） | 已上線 | 正式 Hosting 已發布至 `https://english-learning-player-auth.web.app`，共用索引含 10 篇活躍教材（含 `bbc_d7pnGV-_RdU` 與 `orig_7b77645ce233bcc7`）與 5 日往期 |
+> | 5 位真實學習者盲測驗證 | 尚未完成（待真人觀察） | 選材時間中位數縮短 25%、放棄率、理解題與隔日無提示辨識屬真人使用指標，不以程式測試替代 |
+> | 跨裝置詞彙收藏同步 | 後續可選演進 | 目前詞彙收藏與「今天跳過」採本機帳號隔離儲存，已確認不會跨帳號混用 |
 
 ## 本次 Debug 體驗版（A/B/C/D）
 

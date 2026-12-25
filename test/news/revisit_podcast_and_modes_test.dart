@@ -1,8 +1,17 @@
+import 'package:english_learning_player/core/db/account_database_providers.dart';
+import 'package:english_learning_player/core/db/account_scope.dart';
+import 'package:english_learning_player/features/dictionary/dictionary_dependencies.dart';
 import 'package:english_learning_player/features/listening_edition/edition_view_model.dart';
+import 'package:english_learning_player/features/listening_edition/news/daily_catalog.dart';
+import 'package:english_learning_player/features/listening_edition/news/front_view.dart';
 import 'package:english_learning_player/features/listening_edition/news/listening_picks.dart';
 import 'package:english_learning_player/features/listening_edition/news/news_catalog.dart';
 import 'package:english_learning_player/features/listening_edition/news/study_modes.dart';
+import 'package:english_learning_player/features/listening_edition/news/word_practice.dart';
+import 'package:english_learning_player/features/listening_edition/news/vocabulary.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 
 Article _news({
   required String materialId,
@@ -169,5 +178,195 @@ void main() {
     final plain = _news(materialId: 'm2', withContrast: false, withSpeakers: false);
     expect(buildContextContrast(plain), isNull);
     expect(buildSpeakerContrast(plain), isEmpty);
+  });
+
+  test('Journal.skipRevisitToday persists and expires after local midnight', () {
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+    final vm = container.read(editionProvider.notifier);
+    final now = DateTime(2026, 12, 25, 14, 30);
+    vm.skipRevisitToday('sense1:orig1:1', now: now);
+
+    final journal = container.read(editionProvider);
+    expect(journal.isRevisitSkipped('sense1:orig1:1', now), isTrue);
+    expect(
+      journal.isRevisitSkipped('sense1:orig1:1', DateTime(2026, 12, 25, 23, 59)),
+      isTrue,
+    );
+    expect(
+      journal.isRevisitSkipped('sense1:orig1:1', DateTime(2026, 12, 26, 0, 0)),
+      isFalse,
+    );
+    expect(journal.json()['skippedRevisits'], isA<Map<String, int>>());
+
+    vm.clearPersonalHistory();
+    expect(container.read(editionProvider).skippedRevisits, isEmpty);
+  });
+
+  test('RevisitStats separates revisit_new and revisit_same unassisted counts', () {
+    final stats = RevisitStats.compute([
+      const FirstListenRecord(
+        materialId: 'news_1',
+        wpm: 140,
+        correct: true,
+        assisted: false,
+        slowed: false,
+        replayed: false,
+        contextType: 'news',
+        atMs: 1,
+      ),
+      const FirstListenRecord(
+        materialId: 'pod_1',
+        wpm: 140,
+        correct: true,
+        assisted: false,
+        slowed: false,
+        replayed: false,
+        contextType: 'revisit_new',
+        atMs: 2,
+      ),
+      const FirstListenRecord(
+        materialId: 'pod_2',
+        wpm: 140,
+        correct: true,
+        assisted: true,
+        slowed: false,
+        replayed: false,
+        contextType: 'revisit_new',
+        atMs: 3,
+      ),
+      const FirstListenRecord(
+        materialId: 'news_1',
+        wpm: 140,
+        correct: true,
+        assisted: false,
+        slowed: false,
+        replayed: false,
+        contextType: 'revisit_same',
+        atMs: 4,
+      ),
+    ]);
+    expect(stats.hasData, isTrue);
+    expect(stats.newTotal, 2);
+    expect(stats.newUnassisted, 1);
+    expect(stats.sameTotal, 1);
+    expect(stats.sameUnassisted, 1);
+  });
+
+  testWidgets('FrontView shows D+1 revisit banner, skips persistently, and resets on account switch', (tester) async {
+    final news = _news(materialId: 'bbc_src1');
+    final pod = _podcast(
+      sourceMaterialId: 'bbc_src1',
+      sourceAudioSha: news.issue!.audioSha256,
+      sourceSubSha: news.issue!.subtitleSha256,
+      availableFrom: '2026-12-24T00:00:00+08:00',
+    );
+    final savedKey = WordUse(news, news.notes.first).key;
+    final scopeNotifier = ValueNotifier(AccountScope('alice'));
+    addTearDown(scopeNotifier.dispose);
+
+    Widget app(AccountScope scope) => ProviderScope(
+      overrides: [
+        accountScopeProvider.overrideWithValue(scope),
+        savedDictionaryWordsProvider.overrideWith((ref) async => const []),
+      ],
+      child: MaterialApp(
+        home: Scaffold(
+          body: SingleChildScrollView(
+            child: FrontView(
+              [
+                DailyEntry(news.issue?.issuedAt, article: news),
+                DailyEntry(pod.issue?.issuedAt, article: pod),
+              ],
+              select: (_) {},
+              signedIn: true,
+            ),
+          ),
+        ),
+      ),
+    );
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          accountScopeProvider.overrideWithValue(AccountScope('alice')),
+          savedDictionaryWordsProvider.overrideWith((ref) async => const []),
+        ],
+        child: Consumer(
+          builder: (context, ref, _) {
+            return MaterialApp(
+              home: Scaffold(
+                body: Column(
+                  children: [
+                    TextButton(
+                      onPressed: () =>
+                          ref.read(editionProvider.notifier).bookmark(savedKey),
+                      child: const Text('bookmark-seed'),
+                    ),
+                    Expanded(
+                      child: SingleChildScrollView(
+                        child: FrontView(
+                          [
+                            DailyEntry(news.issue?.issuedAt, article: news),
+                            DailyEntry(pod.issue?.issuedAt, article: pod),
+                          ],
+                          select: (_) {},
+                          signedIn: true,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          },
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('隔日情境複習'), findsNothing);
+
+    await tester.tap(find.text('bookmark-seed'));
+    await tester.pumpAndSettle();
+    expect(find.text('隔日情境複習'), findsOneWidget);
+
+    await tester.tap(find.text('今天跳過'));
+    await tester.pumpAndSettle();
+    expect(find.text('隔日情境複習'), findsNothing);
+
+    // Account switch rebuild cleanly mounts isolated widget state for bob
+    await tester.pumpWidget(app(AccountScope('bob')));
+    await tester.pumpAndSettle();
+    expect(find.text('隔日情境複習'), findsNothing);
+  });
+
+  testWidgets('WordPractice(revisit: true) records revisit_same for original sentence', (tester) async {
+    final news = _news(materialId: 'bbc_wp1');
+    final use = WordUse(news, news.notes.first);
+    final ListeningQuestion q = (
+      original: use,
+      heard: use,
+      options: [use.term, 'other phrase', 'third phrase'],
+    );
+    late WidgetRef capturedRef;
+    await tester.pumpWidget(
+      ProviderScope(
+        child: MaterialApp(
+          home: Consumer(
+            builder: (context, ref, _) {
+              capturedRef = ref;
+              return WordPractice([q], revisit: true);
+            },
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(use.term));
+    await tester.pumpAndSettle();
+    final records = capturedRef.read(editionProvider).firstListens;
+    expect(records, hasLength(1));
+    expect(records.single.contextType, 'revisit_same');
+    expect(records.single.correct, isTrue);
   });
 }
