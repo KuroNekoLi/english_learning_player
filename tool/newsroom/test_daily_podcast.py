@@ -177,6 +177,25 @@ class DailyPodcastTests(unittest.TestCase):
             self.assertGreater(receipt["totalDurationMs"], 10000)
             self.assertTrue((Path(tmp) / "edition" / row["editionId"] / row["recording"]).is_file())
 
+    def test_cloud_tts_wav_parser_and_original_script_envelope(self):
+        import base64
+        import run_windows_daily_podcast as rwdp
+
+        with tempfile.TemporaryDirectory() as tmp:
+            wav_path = Path(tmp) / "sample.wav"
+            _make_fake_tts("Hello there.", 0, wav_path)
+            raw_wav = wav_path.read_bytes()
+            parsed = rwdp.parse_cloud_tts_wav({"audioContent": base64.b64encode(raw_wav).decode("ascii")})
+            self.assertEqual(parsed, raw_wav)
+            with self.assertRaisesRegex(RuntimeError, "missing audioContent"):
+                rwdp.parse_cloud_tts_wav({})
+            with self.assertRaisesRegex(RuntimeError, "not a valid RIFF/WAVE"):
+                rwdp.parse_cloud_tts_wav({"audioContent": base64.b64encode(b"not-a-wav" * 10).decode("ascii")})
+        extracted = rwdp._extract_gemini_json({
+            "candidates": [{"content": {"parts": [{"text": "```json\n{\"ok\": true}\n```"}]}}]
+        })
+        self.assertEqual(extracted, {"ok": True})
+
 
 if __name__ == "__main__":
     unittest.main()

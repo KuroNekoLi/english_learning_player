@@ -211,6 +211,20 @@ def build_item(item, args, art):
         quiz_cue=(f['cue'] if f else None), quiz_anchor=(f['anchor'] if f else ''),
         lexicon_path=lex_path,
     )
+    if worker and worker.get('reviewLinks'):
+        valid_links = []
+        for rl in worker['reviewLinks']:
+            if not isinstance(rl, dict) or rl.get('verified') is not True:
+                continue
+            tcue = rl.get('targetCue')
+            span = rl.get('exactSpan')
+            if (type(tcue) is int and 0 <= tcue < len(lines) and
+                    isinstance(span, str) and span and span.lower() in lines[tcue].lower() and
+                    re.fullmatch(r'[a-f0-9]{64}', str(rl.get('sourceAudioSha256', ''))) and
+                    re.fullmatch(r'[a-f0-9]{64}', str(rl.get('sourceSubtitleSha256', '')))):
+                valid_links.append(rl)
+        if valid_links:
+            a['reviewLinks'] = valid_links
     if recording:
         a['recording'] = recording
     if reading:

@@ -129,3 +129,126 @@ class CoordinatorExportTests(TestCase):
                 export_package(bad,self.blobs,self.out,"owner-1")
         row = export_package(self.snapshot,self.blobs,self.out,"owner-1")
         self.assertEqual((row["sourceKind"],row["sourceId"],row["sourceUrl"]),("original",key,""))
+
+    def test_recovery_explicit_v3_verified_receipt_binds_native_and_manifest(self):
+        from export_coordinator import bound_native
+        snap = deepcopy(self.snapshot)
+        q = snap["workPackage"]["quality_receipt"]
+        q["payload"] = {
+            "schema_version": 1,
+            "source": "recovery-explicit-v3-verified",
+            "quality_review_status": "PASSED",
+            "quality_gate": {
+                "media_decoded": True,
+                "subtitle_reviewed": True,
+                "learning_reviewed": True,
+                "content_validation": True,
+                "native_validation": True,
+                "local_publication": True,
+            },
+            "evidence": {
+                "media_validation": "media-1",
+                "native_validation": "native-test",
+            },
+            "manifest_hash": "a" * 64,
+        }
+        q["receipt_sha256"] = canonical_sha(q["payload"])
+        payload = bound_native(snap, self.hashes)
+        self.assertEqual(payload["status"], "PASSED")
+
+        bad_manifest = deepcopy(snap)
+        bad_manifest["workPackage"]["publication"]["manifest_hash"] = "b" * 64
+        with self.assertRaisesRegex(ValueError, "stale or incomplete"):
+            bound_native(bad_manifest, self.hashes)
+
+        bad_native = deepcopy(snap)
+        bad_native["nativeReceipt"]["receipt_id"] = "other-native"
+        with self.assertRaisesRegex(ValueError, "native receipt binding"):
+            bound_native(bad_native, self.hashes)
+
+        bad_dep = deepcopy(snap)
+        bad_dep["nativeReceipt"]["dependency_hash"] = "0" * 64
+        with self.assertRaisesRegex(ValueError, "native receipt binding"):
+            bound_native(bad_dep, self.hashes)
+
+    def test_original_script_review_links_pass_through_to_load_batch(self):
+        import json
+        script_obj = {
+            "schema": "elp.muse-original-script/1",
+            "reviewLinks": [
+                {
+                    "sourceMaterialId": "bbc_PlCKFy9U2BA",
+                    "sourceAudioSha256": "1" * 64,
+                    "sourceSubtitleSha256": "2" * 64,
+                    "sourceCue": 4,
+                    "targetCue": 1,
+                    "term": "consumer confidence",
+                    "exactSpan": "consumer confidence",
+                    "senseId": "consumer_confidence.abc123",
+                    "whySameUseZh": "兩者皆指消費者信心。",
+                    "scenarioZh": "咖啡店討論",
+                    "voiceKind": "synthetic",
+                    "verified": True,
+                    "availableFrom": "2026-12-25T00:00:00+08:00",
+                },
+                {
+                    "sourceMaterialId": "bbc_bad",
+                    "sourceAudioSha256": "not-a-sha",
+                    "sourceSubtitleSha256": "2" * 64,
+                    "sourceCue": 0,
+                    "targetCue": 0,
+                    "term": "bad",
+                    "exactSpan": "bad",
+                    "senseId": "bad",
+                    "whySameUseZh": "無效雜湊應該被過濾。",
+                    "scenarioZh": "測試",
+                    "voiceKind": "synthetic",
+                    "verified": True,
+                    "availableFrom": "2026-12-25T00:00:00+08:00",
+                },
+            ],
+        }
+        script_bytes = json.dumps(script_obj, ensure_ascii=False).encode("utf-8")
+        script_sha = digest(script_bytes)
+        (self.blobs / script_sha).write_bytes(script_bytes)
+        key = "orig_" + script_sha[:16]
+        snap = deepcopy(self.snapshot)
+        pkg = snap["workPackage"]
+        job = pkg["job"]
+        job.pop("video_id")
+        pkg["target"]["material_id"] = key
+        job["original_job_key"] = "orig-" + script_sha
+        job["checkpoint"].update(
+            source_type="original",
+            original={
+                "script_sha256": script_sha,
+                "material_id": key,
+                "media_sha256": "e" * 64,
+                "rights": {"script": "original", "voice_license": "licensed"},
+            },
+        )
+        q = pkg["quality_receipt"]
+        q["payload"]["quality_gate"]["media_decoded"] = True
+        q["payload"]["subtitle_review_receipt_id"] = "review"
+        q["receipt_sha256"] = canonical_sha(q["payload"])
+        payload = dict(
+            decision="SEMANTIC_ACCEPTED",
+            script_sha256=script_sha,
+            subtitle_sha256=self.hashes["subtitle"],
+            media_sha256=self.hashes["media"],
+        )
+        snap["scriptReview"] = dict(
+            job_id="job-1",
+            receipt_id="review",
+            stage="SUBTITLE_REVIEW",
+            receipt_type="subtitle_review",
+            payload=payload,
+            receipt_sha256=canonical_sha(payload),
+        )
+        row = export_package(snap, self.blobs, self.out, "owner-1")
+        self.assertEqual(len(row["reviewLinks"]), 1)
+        self.assertEqual(row["reviewLinks"][0]["sourceMaterialId"], "bbc_PlCKFy9U2BA")
+        path = self.out / "batch.json"
+        write(path, {"schema": "elp.newsroom-worker-batch/1", "scope": "local-preview", "sources": [row]})
+        src = load_batch(path, digest(path.read_bytes()))[key]
+        self.assertEqual(len(src["reviewLinks"]), 1)

@@ -53,6 +53,21 @@ def check_scope(row, project, catalog):
     return True
 
 
+def _quality_receipt_id(quality, key, evidence_key, required=True):
+    value = quality.get(key)
+    if isinstance(value, str) and value:
+        return value
+    if quality.get('source') == 'recovery-explicit-v3-verified':
+        evidence = quality.get('evidence')
+        if isinstance(evidence, dict):
+            nested = evidence.get(evidence_key)
+            if isinstance(nested, str) and nested:
+                return nested
+    if required:
+        raise ValueError(f'Missing {key}')
+    return None
+
+
 def capture(db, row, source_blobs):
     kind = row['workflow_id']
     checkpoint = json.loads(row['checkpoint_json'])
@@ -72,9 +87,10 @@ def capture(db, row, source_blobs):
             job['original_job_key'] = row['job_key']
         else:
             raise ValueError('Unrecognized pipeline source')
+        native_id = _quality_receipt_id(quality, 'native_validation_receipt_id', 'native_validation')
         native = db.execute(
             "SELECT * FROM coordinator_quality_receipts WHERE receipt_id=? AND job_id=?",
-            (quality['native_validation_receipt_id'], row['job_id']),
+            (native_id, row['job_id']),
         ).fetchone()
         if native is None:
             raise ValueError('Missing bound native verification')
@@ -121,15 +137,16 @@ def capture(db, row, source_blobs):
             'receipt_sha256': native['receipt_sha256'],
         }
         if 'original_job_key' in job:
+            review_id = _quality_receipt_id(quality, 'subtitle_review_receipt_id', 'subtitle_review')
             review = db.execute(
                 'SELECT * FROM coordinator_quality_receipts WHERE receipt_id=? AND job_id=?',
-                (quality['subtitle_review_receipt_id'], row['job_id'])).fetchone()
+                (review_id, row['job_id'])).fetchone()
             if not review:
                 raise ValueError('Missing original script review')
             snapshot['scriptReview'] = {k:review[k] for k in
                 ('job_id','stage','receipt_id','receipt_type','receipt_sha256')}
             snapshot['scriptReview']['payload'] = json.loads(review['payload_json'])
-        media_id = quality.get("media_validation_receipt_id")
+        media_id = _quality_receipt_id(quality, 'media_validation_receipt_id', 'media_validation', required=False)
         if media_id and "media_sha256" not in snapshot["nativeReceipt"]["payload"]:
             media = db.execute(
                 "SELECT * FROM coordinator_quality_receipts WHERE receipt_id=? AND job_id=?",

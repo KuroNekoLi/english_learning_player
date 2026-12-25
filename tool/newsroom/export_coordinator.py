@@ -62,24 +62,94 @@ def identity(pkg, owner, catalog_scope="private"):
     return material,ref["releaseId"],ident["sourceId"],"authentic",candidate["sourceUrl"],ident["sourceId"]
 
 
+def _quality_receipt_id(quality, key, evidence_key, required=True):
+    value = quality.get(key)
+    if isinstance(value, str) and value:
+        return value
+    if quality.get("source") == "recovery-explicit-v3-verified":
+        evidence = quality.get("evidence")
+        if isinstance(evidence, dict):
+            nested = evidence.get(evidence_key)
+            if isinstance(nested, str) and nested:
+                return nested
+    if required:
+        raise ValueError(f"Missing {key}")
+    return None
+
+
+def _validated_review_links(raw_links):
+    if not isinstance(raw_links, list):
+        return []
+    required_str = (
+        "sourceMaterialId", "term", "exactSpan", "senseId",
+        "whySameUseZh", "scenarioZh", "voiceKind", "availableFrom",
+    )
+    valid = []
+    for item in raw_links:
+        if not isinstance(item, dict) or item.get("verified") is not True:
+            continue
+        if not all(isinstance(item.get(k), str) and item[k].strip() for k in required_str):
+            continue
+        if not SHA256.fullmatch(item.get("sourceAudioSha256", "")):
+            continue
+        if not SHA256.fullmatch(item.get("sourceSubtitleSha256", "")):
+            continue
+        if type(item.get("sourceCue")) is not int or item["sourceCue"] < 0:
+            continue
+        if type(item.get("targetCue")) is not int or item["targetCue"] < 0:
+            continue
+        valid.append({
+            k: item[k] for k in (
+                "sourceMaterialId", "sourceAudioSha256", "sourceSubtitleSha256",
+                "sourceCue", "targetCue", "term", "exactSpan", "senseId",
+                "whySameUseZh", "scenarioZh", "voiceKind", "verified", "availableFrom",
+            )
+        })
+    return valid
+
+
+def _extract_script_review_links(pkg, blobs, sharded=False):
+    job = pkg["job"]
+    if "original_job_key" not in job:
+        return []
+    script_sha = (job.get("checkpoint", {}).get("original") or {}).get("script_sha256", "")
+    if not SHA256.fullmatch(script_sha):
+        return []
+    script_blob = blobs / script_sha[:2] / script_sha if sharded else blobs / script_sha
+    if (script_blob.is_symlink() or not script_blob.is_file() or
+            script_blob.stat().st_size > 256 * 1024 or file_hash(script_blob) != script_sha):
+        return []
+    try:
+        data = json.loads(script_blob.read_text(encoding="utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return []
+    if not isinstance(data, dict):
+        return []
+    return _validated_review_links(data.get("reviewLinks"))
+
+
 def bound_native(snapshot, hashes):
     pkg = snapshot["workPackage"]
     job, publication = pkg["job"], pkg["publication"]
     quality = receipt_payload(pkg["quality_receipt"])
     if "video_id" in job or "original_job_key" in job:
         gate = quality["quality_gate"]
+        is_explicit_recovery = quality.get("source") == "recovery-explicit-v3-verified"
+        has_top_hashes = any(k + "_sha256" in quality for k in hashes)
         if (quality["quality_review_status"]!="PASSED" or
             not all(gate.get(key) is True for key in ("subtitle_reviewed","learning_reviewed",
                                                       "content_validation","native_validation")) or
             quality["manifest_hash"] != publication["manifest_hash"] or
-            any(quality.get(k+"_sha256") != h for k,h in hashes.items())):
+            ((not is_explicit_recovery or has_top_hashes) and
+             any(quality.get(k+"_sha256") != h for k,h in hashes.items()))):
             raise ValueError("Coordinator quality receipt is stale or incomplete")
         if "original_job_key" in job:
             # The source TTS and the distributed M4A may be different encodings.
             # Require a reviewed link from the script to the actual released track.
             review = snapshot["scriptReview"]
             data = receipt_payload(review)
-            if (review["receipt_id"] != quality["subtitle_review_receipt_id"]
+            expected_review_id = _quality_receipt_id(quality, "subtitle_review_receipt_id", "subtitle_review")
+            if (review["receipt_id"] != expected_review_id
                     or review["job_id"] != job["job_id"] or review["stage"] != "SUBTITLE_REVIEW"
                     or review["receipt_type"] != "subtitle_review" or gate.get("media_decoded") is not True
                     or data.get("decision") != "SEMANTIC_ACCEPTED"
@@ -88,7 +158,8 @@ def bound_native(snapshot, hashes):
                     or data.get("subtitle_sha256") != hashes["subtitle"]):
                 raise ValueError("Original script review does not bind the published media")
         native = snapshot["nativeReceipt"]
-        if (native["receipt_id"] != quality["native_validation_receipt_id"] or
+        expected_native_id = _quality_receipt_id(quality, "native_validation_receipt_id", "native_validation")
+        if (native["receipt_id"] != expected_native_id or
             native["job_id"] != job["job_id"] or native["stage"] != "NATIVE_VALIDATION" or
             native["receipt_type"] != "native_validation" or native["dependency_hash"] != canonical_sha(hashes)):
             raise ValueError("Coordinator native receipt binding mismatch")
@@ -99,10 +170,11 @@ def bound_native(snapshot, hashes):
                 and "native_manifest_sha256" not in payload and "report" in payload):
             report = payload["report"]
             receipt = snapshot.get("mediaReceipt") or {}
+            expected_media_id = _quality_receipt_id(quality, "media_validation_receipt_id", "media_validation", required=False)
             if (not isinstance(report, dict) or report.get("sha256") != hashes["learning_content"]
                     or report.get("source", {}).get("originalBytesHash") != hashes["subtitle"]
-                    or not quality.get("media_validation_receipt_id")
-                    or receipt.get("receipt_id") != quality["media_validation_receipt_id"]
+                    or not expected_media_id
+                    or receipt.get("receipt_id") != expected_media_id
                     or receipt.get("job_id") != job["job_id"] or receipt.get("stage") != "DOWNLOAD"
                     or receipt.get("receipt_type") != "media_validation"):
                 raise ValueError("Unbound document or media validation")
@@ -153,8 +225,13 @@ def export_package(snapshot, blobs, out, owner, catalog_scope="private", sharded
         if file_hash(copy) != hashes[key]:
             raise ValueError(f"{key} changed during export")
         slots[key] = dict(path=copy.relative_to(out).as_posix(),sha256=hashes[key],size=copy.stat().st_size)
-    return dict(sourceKind=kind,sourceId=src_id,sourceUrl=url,materialId=material,releaseId=release,
-                publisher=publisher,title=pkg["job"]["title"],artifacts=slots,nativeValidation=native)
+    record = dict(sourceKind=kind,sourceId=src_id,sourceUrl=url,materialId=material,releaseId=release,
+                  publisher=publisher,title=pkg["job"]["title"],artifacts=slots,nativeValidation=native)
+    if kind == "original":
+        review_links = _extract_script_review_links(pkg, blobs, sharded=sharded)
+        if review_links:
+            record["reviewLinks"] = review_links
+    return record
 
 
 def export_list(captures, blobs, output, owner, *, catalog_scope="private", sharded=False):

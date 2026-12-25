@@ -80,9 +80,12 @@ def load_source(root, src, batch_hash):
     native_hash = digest(json.dumps(src["nativeValidation"],sort_keys=True,ensure_ascii=False).encode("utf-8"))
     evidence = dict(batchSha256=batch_hash,materialId=material,releaseId=release,
                     sourceId=source_id,sourceKind=kind,nativeEvidenceSha256=native_hash)
-    return dict(video=source_id if kind=="youtube" else "",kind=kind,meta=meta,release=release,
-                media=files["media"][0],subtitle=files["subtitle"][0],kit=files["learning_content"][0],
-                hashes=hashes,evidence=evidence)
+    result = dict(video=source_id if kind=="youtube" else "",kind=kind,meta=meta,release=release,
+                  media=files["media"][0],subtitle=files["subtitle"][0],kit=files["learning_content"][0],
+                  hashes=hashes,evidence=evidence)
+    if kind == "original" and isinstance(src.get("reviewLinks"), list):
+        result["reviewLinks"] = src["reviewLinks"]
+    return result
 
 
 def load_batch(path, expected_sha):
