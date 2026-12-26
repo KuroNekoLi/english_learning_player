@@ -1,15 +1,30 @@
 {
   "hosting": {
     "public": "build/web",
+    "cleanUrls": true,
     "predeploy": [
       "./tool/build_firebase_web.sh"
     ],
     "ignore": [
       "firebase.json",
-      "**/.*",
-      "**/node_modules/**"
+      "**/node_modules/**",
+      "**/.DS_Store",
+      "**/.git/**"
     ],
     "headers": [
+      {
+        "source": "/.well-known/**",
+        "headers": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "Cache-Control",
+            "value": "public, max-age=300"
+          }
+        ]
+      },
       {
         "source": "/",
         "headers": [
@@ -75,6 +90,27 @@
       }
     ],
     "rewrites": [
+      {
+        "source": "/s/**",
+        "function": {
+          "functionId": "publicOgProxy",
+          "region": "us-central1"
+        }
+      },
+      {
+        "source": "/seo/podcast/**",
+        "function": {
+          "functionId": "publicOgProxy",
+          "region": "us-central1"
+        }
+      },
+      {
+        "source": "/sitemap-originals.xml",
+        "function": {
+          "functionId": "publicOgProxy",
+          "region": "us-central1"
+        }
+      },
       {
         "source": "**",
         "destination": "/index.html"

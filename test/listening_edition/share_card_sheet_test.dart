@@ -61,11 +61,11 @@ void main() {
     );
     expect(
       buildArticleShareUri(orig, challenge: true).toString(),
-      'https://elp.kuroneki.uk/challenge/orig_123?ref=share_challenge',
+      'https://elp.kuroneki.uk/s/challenge/orig_123?ref=share_challenge',
     );
     expect(
       buildArticleShareUri(orig, challenge: false).toString(),
-      'https://elp.kuroneki.uk/podcast/orig_123?ref=share_podcast',
+      'https://elp.kuroneki.uk/s/podcast/orig_123?ref=share_podcast',
     );
 
     final news = _article(
@@ -75,7 +75,7 @@ void main() {
     );
     expect(
       buildArticleShareUri(news, challenge: true).toString(),
-      'https://elp.kuroneki.uk/news/bbc_999?ref=share_news',
+      'https://elp.kuroneki.uk/s/news/bbc_999?ref=share_news',
     );
 
     final caption = buildShareCaption(

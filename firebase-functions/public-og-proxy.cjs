@@ -8,6 +8,12 @@ const {
 } = require('./shared-newsroom.cjs');
 
 const idPattern = /^[A-Za-z0-9_-]{1,128}$/;
+const crawlerPattern =
+  /facebookexternalhit|facebot|line|twitterbot|slackbot|discordbot|telegrambot|whatsapp|linkedinbot|googlebot|bingbot|threads|meta-externalagent|applebot|kakaotalk|pinterest/i;
+
+function isSocialCrawler(userAgent) {
+  return typeof userAgent === 'string' && crawlerPattern.test(userAgent);
+}
 
 function escapeHtml(text) {
   return String(text ?? '')
@@ -174,6 +180,13 @@ function createPublicOgProxy({
   return async (req, res) => {
     const rawPath = (req.path || '/').split('?')[0];
     const parts = rawPath.split('/').filter(Boolean);
+    const ua =
+      (typeof req.get === 'function' ? req.get('user-agent') : null) ||
+      req.headers?.['user-agent'] ||
+      '';
+    const rawUrl = typeof req.originalUrl === 'string' ? req.originalUrl : '';
+    const queryIdx = rawUrl.indexOf('?');
+    const querySuffix = queryIdx >= 0 ? rawUrl.slice(queryIdx) : '';
 
     try {
       if (rawPath === '/sitemap-originals.xml') {
@@ -189,6 +202,40 @@ function createPublicOgProxy({
           .map((u) => `  <url><loc>${escapeHtml(u)}</loc><lastmod>${today}</lastmod></url>`)
           .join('\n')}\n</urlset>`;
         res.status(200).set('Content-Type', 'application/xml; charset=utf-8').set('Cache-Control', 'public, max-age=300').send(xml);
+        return;
+      }
+
+      if (parts.length === 3 && parts[0] === 's' &&
+          (parts[1] === 'podcast' || parts[1] === 'challenge' || parts[1] === 'news') &&
+          idPattern.test(parts[2])) {
+        const kind = parts[1];
+        const materialId = parts[2];
+        if (!isSocialCrawler(ua)) {
+          res.status(302)
+            .set('Cache-Control', 'no-store')
+            .set('Location', `/${kind}/${encodeURIComponent(materialId)}${querySuffix}`)
+            .send('');
+          return;
+        }
+        if (kind === 'podcast' || kind === 'challenge') {
+          const row = await findVerifiedOriginal(materialId);
+          if (row) {
+            res.status(200).set('Content-Type', 'text/html; charset=utf-8').set('Cache-Control', 'public, max-age=180').send(
+              originalSeoHtml({ origin, row, path: `/${kind}/${materialId}`, isSeoPage: false }),
+            );
+            return;
+          }
+        }
+        res.status(200).set('X-Robots-Tag', 'noindex, nofollow').set('Content-Type', 'text/html; charset=utf-8').send(
+          genericOgHtml({
+            origin,
+            path: '/today',
+            title: kind === 'news'
+              ? 'ELP 英文日報 · 登入免費聽今日新聞'
+              : 'ELP 英文日報 · 每天通勤 5 分鐘',
+            description: '免登入試聽 ELP 原創雙語情境 Podcast，登入解鎖每日完整新聞精聽。',
+          }),
+        );
         return;
       }
 
@@ -260,4 +307,5 @@ module.exports = {
   createPublicOgProxy,
   extractBilingualHighlights,
   escapeHtml,
+  isSocialCrawler,
 };

@@ -35,6 +35,15 @@ void main() {
       challenge.canonicalUri().toString(),
       'https://elp.kuroneki.uk/challenge/orig_abc-123?ref=share_challenge',
     );
+    expect(
+      challenge.shareUri().toString(),
+      'https://elp.kuroneki.uk/s/challenge/orig_abc-123?ref=share_challenge',
+    );
+
+    final shared = AppDeepLink.parseRouteName(
+      '/s/challenge/orig_abc-123?ref=share_challenge',
+    );
+    expect(shared, challenge);
 
     final podcast = AppDeepLink.parseRouteName('/podcast/orig_1');
     expect(podcast.kind, AppDeepLinkKind.podcast);

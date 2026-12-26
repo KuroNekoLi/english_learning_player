@@ -27,7 +27,11 @@ final class AppDeepLink {
 
   /// Parses an incoming URL or route URI, falling back safely to [AppDeepLinkKind.today].
   static AppDeepLink parse(Uri uri) {
-    final segments = uri.pathSegments.where((s) => s.isNotEmpty).toList();
+    final rawSegments = uri.pathSegments.where((s) => s.isNotEmpty).toList();
+    final segments =
+        rawSegments.length >= 2 && rawSegments.first.toLowerCase() == 's'
+        ? rawSegments.sublist(1)
+        : rawSegments;
     final refRaw = uri.queryParameters['ref'];
     final refSource =
         refRaw != null && _refPattern.hasMatch(refRaw) ? refRaw : null;
@@ -122,6 +126,18 @@ final class AppDeepLink {
       scheme: 'https',
       host: host,
       pathSegments: segments,
+      queryParameters: refSource == null ? null : {'ref': refSource!},
+    );
+  }
+
+  /// Shareable URL routed through `/s/**` so social crawlers receive dynamic
+  /// OG tags while real browsers redirect cleanly to the SPA route.
+  Uri shareUri({String host = canonicalHost}) {
+    if (!hasMaterialTarget) return canonicalUri(host: host);
+    return Uri(
+      scheme: 'https',
+      host: host,
+      pathSegments: ['s', kind.name, materialId!],
       queryParameters: refSource == null ? null : {'ref': refSource!},
     );
   }

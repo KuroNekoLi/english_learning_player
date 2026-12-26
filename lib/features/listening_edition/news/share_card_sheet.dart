@@ -25,13 +25,13 @@ Uri buildArticleShareUri(Article article, {bool challenge = false}) {
         kind: challenge ? AppDeepLinkKind.challenge : AppDeepLinkKind.podcast,
         materialId: materialId,
         refSource: challenge ? 'share_challenge' : 'share_podcast',
-      ).canonicalUri();
+      ).shareUri();
     }
     return AppDeepLink(
       kind: AppDeepLinkKind.news,
       materialId: materialId,
       refSource: 'share_news',
-    ).canonicalUri();
+    ).shareUri();
   }
   return const AppDeepLink(
     kind: AppDeepLinkKind.today,

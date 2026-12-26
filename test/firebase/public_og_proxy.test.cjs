@@ -122,6 +122,40 @@ test('publicOgProxy serves escaped bilingual SEO page only for verified syntheti
   assert.equal(newsRes.statusCode, 200);
   assert.equal(newsRes.body.includes('SECRET_BBC_HEADLINE'), false);
 
+  const crawlerShare = mockRes();
+  await proxy({
+    path: '/s/challenge/orig_synth_1',
+    headers: { 'user-agent': 'Line/14.0' },
+  }, crawlerShare);
+  assert.equal(crawlerShare.statusCode, 200);
+  assert.match(crawlerShare.body, /Coffee &lt;Deal&gt;/);
+
+  const browserShare = mockRes();
+  await proxy({
+    path: '/s/challenge/orig_synth_1',
+    originalUrl: '/s/challenge/orig_synth_1?ref=share_challenge',
+    headers: { 'user-agent': 'Mozilla/5.0' },
+  }, browserShare);
+  assert.equal(browserShare.statusCode, 302);
+  assert.equal(browserShare.headers.location, '/challenge/orig_synth_1?ref=share_challenge');
+
+  const crawlerNews = mockRes();
+  await proxy({
+    path: '/s/news/bbc_secret_1',
+    headers: { 'user-agent': 'facebookexternalhit/1.1' },
+  }, crawlerNews);
+  assert.equal(crawlerNews.statusCode, 200);
+  assert.equal(crawlerNews.body.includes('SECRET_BBC_HEADLINE'), false);
+
+  const browserNews = mockRes();
+  await proxy({
+    path: '/s/news/bbc_secret_1',
+    originalUrl: '/s/news/bbc_secret_1?ref=share_news',
+    headers: { 'user-agent': 'Mozilla/5.0' },
+  }, browserNews);
+  assert.equal(browserNews.statusCode, 302);
+  assert.equal(browserNews.headers.location, '/news/bbc_secret_1?ref=share_news');
+
   const sitemapRes = mockRes();
   await proxy({ path: '/sitemap-originals.xml' }, sitemapRes);
   assert.equal(sitemapRes.statusCode, 200);
