@@ -8,10 +8,12 @@ import 'news_catalog.dart';
 import 'news_widgets.dart';
 
 final _contrastMarker = RegExp(
-  r'\b(but|however|yet|although|though|while|instead|despite|nevertheless)\b',
+  r'\b(but|however|yet|although|though|instead|despite|nevertheless)\b',
   caseSensitive: false,
 );
-final _speakerPrefix = RegExp(r'^([A-Z][A-Z0-9_ .-]{1,20}|Speaker\s+\d+)\s*:\s*');
+final _speakerPrefix = RegExp(
+  r'^([A-Z][A-Z0-9_ .-]{1,20}|Speaker\s+\d+)\s*:\s*',
+);
 
 class ContextContrast {
   const ContextContrast({
@@ -36,6 +38,12 @@ ContextContrast? buildContextContrast(Article article) {
     final zh = lines[i].chinese.trim();
     if (en.length < 16 || zh.isEmpty) continue;
     if (lines[i - 1].chinese.isEmpty || lines[i + 1].chinese.isEmpty) continue;
+    final complete = RegExp(r'''[.!?][”"')]*$''');
+    if (!complete.hasMatch(lines[i - 1].english.trim()) ||
+        !complete.hasMatch(en) ||
+        !complete.hasMatch(lines[i + 1].english.trim())) {
+      continue;
+    }
     final m = _contrastMarker.firstMatch(en);
     if (m == null) continue;
     return ContextContrast(
@@ -50,10 +58,7 @@ ContextContrast? buildContextContrast(Article article) {
 }
 
 class SpeakerPerspective {
-  const SpeakerPerspective({
-    required this.speaker,
-    required this.cue,
-  });
+  const SpeakerPerspective({required this.speaker, required this.cue});
   final String speaker;
   final int cue;
 }
@@ -78,11 +83,7 @@ List<SpeakerPerspective> buildSpeakerContrast(Article article) {
 }
 
 class StudyModeStrip extends ConsumerWidget {
-  const StudyModeStrip(
-    this.article, {
-    super.key,
-    this.pairedArticle,
-  });
+  const StudyModeStrip(this.article, {super.key, this.pairedArticle});
   final Article article;
   final Article? pairedArticle;
 
@@ -93,7 +94,10 @@ class StudyModeStrip extends ConsumerWidget {
         ? buildSpeakerContrast(article)
         : const <SpeakerPerspective>[];
     final has30s = article.feature != null;
-    if (!has30s && contrast == null && pairedArticle == null && speakers.length < 2) {
+    if (!has30s &&
+        contrast == null &&
+        pairedArticle == null &&
+        speakers.length < 2) {
       return const SizedBox.shrink();
     }
     return Padding(
@@ -103,31 +107,31 @@ class StudyModeStrip extends ConsumerWidget {
         runSpacing: 6,
         crossAxisAlignment: WrapCrossAlignment.center,
         children: [
-          Text('三種學法', style: context.meta),
+          Text('延伸練習', style: context.meta),
           if (has30s)
             OutlinedButton.icon(
               icon: const Icon(Icons.bolt_rounded, size: 17),
-              label: const Text('30 秒聽旨'),
+              label: Text(article.playable ? '聽一句，選意思' : '讀一句，選意思'),
               onPressed: () => pushNews(context, ref, ChallengePage(article)),
             ),
           if (contrast != null)
             OutlinedButton.icon(
               icon: const Icon(Icons.swap_horiz_rounded, size: 17),
-              label: const Text('3 分鐘看轉折'),
+              label: const Text('聽懂轉折'),
               onPressed: () =>
                   pushNews(context, ref, ContextContrastPage(contrast)),
             ),
           if (pairedArticle != null)
             OutlinedButton.icon(
               icon: const Icon(Icons.compare_arrows_rounded, size: 17),
-              label: const Text('通勤雙篇對聽'),
+              label: Text(pairedArticle!.pairLabel),
               onPressed: () =>
                   pushNews(context, ref, ComparePage(pairedArticle!)),
             )
           else if (speakers.length >= 2)
             OutlinedButton.icon(
               icon: const Icon(Icons.record_voice_over_outlined, size: 17),
-              label: const Text('通勤聽立場'),
+              label: const Text('兩人怎麼說'),
               onPressed: () => pushNews(
                 context,
                 ref,
@@ -150,18 +154,30 @@ class ContextContrastPage extends ConsumerStatefulWidget {
 
 class _ContextContrastPageState extends ConsumerState<ContextContrastPage> {
   bool showZh = false;
+  String? picked;
 
   @override
   Widget build(BuildContext context) {
     final c = widget.contrast;
     final a = c.article;
+    final middle = a.story.lines[c.pivotCue].english.toLowerCase();
+    final choices = [
+      c.marker.toLowerCase(),
+      ...[
+        'but',
+        'however',
+        'instead',
+        'although',
+        'yet',
+      ].where((s) => !middle.contains(s)).take(2),
+    ]..sort();
     final items = [
       (label: '轉折前', cue: c.prevCue),
-      (label: '轉折句（${c.marker}）', cue: c.pivotCue),
+      (label: '轉折句', cue: c.pivotCue),
       (label: '轉折後', cue: c.nextCue),
     ];
     return Desk(
-      '3 分鐘看轉折',
+      '聽懂轉折',
       Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -169,22 +185,53 @@ class _ContextContrastPageState extends ConsumerState<ContextContrastPage> {
           const SizedBox(height: 10),
           Text(a.story.title, style: context.serif(26, height: 1.15)),
           const SizedBox(height: 10),
-          Text(
-            '連聽這三句，比較「${c.marker}」前後的觀點或事實變化。',
-            style: context.meta.copyWith(fontSize: 15),
-          ),
+          Text('先依序聽完，找出語氣改變的位置。', style: context.meta.copyWith(fontSize: 15)),
           const Divider(height: 30),
-          for (final entry in items) ...[
-            Overline('${entry.label}　/　${clock(a.starts[entry.cue])}'),
-            Example(
-              (article: a, index: entry.cue),
-              phrase: entry.cue == c.pivotCue ? c.marker : '',
-              showChinese: showZh,
-              onOpen: () =>
-                  openArticlePlayer(context, ref, a, index: entry.cue),
+          for (final (i, entry) in items.indexed) ...[
+            Row(
+              children: [
+                ListenButton((
+                  article: a,
+                  index: entry.cue,
+                ), name: '聽第 ${i + 1} 句'),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Text('${entry.label}　${clock(a.starts[entry.cue])}'),
+                ),
+              ],
             ),
-            const Divider(height: 20),
+            if (picked != null || showZh) ...[
+              const SizedBox(height: 8),
+              QuoteText(
+                a.story.lines[entry.cue].english,
+                phrase: i == 1 ? c.marker : '',
+                size: 20,
+              ),
+              if (showZh)
+                Text(
+                  a.story.lines[entry.cue].chinese,
+                  style: context.meta.copyWith(fontSize: 16),
+                ),
+            ],
+            const Divider(height: 18),
           ],
+          if (picked == null && !showZh) ...[
+            Text('第二句用了哪個轉折詞？', style: context.serif(21)),
+            Wrap(
+              spacing: 8,
+              children: [
+                for (final term in choices)
+                  OutlinedButton(
+                    onPressed: () => setState(() => picked = term),
+                    child: Text(term),
+                  ),
+              ],
+            ),
+          ] else
+            Text(
+              '${picked == c.marker.toLowerCase() ? "聽對了。" : ""}「${c.marker}」帶出不同方向，對照第一句與第二句的意思。',
+              style: context.meta.copyWith(fontSize: 16),
+            ),
           Wrap(
             alignment: WrapAlignment.spaceBetween,
             runSpacing: 8,

@@ -296,7 +296,7 @@ final class _DictionaryWordTextState extends State<DictionaryWordText> {
       controller: _portal,
       overlayChildBuilder: _buildPopup,
       child: MouseRegion(
-        onEnter: _hover,
+        // A stationary pointer must not open a lookup during navigation or auto-scroll.
         onHover: _hover,
         onExit: (_) {
           _cancelHover();

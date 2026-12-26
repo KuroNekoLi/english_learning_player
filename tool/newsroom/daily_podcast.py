@@ -637,6 +637,17 @@ class PodcastPipelineState:
         self.cost_cap_usd = cost_cap_usd
 
     def acquire_lock(self) -> None:
+        if os.name == "posix":
+            # Kernel releases the lock on crash, even after a container is killed.
+            import fcntl
+            handle = self.lock_file.open("a")
+            try:
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except Exception:
+                handle.close()
+                raise
+            self._lock_handle = handle
+            return
         fd = os.open(str(self.lock_file), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
         try:
             os.write(fd, str(os.getpid()).encode("ascii"))
@@ -644,6 +655,9 @@ class PodcastPipelineState:
             os.close(fd)
 
     def release_lock(self) -> None:
+        if os.name == "posix":
+            self._lock_handle.close()
+            return
         self.lock_file.unlink(missing_ok=True)
 
     def load(self) -> dict:

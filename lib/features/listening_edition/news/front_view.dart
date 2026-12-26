@@ -164,11 +164,15 @@ class _FrontState extends ConsumerState<FrontView> with WidgetsBindingObserver {
     final daily = dailyPicks(issue.practice, issue.day ?? DateTime.now());
     final article = lead?.article;
     final journal = ref.watch(editionProvider);
-    final allArticles =
-        widget.rows.map((r) => r.article).whereType<Article>().toList();
+    final allArticles = widget.rows
+        .map((r) => r.article)
+        .whereType<Article>()
+        .toList();
     VerifiedReencounter? bannerMatch;
     if (lead != null && lane == ListeningLane.edition && !issue.archive) {
-      final scope = allArticles.where((a) => a.issue != null && a.playable).toList();
+      final scope = allArticles
+          .where((a) => a.issue != null && a.playable)
+          .toList();
       final words = ref.watch(savedDictionaryWordsProvider).asData?.value;
       final seeds = reviewSeeds(scope, journal, {
         if (words != null)
@@ -177,7 +181,17 @@ class _FrontState extends ConsumerState<FrontView> with WidgetsBindingObserver {
       });
       final now = DateTime.now();
       bannerMatch = matchVerifiedRevisit(seeds, scope, now: now)
-          .where((m) => m.fromSavedSeed && !journal.isRevisitSkipped(revisitSkipKey(m), now))
+          .where(
+            (m) =>
+                m.fromSavedSeed &&
+                !journal.firstListens.any(
+                  (r) =>
+                      r.contextType == 'revisit_new' &&
+                      r.attemptKey ==
+                          '${m.hit.article.issue!.materialId}/${m.hit.article.issue!.subtitleSha256}/${m.hit.index}',
+                ) &&
+                !journal.isRevisitSkipped(revisitSkipKey(m), now),
+          )
           .firstOrNull;
     }
     final unavailable = ref.read(newsProvider.notifier).sharedUnavailable;
@@ -186,16 +200,12 @@ class _FrontState extends ConsumerState<FrontView> with WidgetsBindingObserver {
         (issue.archive
                 ? issue.practice
                 : widget.rows.map((e) => e.article).whereType<Article>())
-            .where((a) => a.paired)
             .toList();
     final compared = pairs
         .where(
           (a) =>
               a.issue?.compare.isNotEmpty == true &&
-              pairs
-                      .where((b) => b.issue?.editionId == a.issue?.editionId)
-                      .length ==
-                  2,
+              pairs.where(a.matchesPair).length == 1,
         )
         .firstOrNull;
     return Column(
@@ -241,10 +251,16 @@ class _FrontState extends ConsumerState<FrontView> with WidgetsBindingObserver {
             hasPodcast: widget.rows.any((e) => e.podcast),
           )
         else ...[
-          if (lead.hasChallenge)
-            _Lead(lead, article == compared)
-          else
-            CatalogLead(lead),
+          if (lead.hasChallenge) _Lead(lead) else CatalogLead(lead),
+          if (article != null && article.moments.isNotEmpty)
+            Align(
+              alignment: Alignment.centerLeft,
+              child: GuideButton(
+                article,
+                onOpen: (h) =>
+                    openArticlePlayer(context, ref, article, index: h.index),
+              ),
+            ),
           if (article != null)
             StudyModeStrip(
               article,
@@ -265,7 +281,7 @@ class _FrontState extends ConsumerState<FrontView> with WidgetsBindingObserver {
                 icon: const Icon(Icons.compare_arrows_rounded),
                 onPressed: () => pushNews(context, ref, ComparePage(compared)),
                 label: Text(
-                  '${compared.playable ? "同題對聽" : "同題對讀"}　${compared.issue!.compare}',
+                  '${compared.playable ? compared.pairLabel : "跨篇對讀"}　${compared.issue!.compare}',
                 ),
               ),
             ),
@@ -388,44 +404,28 @@ class _RevisitBanner extends StatelessWidget {
 }
 
 class _Lead extends ConsumerWidget {
-  const _Lead(this.row, this.hasPair);
+  const _Lead(this.row);
   final DailyEntry row;
   Article get a => row.article!;
-  final bool hasPair;
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final done = ref.watch(
-      editionProvider.select((s) => s.done.contains(a.story.key)),
-    );
+    final index = ref.watch(editionProvider.select((s) => s.start(a.story)));
+    final profile = ListeningProfile.measure(a);
+    void listen() =>
+        openArticlePlayer(context, ref, a, index: a.playable ? index : null);
     return LayoutBuilder(
       builder: (context, box) {
         final stacked = box.maxWidth < 740 || context.largeType;
         final size =
             (a.story.title.length > 54 ? .78 : 1.0) *
             (stacked
-                ? (box.maxWidth * .12).clamp(40.0, 59.0)
-                : (box.maxWidth * .057).clamp(46.0, 73.0));
+                ? (box.maxWidth * .095).clamp(28.0, 40.0)
+                : (box.maxWidth * .049).clamp(42.0, 63.0));
         final art = InkWell(
-          onTap: () => openRecording(context, ref, row),
+          onTap: listen,
           excludeFromSemantics: true,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Cover(
-                a,
-                ratio: a.issue == null ? (stacked ? 1.87 : 1.60) : 16 / 9,
-              ),
-              if (a.issue != null) ...[
-                const SizedBox(height: 8),
-                Text(
-                  '${a.publisher}    /    ${a.playable ? "原音" : "原文"} ${clock(a.starts[a.target])} – ${clock(a.ends[a.target])}',
-                  style: context.meta.copyWith(fontSize: 12),
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ],
-            ],
-          ),
+          child: Cover(a, ratio: stacked ? 2.05 : 1.68),
         );
         final copy = Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -433,11 +433,11 @@ class _Lead extends ConsumerWidget {
             Overline(
               a.issue == null
                   ? '本期焦點　 /　 科技與社會'
-                  : '本期焦點　 /　 ${a.story.category}　 /　 ${a.duration}',
+                  : '${a.publisher}　 /　 ${a.duration}${profile == null ? '' : '　 /　 約 ${profile.wpm} 字／分'}',
             ),
             SizedBox(height: stacked ? 14 : 20),
             InkWell(
-              onTap: () => openRecording(context, ref, row),
+              onTap: listen,
               child: Text(
                 a.story.title,
                 style: context
@@ -457,55 +457,33 @@ class _Lead extends ConsumerWidget {
                 height: 1.55,
               ),
             ),
-            SizedBox(height: stacked ? 20 : 26),
+            SizedBox(height: stacked ? 12 : 20),
             Wrap(
               spacing: 12,
               runSpacing: 6,
               crossAxisAlignment: WrapCrossAlignment.center,
               children: [
                 ActionButton(
-                  done
-                      ? '再挑戰一次'
-                      : a.playable
-                      ? '聽 ${a.seconds} 秒，猜重點'
-                      : '讀一段，猜重點',
+                  !a.playable
+                      ? '閱讀雙語稿'
+                      : index > 0
+                      ? '繼續聽 ${clock(a.starts[index])}'
+                      : '聽完整報導',
                   a.playable
                       ? Icons.play_arrow_rounded
                       : Icons.menu_book_outlined,
-                  () => pushNews(context, ref, ChallengePage(a)),
+                  listen,
                 ),
-                if (a.moments.isNotEmpty)
-                  GuideButton(
-                    a,
-                    onOpen: (hit) => openArticlePlayer(
-                      context,
-                      ref,
-                      hit.article,
-                      index: hit.index,
-                    ),
-                  ),
+                if (profile != null) NewsSample(profile),
                 SaveButton(a.story.key),
               ],
             ),
-            VocabularyLink(a),
-            if (hasPair) ...[
-              const SizedBox(height: 8),
-              TextButton.icon(
-                onPressed: () => pushNews(context, ref, ComparePage(a)),
-                icon: const Icon(Icons.compare_arrows_rounded),
-                label: Text(
-                  a.issue == null
-                      ? '同題對聽　兩則報導怎麼說「失控」？'
-                      : '${a.playable ? "同題對聽" : "同題對讀"}　${a.issue!.compare}',
-                ),
-              ),
-            ],
           ],
         );
         if (stacked) {
           return Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [art, const SizedBox(height: 22), copy],
+            children: [art, const SizedBox(height: 14), copy],
           );
         }
         return Row(

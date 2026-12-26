@@ -25,12 +25,14 @@ class FirstListenRecord {
     required this.replayed,
     required this.contextType,
     required this.atMs,
+    this.attemptKey = '',
   });
   final String materialId;
   final int wpm;
   final bool correct, assisted, slowed, replayed;
   final String contextType; // 'news' | 'revisit_new' | 'revisit_same'
   final int atMs;
+  final String attemptKey;
 
   bool get isValidComfortSample =>
       contextType == 'news' &&
@@ -51,11 +53,16 @@ class FirstListenRecord {
     'r': replayed,
     't': contextType,
     'ts': atMs,
+    if (attemptKey.isNotEmpty) 'id': attemptKey,
   };
 
   static FirstListenRecord? fromJson(Object? raw) {
     if (raw is! Map) return null;
-    final m = raw['m'], w = raw['w'], c = raw['c'], t = raw['t'], ts = raw['ts'];
+    final m = raw['m'],
+        w = raw['w'],
+        c = raw['c'],
+        t = raw['t'],
+        ts = raw['ts'];
     if (m is! String ||
         m.isEmpty ||
         w is! int ||
@@ -74,6 +81,7 @@ class FirstListenRecord {
       replayed: raw['r'] == true,
       contextType: t,
       atMs: ts,
+      attemptKey: raw['id'] is String ? raw['id'] : '',
     );
   }
 }
@@ -90,11 +98,13 @@ class Journal {
     this.skippedRevisits = const {},
     this.personalRecommendations = false,
     this.firstListens = const [],
+    this.heardQuestions = const {},
   });
   final Set<String> saved, done, learned;
   final Map<String, int> progress, reviewAfter, skippedRevisits;
   final bool personalRecommendations;
   final List<FirstListenRecord> firstListens;
+  final Set<String> heardQuestions;
   bool due(String key, DateTime now) =>
       !learned.contains(key) ||
       (reviewAfter[key] ?? 9007199254740991) <= now.millisecondsSinceEpoch;
@@ -121,6 +131,7 @@ class Journal {
     bool? temporary,
     bool? personalRecommendations,
     List<FirstListenRecord>? firstListens,
+    Set<String>? heardQuestions,
   }) => Journal(
     saved: saved ?? this.saved,
     done: done ?? this.done,
@@ -133,6 +144,7 @@ class Journal {
     personalRecommendations:
         personalRecommendations ?? this.personalRecommendations,
     firstListens: firstListens ?? this.firstListens,
+    heardQuestions: heardQuestions ?? this.heardQuestions,
   );
   Map<String, dynamic> json() => {
     'saved': saved.toList(),
@@ -143,6 +155,7 @@ class Journal {
     'dark': dark,
     'learned': learned.toList(),
     'personalRecommendations': personalRecommendations,
+    'heardQuestions': heardQuestions.toList(),
     'firstListens': firstListens.map((r) => r.toJson()).toList(),
   };
 }
@@ -178,7 +191,11 @@ class EditionViewModel extends Notifier<Journal> {
         reviewAfter: Map<String, int>.from(data['reviewAfter'] ?? {}),
         skippedRevisits: skipped,
         personalRecommendations: data['personalRecommendations'] == true,
-        firstListens: List.unmodifiable(listens),
+        heardQuestions: keys('heardQuestions'),
+        // Legacy self-ratings have no evidence that the clip was played.
+        firstListens: List.unmodifiable(
+          listens.where((r) => r.attemptKey.isNotEmpty),
+        ),
       );
     } catch (_) {
       return const Journal(temporary: true);
@@ -188,7 +205,22 @@ class EditionViewModel extends Notifier<Journal> {
   void setPersonalRecommendations(bool enabled) =>
       _set(state.copy(personalRecommendations: enabled));
 
+  // A completed listen survives navigation, even if the learner left before answering.
+  bool previouslyHeard(String key) {
+    if (state.heardQuestions.contains(key)) return true;
+    _set(state.copy(heardQuestions: {key, ...state.heardQuestions.take(499)}));
+    return false;
+  }
+
   void recordFirstListen(FirstListenRecord record) {
+    if (record.attemptKey.isEmpty ||
+        state.firstListens.any(
+          (r) =>
+              r.attemptKey == record.attemptKey &&
+              r.contextType == record.contextType,
+        )) {
+      return;
+    }
     final next = [
       record,
       ...state.firstListens,
@@ -199,7 +231,11 @@ class EditionViewModel extends Notifier<Journal> {
   void skipRevisitToday(String key, {DateTime? now}) {
     final t = now ?? DateTime.now();
     final nowMs = t.millisecondsSinceEpoch;
-    final midnightMs = DateTime(t.year, t.month, t.day + 1).millisecondsSinceEpoch;
+    final midnightMs = DateTime(
+      t.year,
+      t.month,
+      t.day + 1,
+    ).millisecondsSinceEpoch;
     final next = <String, int>{
       for (final entry in state.skippedRevisits.entries)
         if (entry.value > nowMs) entry.key: entry.value,
@@ -212,6 +248,7 @@ class EditionViewModel extends Notifier<Journal> {
     state.copy(
       personalRecommendations: false,
       firstListens: const [],
+      heardQuestions: const {},
       skippedRevisits: const {},
     ),
   );

@@ -3,7 +3,12 @@ import 'package:english_learning_player/features/listening_edition/news/listenin
 import 'package:english_learning_player/features/listening_edition/news/news_catalog.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-String _srtWithWords(int cueCount, int wordsPerCue, int cueMs, {bool withPivot = false}) {
+String _srtWithWords(
+  int cueCount,
+  int wordsPerCue,
+  int cueMs, {
+  bool withPivot = false,
+}) {
   String fmt(int ms) {
     final h = (ms ~/ 3600000).toString().padLeft(2, '0');
     final m = ((ms % 3600000) ~/ 60000).toString().padLeft(2, '0');
@@ -51,13 +56,18 @@ Article _makeArticle({
     'sound': true,
     'srt': _srtWithWords(cueCount, 12, cueMs),
     'notes': <String, dynamic>{},
-    'analysis': overrideAnalysis ??
+    'analysis':
+        overrideAnalysis ??
         {
           'version': 1,
           'analyzer': 'elp-1',
           'voice': 'authentic',
           'pace': {'words': 60, 'spanMs': 30000, 'wpm': wpm, 'coverage': 0.95},
-          'sentences': {'count': assessed, 'meanWords': meanWords, 'tokenRule': 'en-v1'},
+          'sentences': {
+            'count': assessed,
+            'meanWords': meanWords,
+            'tokenRule': 'en-v1',
+          },
           'vocabulary': {
             'lexicon': 'elp-core-v1',
             'total': 50,
@@ -69,8 +79,17 @@ Article _makeArticle({
               'unknown': 3,
             },
           },
-          'syntax': {'method': 'clause-proxy-v1', 'multiClause': multiClause, 'assessed': assessed},
-          'preview': {'firstCue': 1, 'lastCue': 1, 'startMs': 6000, 'endMs': 12000},
+          'syntax': {
+            'method': 'clause-proxy-v1',
+            'multiClause': multiClause,
+            'assessed': assessed,
+          },
+          'preview': {
+            'firstCue': 1,
+            'lastCue': 1,
+            'startMs': 6000,
+            'endMs': 12000,
+          },
           'context': {
             'topics': ['利率'],
             'prerequisites': [
@@ -97,6 +116,27 @@ List<FirstListenRecord> _historyForWpm(int wpm) => [
 ];
 
 void main() {
+  test(
+    '120, 170 and 210 WPM listeners get different pools for identical words',
+    () {
+      final pool = [
+        for (final w in [112, 135, 158, 183, 196])
+          _makeArticle(id: w, materialId: 'm$w', wpm: w),
+      ];
+      PersonalRanking rank(int w) => personalRankNews(
+        pool,
+        Journal(personalRecommendations: true, firstListens: _historyForWpm(w)),
+      );
+      expect(rank(120).easy.single.profile.wpm, 112);
+      expect(rank(170).easy.first.profile.wpm, 158);
+      expect(rank(210).easy.first.profile.wpm, 196);
+      expect(rank(120).stretch.every((r) => r.profile.wpm <= 162), isTrue);
+      expect(rank(210).stretch, isEmpty);
+      expect(rank(90).allFasterThanComfort, isTrue);
+      expect(rank(90).easy.single.profile.wpm, 112);
+    },
+  );
+
   test('ArticleAnalysis parses V1 cleanly and ignores unknown versions or bad buckets', () {
     final valid = _makeArticle(id: 1, materialId: 'm1', wpm: 140);
     expect(valid.issue!.analysis?.pace?.wpm, 140);
@@ -136,14 +176,41 @@ void main() {
 
   test('personalRankNews differs across Account A/B, off, cold-start, and flags all-faster batches', () {
     final pool = [
-      _makeArticle(id: 10, materialId: 'slow', wpm: 118, meanWords: 9, multiClause: 1),
-      _makeArticle(id: 11, materialId: 'mid', wpm: 142, meanWords: 12, multiClause: 2),
-      _makeArticle(id: 12, materialId: 'stretch_a', wpm: 158, meanWords: 13, multiClause: 3),
-      _makeArticle(id: 13, materialId: 'fast', wpm: 208, meanWords: 19, multiClause: 7),
+      _makeArticle(
+        id: 10,
+        materialId: 'slow',
+        wpm: 118,
+        meanWords: 9,
+        multiClause: 1,
+      ),
+      _makeArticle(
+        id: 11,
+        materialId: 'mid',
+        wpm: 142,
+        meanWords: 12,
+        multiClause: 2,
+      ),
+      _makeArticle(
+        id: 12,
+        materialId: 'stretch_a',
+        wpm: 158,
+        meanWords: 13,
+        multiClause: 3,
+      ),
+      _makeArticle(
+        id: 13,
+        materialId: 'fast',
+        wpm: 208,
+        meanWords: 19,
+        multiClause: 7,
+      ),
     ];
 
     // Cold-start / disabled
-    final off = personalRankNews(pool, const Journal(personalRecommendations: false));
+    final off = personalRankNews(
+      pool,
+      const Journal(personalRecommendations: false),
+    );
     expect(off.personalized, isFalse);
 
     final cold = personalRankNews(
@@ -185,9 +252,13 @@ void main() {
     expect(acctA.personalized, isTrue);
     expect(acctA.allFasterThanComfort, isFalse);
     expect(acctA.stretch.first.profile.article.issue!.materialId, 'stretch_a');
-    expect(acctA.easy.map((r) => r.profile.article.id).toSet().intersection(
-          acctA.stretch.map((r) => r.profile.article.id).toSet(),
-        ), isEmpty);
+    expect(
+      acctA.easy
+          .map((r) => r.profile.article.id)
+          .toSet()
+          .intersection(acctA.stretch.map((r) => r.profile.article.id).toSet()),
+      isEmpty,
+    );
 
     // Account B: comfort ~105 WPM -> all articles in pool are faster than comfort
     final acctB = personalRankNews(

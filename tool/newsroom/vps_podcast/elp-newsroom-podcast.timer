@@ -1,0 +1,10 @@
+[Unit]
+Description=Publish yesterday's Newsroom vocabulary as a dialogue at 00:35 Taipei
+
+[Timer]
+OnCalendar=*-*-* 00:35:00 Asia/Taipei
+Persistent=true
+AccuracySec=30s
+
+[Install]
+WantedBy=timers.target

@@ -270,10 +270,7 @@ class ContextPrerequisite {
 }
 
 class ContextAnalysis {
-  const ContextAnalysis({
-    required this.topics,
-    required this.prerequisites,
-  });
+  const ContextAnalysis({required this.topics, required this.prerequisites});
   final List<String> topics;
   final List<ContextPrerequisite> prerequisites;
 
@@ -468,19 +465,23 @@ class IssueInfo {
       original = m['sourceTitle'],
       cover = m['cover'],
       cloudCover = m['cloudCover'] as String?,
+      eventId = m['eventId'] is String ? (m['eventId'] as String).trim() : '',
       pair = m['pair'] ?? '',
       compare = m['compare'] ?? '',
       intro = m['intro'] ?? '',
       queries = List<String>.from(m['queries'] ?? const []),
       topics = List<String>.from(m['guide']?['topics'] ?? const []),
       moments = List<int>.from(m['guide']?['cues'] ?? const []),
+      backgroundCue = m['guide']?['backgroundCue'] is int
+          ? m['guide']['backgroundCue'] as int
+          : null,
       quote = m['guide']?['quote'] as int?,
       analysis = ArticleAnalysis.parse(m['analysis']),
       reviewLinks = ReviewLink.parseList(m['reviewLinks']);
   final List<String> topics;
   final List<int> moments;
-  final int? quote;
-  final String kind, publisher, original, cover, pair, compare, intro;
+  final int? quote, backgroundCue;
+  final String kind, publisher, original, cover, pair, compare, intro, eventId;
   final List<String> queries;
   final String? cloudCover;
   final DateTime? issuedAt;
@@ -529,7 +530,55 @@ class Article {
   final IssueInfo? issue;
   final bool importedPodcast;
   bool get podcast => importedPodcast || issue?.kind == 'podcast' || id == 106;
-  bool get paired => issue?.pair.isNotEmpty ?? (id == 100 || id == 101);
+  bool get paired => issue == null
+      ? id == 100 || id == 101
+      : issue!.pair.isNotEmpty &&
+            feature != null &&
+            (issue!.eventId.isNotEmpty || _teaches(pairTerm));
+
+  String get pairTerm =>
+      issue?.compare.replaceFirst('兩則報導中的 ', '').trim().toLowerCase() ?? '';
+
+  bool matchesPair(Article b) {
+    if (b.id == id || !paired) return false;
+    final left = issue, right = b.issue;
+    if (left == null) return right == null && b.paired;
+    if (right == null ||
+        right.editionId != left.editionId ||
+        right.eventId != left.eventId ||
+        right.pair.isEmpty ||
+        b.feature == null ||
+        !((left.pair.startsWith('A') && right.pair.startsWith('B')) ||
+            (left.pair.startsWith('B') && right.pair.startsWith('A')))) {
+      return false;
+    }
+    if (left.eventId.isNotEmpty) {
+      return left.intro.isNotEmpty &&
+          left.compare.isNotEmpty &&
+          left.compare == right.compare &&
+          left.intro == right.intro;
+    }
+    // Older editions carry the heading on side A only.
+    return (right.compare.isEmpty || pairTerm == b.pairTerm) &&
+        b._teaches(pairTerm);
+  }
+
+  bool _teaches(String key) {
+    return key.length >= 7 &&
+        !RegExp(
+          r'^(and then|but then|right now|and they|and this|and that|you know|they are|with the|this is|that the|for the|in the|and the|there is|there are)$',
+        ).hasMatch(key) &&
+        story.lines[target].english.toLowerCase().contains(key) &&
+        notes.any(
+          (n) =>
+              n.index == target &&
+              n.term.toLowerCase() == key &&
+              !n.meaning.startsWith('原句與另一段都有'),
+        );
+  }
+
+  String get pairLabel =>
+      issue != null && issue!.eventId.isEmpty ? '同詞對聽' : '同題對聽';
   String get publisher => issue?.publisher ?? '';
 
   int get id => story.id;

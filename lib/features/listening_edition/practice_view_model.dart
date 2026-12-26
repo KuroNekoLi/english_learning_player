@@ -34,6 +34,9 @@ class Practice {
     this.repeat = false,
     this.speed = 1,
     this.error = false,
+    this.heard = false,
+    this.replayed = false,
+    this.modifiedSpeed = false,
     this.wrong = const {},
     this.solved = false,
     this.understood = 0,
@@ -44,6 +47,9 @@ class Practice {
   final Reveal reveal;
   final bool continuous, review, repeat, error, solved;
   final double speed;
+  final bool heard, replayed, modifiedSpeed;
+  bool completed(String clipKey) =>
+      queue.isNotEmpty && current.key == clipKey && heard && !error;
   final Set<int> wrong;
   Clip get current => queue[at];
   Story get story => current.story;
@@ -57,6 +63,9 @@ class Practice {
     bool? continuous,
     bool? repeat,
     bool? error,
+    bool? heard,
+    bool? replayed,
+    bool? modifiedSpeed,
     double? speed,
     Set<int>? wrong,
     bool? solved,
@@ -70,6 +79,9 @@ class Practice {
     review: review,
     repeat: repeat ?? this.repeat,
     error: error ?? this.error,
+    heard: heard ?? this.heard,
+    replayed: replayed ?? this.replayed,
+    modifiedSpeed: modifiedSpeed ?? this.modifiedSpeed,
     speed: speed ?? this.speed,
     wrong: wrong ?? this.wrong,
     solved: solved ?? this.solved,
@@ -85,6 +97,8 @@ class PracticeViewModel extends Notifier<Practice> {
   String? _active;
   bool _advance = false;
   bool _atEnd = false;
+  (int, int)? _range;
+  bool _stoppingRange = false;
   EditionViewModel get _journal => ref.read(editionProvider.notifier);
   @override
   Practice build() {
@@ -109,12 +123,24 @@ class PracticeViewModel extends Notifier<Practice> {
       _advance = false;
       state = state.copy(error: true);
     }
+    final range = _range;
+    if (range != null &&
+        _advance &&
+        !_stoppingRange &&
+        snapshot.positionMs >= range.$2) {
+      _advance = false;
+      _stoppingRange = true;
+      _atEnd = true;
+      unawaited(_guard(_engine.pause));
+      return;
+    }
     // A seek or play may repeat the terminal snapshot before the next ready event.
     final ended = snapshot.processingState == AudioProcessingState.completed;
     final justEnded = ended && !_atEnd;
     _atEnd = ended;
     if (!justEnded || !_advance) return;
     _advance = false;
+    state = state.copy(heard: true);
     if (state.repeat) {
       replay();
     } else if (state.continuous &&
@@ -133,30 +159,51 @@ class PracticeViewModel extends Notifier<Practice> {
     go(index ?? ref.read(editionProvider).start(story));
   }
 
-  void review(List<Clip> clips) {
+  void review(List<Clip> clips, {double? onceAt, bool continuous = false}) {
     if (clips.isEmpty) return;
     state = Practice(
       queue: List.unmodifiable(clips),
       review: true,
+      continuous: continuous,
       speed: state.speed,
+      modifiedSpeed: (onceAt ?? state.speed) != 1,
     );
-    go(0);
+    go(0, onceAt: onceAt);
   }
 
-  void go(int at) {
+  void go(int at, {double? onceAt}) {
     if (at < 0 || at >= state.queue.length) return;
     state = state.copy(
       at: at,
+      heard: false,
+      replayed: false,
+      modifiedSpeed: (onceAt ?? state.speed) != 1,
       exercise: Exercise.listen,
       reveal: state.continuous ? Reveal.bilingual : Reveal.blind,
       wrong: {},
       solved: false,
     );
     if (!state.review) _journal.checkpoint(state.current);
-    unawaited(_load());
+    unawaited(_load(onceAt: onceAt));
   }
 
-  Future<void> _load() async {
+  void preview(
+    Clip clip,
+    int startMs,
+    int endMs,
+    Future<Uri> Function() source,
+  ) {
+    state = Practice(queue: [clip], review: true, speed: state.speed);
+    unawaited(_load(window: (startMs, endMs), source: source, onceAt: 1));
+  }
+
+  Future<void> _load({
+    double? onceAt,
+    (int, int)? window,
+    Future<Uri> Function()? source,
+  }) async {
+    _range = window;
+    _stoppingRange = false;
     final generation = ++_generation;
     _advance = false;
     final clip = state.audio;
@@ -172,7 +219,9 @@ class PracticeViewModel extends Notifier<Practice> {
       }
       final cloudId = clip.story.cloudMaterialId;
       Uri uri;
-      if (cloudId == null) {
+      if (source != null) {
+        uri = await source();
+      } else if (cloudId == null) {
         uri = clip.uri;
       } else {
         final client = ref.read(sharedNewsroomClientProvider);
@@ -186,7 +235,11 @@ class PracticeViewModel extends Notifier<Practice> {
       if (!ref.mounted || generation != _generation) return;
       await _engine.load(MediaSource(materialId: id, uri: uri));
       if (generation != _generation) return;
-      await _engine.setSpeed(state.speed);
+      if (window != null) {
+        await _engine.seekTo(Duration(milliseconds: window.$1));
+        if (generation != _generation) return;
+      }
+      await _engine.setSpeed(onceAt ?? state.speed);
       if (generation != _generation) return;
       _advance = true;
       await _engine.play();
@@ -206,6 +259,7 @@ class PracticeViewModel extends Notifier<Practice> {
   }
 
   void replay() {
+    state = state.copy(replayed: true);
     if (state.error) {
       unawaited(_load());
       return;
@@ -214,7 +268,8 @@ class PracticeViewModel extends Notifier<Practice> {
     _advance = false;
     unawaited(
       _guard(() async {
-        await _engine.seekTo(Duration.zero);
+        _stoppingRange = false;
+        await _engine.seekTo(Duration(milliseconds: _range?.$1 ?? 0));
         if (generation != _generation) return;
         _advance = true;
         await _engine.play();
@@ -223,7 +278,8 @@ class PracticeViewModel extends Notifier<Practice> {
   }
 
   void toggle() {
-    if (state.error ||
+    if (_stoppingRange ||
+        state.error ||
         _engine.snapshot.processingState == AudioProcessingState.completed) {
       replay();
       return;
@@ -261,7 +317,7 @@ class PracticeViewModel extends Notifier<Practice> {
       0.65 => 1.2,
       _ => 1.0,
     };
-    state = state.copy(speed: next);
+    state = state.copy(speed: next, modifiedSpeed: true);
     unawaited(_guard(() => _engine.setSpeed(next)));
   }
 
@@ -340,6 +396,7 @@ class PracticeViewModel extends Notifier<Practice> {
     final ownsSource =
         _active != null && _engine.snapshot.materialId == _active;
     _generation++;
+    _range = null;
     _active = null;
     _advance = false;
     if (ownsSource) unawaited(_guard(_engine.unload));

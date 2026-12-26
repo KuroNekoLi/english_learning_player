@@ -1,5 +1,11 @@
 # ELP Newsroom 下一步可以做什麼？
 
+> **2026-12-26 · Podcast 已遷移至 VPS**　每日 00:20 選題，00:35 生成、驗證、發布並核對索引。Windows 僅限試跑。下方舊版 Windows 排程紀錄已失效，請依 [VPS 操作手冊](../tool/newsroom/VPS-OPERATIONS.md) 執行。
+
+
+> **2026-12-26 · Debug 體驗版**　[操作與驗收紀錄](newsroom-debug-20261226.md)。以下舊版紀錄保留作歷史參考。新版以完整聽讀為主，暖身不計分。只有具備對照證據的報導才提供相關練習。
+
+
 2026-12-25 更新（A/B/C/D、VPS 排程、每日 Gemini + Chirp3-HD 自動管線、正式站 Hosting 與 Roadmap 收尾工程項皆已上線）。下方四節保留原始產品方向。實際操作與回滾請見 [VPS 操作手冊](../tool/newsroom/VPS-OPERATIONS.md)。
 
 > **目前狀態矩陣（誠實區分）**

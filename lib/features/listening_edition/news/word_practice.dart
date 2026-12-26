@@ -85,9 +85,9 @@ class _RoundState extends ConsumerState<WordPractice> {
   void choose(String option) {
     if (answer != null) return;
     final correct = option == current.heard.term;
-    final slowed =
-        ref.read(practiceProvider.exists) &&
-        ref.read(practiceProvider).speed < 0.99;
+    final playback = ref.read(practiceProvider);
+    if (!playback.completed(current.heard.hit.clip.key)) return;
+    final slowed = playback.modifiedSpeed || playback.speed != 1;
     final materialId = current.heard.article.issue?.materialId ?? '';
     final wpm = current.heard.article.issue?.analysis?.pace?.wpm ?? 0;
     final contextType = current.heard != current.original
@@ -101,11 +101,13 @@ class _RoundState extends ConsumerState<WordPractice> {
           .recordFirstListen(
             FirstListenRecord(
               materialId: materialId,
+              attemptKey:
+                  '$materialId/${current.heard.article.issue?.subtitleSha256}/${current.heard.hit.index}',
               wpm: wpm,
               correct: correct,
               assisted: usedHint,
               slowed: slowed,
-              replayed: _replayed,
+              replayed: _replayed || playback.replayed,
               contextType: contextType,
               atMs: DateTime.now().millisecondsSinceEpoch,
             ),
@@ -116,7 +118,9 @@ class _RoundState extends ConsumerState<WordPractice> {
         .rateTerm(current.original.key, correct, DateTime.now());
     setState(() {
       if (!correct) missed.add(current);
-      if (correct && !usedHint) independent++;
+      if (correct && !usedHint && !_replayed && !playback.replayed && !slowed) {
+        independent++;
+      }
       answer = option;
     });
   }
@@ -174,6 +178,14 @@ class _RoundState extends ConsumerState<WordPractice> {
     }
     final q = current;
     final use = q.heard, hit = use.hit;
+    ref.listen(practiceProvider, (prev, next) {
+      if (next.completed(hit.clip.key) &&
+          prev?.completed(hit.clip.key) != true) {
+        _replayed =
+            ref.read(editionProvider.notifier).previouslyHeard(hit.clip.key) ||
+            _replayed;
+      }
+    });
     final revealed = answer != null;
     final correct = answer == use.term;
     final retained = ref.watch(
@@ -210,6 +222,8 @@ class _RoundState extends ConsumerState<WordPractice> {
                 ),
             ],
           ),
+          if (!revealed && !practice.error && !practice.completed(hit.clip.key))
+            Text('聽完再選答案', style: context.meta),
           if (isCurrent && practice.error) const Text('原音載入失敗。請重試，或跳過這題。'),
           if (hint && !revealed)
             Padding(
@@ -230,7 +244,7 @@ class _RoundState extends ConsumerState<WordPractice> {
                   ? context.ink.activeSubtitle
                   : Colors.transparent,
               child: ListTile(
-                onTap: revealed || !isCurrent || practice.error
+                onTap: revealed || !practice.completed(hit.clip.key)
                     ? null
                     : () => choose(option),
                 leading: Text(['A', 'B', 'C'][i], style: context.meta),

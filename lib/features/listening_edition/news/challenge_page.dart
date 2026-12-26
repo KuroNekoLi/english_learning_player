@@ -39,20 +39,21 @@ class _ChallengeState extends ConsumerState<ChallengePage> {
     _recorded = true;
     final wpm =
         a.issue?.analysis?.pace?.wpm ?? ListeningProfile.measure(a)?.wpm ?? 0;
-    final slowed =
-        a.playable &&
-        ref.read(practiceProvider.exists) &&
-        ref.read(practiceProvider).speed < 0.99;
+    final playback = ref.read(practiceProvider);
+    if (!playback.completed(sample.clip.key)) return;
+    final slowed = playback.modifiedSpeed || playback.speed != 1;
     ref
         .read(editionProvider.notifier)
         .recordFirstListen(
           FirstListenRecord(
             materialId: a.issue!.materialId,
+            attemptKey:
+                '${a.issue!.materialId}/${a.issue!.subtitleSha256}/${sample.index}',
             wpm: wpm,
             correct: correct,
             assisted: misses.isNotEmpty || !a.playable,
             slowed: slowed,
-            replayed: _replayed,
+            replayed: _replayed || playback.replayed,
             contextType: 'news',
             atMs: DateTime.now().millisecondsSinceEpoch,
           ),
@@ -75,6 +76,18 @@ class _ChallengeState extends ConsumerState<ChallengePage> {
 
   @override
   Widget build(BuildContext context) {
+    final ready =
+        !a.playable || ref.watch(practiceProvider).completed(sample.clip.key);
+    ref.listen(practiceProvider, (prev, next) {
+      if (next.completed(sample.clip.key) &&
+          prev?.completed(sample.clip.key) != true) {
+        _replayed =
+            ref
+                .read(editionProvider.notifier)
+                .previouslyHeard(sample.clip.key) ||
+            _replayed;
+      }
+    });
     final compact = MediaQuery.sizeOf(context).width < 600 || context.largeType;
     return Desk(
       a.podcast ? '節目挑戰' : '新聞挑戰',
@@ -125,6 +138,11 @@ class _ChallengeState extends ConsumerState<ChallengePage> {
             ),
           ),
           const SizedBox(height: 20),
+          if (!solved && !ready)
+            Text(
+              ref.watch(practiceProvider).error ? "原音無法播放，請按重聽題目。" : "聽完再選答案",
+              style: context.meta,
+            ),
           if (!solved) ...[
             for (final (i, label) in task.options.indexed)
               Padding(
@@ -137,7 +155,9 @@ class _ChallengeState extends ConsumerState<ChallengePage> {
                       vertical: 16,
                     ),
                   ),
-                  onPressed: misses.contains(i) ? null : () => _answer(i),
+                  onPressed: !ready || misses.contains(i)
+                      ? null
+                      : () => _answer(i),
                   child: Text(
                     '${"ABC"[i]}　　 $label',
                     style: TextStyle(
@@ -193,10 +213,17 @@ class _ChallengeState extends ConsumerState<ChallengePage> {
                   Icons.subject,
                   () => openArticlePlayer(context, ref, a, index: a.target),
                 ),
-                if (a.paired)
+                if (a.paired &&
+                    (ref
+                            .watch(newsProvider)
+                            .asData
+                            ?.value
+                            .where(a.matchesPair)
+                            .length ==
+                        1))
                   TextButton(
                     onPressed: () => pushNews(context, ref, ComparePage(a)),
-                    child: Text(a.playable ? '同題對聽' : '同題對讀'),
+                    child: Text(a.playable ? a.pairLabel : '跨篇對讀'),
                   ),
               ],
             ),
@@ -222,11 +249,15 @@ class ComparePage extends ConsumerWidget {
   final Article anchor;
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final items = ref
-        .watch(newsProvider)
-        .requireValue
-        .where((a) => a.paired && a.issue?.editionId == anchor.issue?.editionId)
-        .toList();
+    final items =
+        ref
+            .watch(newsProvider)
+            .requireValue
+            .where((a) => a.id == anchor.id || anchor.matchesPair(a))
+            .toList()
+          ..sort(
+            (a, b) => (a.issue?.pair ?? '').compareTo(b.issue?.pair ?? ''),
+          );
     if (items.length != 2) return const Desk('同題對讀', Text('這期對照已更新，請返回首頁。'));
     final narrow = MediaQuery.sizeOf(context).width < 800 || context.largeType;
     Widget segment(Article a) {
@@ -252,11 +283,11 @@ class ComparePage extends ConsumerWidget {
           const SizedBox(height: 16),
           Text(
             info != null
-                ? hit.clip.line.phrase
+                ? a.story.title
                 : first
                 ? 'evade control'
                 : 'rein in',
-            style: context.serif(34),
+            style: context.serif(24),
           ),
           const SizedBox(height: 4),
           Example(
@@ -281,7 +312,7 @@ class ComparePage extends ConsumerWidget {
     }
 
     return Desk(
-      items.every((a) => a.playable) ? '同題對聽' : '同題對讀',
+      items.every((a) => a.playable) ? anchor.pairLabel : '跨篇對讀',
       Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -297,7 +328,18 @@ class ComparePage extends ConsumerWidget {
             items.first.issue?.intro ?? '一則描述正在發生的事，另一則指出該採取的行動。',
             style: context.meta.copyWith(fontSize: 16),
           ),
-          const Divider(height: 48),
+          if (items.every((a) => a.playable))
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton.icon(
+                onPressed: () => ref.read(practiceProvider.notifier).review([
+                  for (final a in items) a.story.clip(a.target),
+                ], continuous: true),
+                icon: const Icon(Icons.playlist_play_rounded),
+                label: const Text('依序聽兩段'),
+              ),
+            ),
+          const Divider(height: 32),
           if (narrow)
             for (final a in items) ...[segment(a), const Divider(height: 40)]
           else

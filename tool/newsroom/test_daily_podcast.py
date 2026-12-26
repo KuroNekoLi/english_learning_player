@@ -98,6 +98,99 @@ def _valid_script(targets):
 
 
 class DailyPodcastTests(unittest.TestCase):
+    def test_bind_uses_trusted_ids_and_rejects_conflicts(self):
+        from podcast_pipeline import bind_targets
+        target = {"targetId":"t2", "sourceCue":14, "senseId":"verified"}
+        link = {"targetId":"t2", "turnId":"a", "exactSpan":"file a declaration"}
+        response = {"links":[link], "turns":[{"turnId":"a","en":"Please file a declaration."}]}
+        bind_targets(response, [target])
+        self.assertEqual(link["senseId"], "verified")
+        self.assertEqual(link["sourceCue"], 14)
+        for wrong in ({"senseId":"wrong"}, {"sourceCue":1}, {"targetId":"t5"}, {"exactSpan":"file a decl"}):
+            with self.assertRaises(ValueError):
+                bind_targets({**response, "links":[{**link,**wrong}]}, [target])
+        with self.assertRaises(ValueError):
+            bind_targets({**response, "links":[link, link]}, [target])
+
+    def test_windows_cannot_publish(self):
+        import run_windows_daily_podcast as dev
+        with self.assertRaises(SystemExit):
+            dev.main(["--live-once"])
+
+    def test_cached_publication_is_machine_readable_without_credentials(self):
+        import io
+        from contextlib import redirect_stdout
+        from datetime import datetime, timedelta
+        import podcast_pipeline as pipeline
+        from unittest.mock import Mock
+        runtime = Mock()
+        today = datetime.now(dp.TAIPEI).date()
+        day = (today - timedelta(days=1)).isoformat()
+        targets, _ = dp.select_daily_targets(_sample_news_rows(), day_taipei="2026-12-23")
+        job = dp.compute_job_id(targets, target_date_d_plus_1=today.isoformat())
+        runtime.fetch_vps_prompt_packet.return_value = (day, {
+            "targets":targets,"jobId":job,"targetDate":today.isoformat()}, "prompt")
+        with tempfile.TemporaryDirectory() as temp, redirect_stdout(io.StringIO()) as output:
+            dp.PodcastPipelineState(Path(temp)).checkpoint(job,today.isoformat(),"PUBLISHED",
+                extra={"materialId":"orig_1","mediaSha256":"audio","subtitleSha256":"text"})
+            self.assertEqual(pipeline.main(["--dry-run","--state-dir",temp],runtime=runtime),0)
+            self.assertEqual(json.loads(output.getvalue().strip().splitlines()[-1])["materialId"],"orig_1")
+            runtime.get_adc_access_token.assert_not_called()
+            runtime.hydrate_coordinator_env.assert_not_called()
+
+    def test_source_day_requires_explicit_skip_or_exact_packet(self):
+        from watch_podcast import packet_for
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            day = "2026-12-25"
+            d = root/day
+            (d/"packet").mkdir(parents=True)
+            with self.assertRaises(FileNotFoundError):
+                packet_for(root, day)
+            status = d/"latest-status.json"
+            status.write_text(json.dumps({"sourceDay":day,"status":"SKIPPED"}))
+            self.assertIsNone(packet_for(root,day))
+            status.write_text(json.dumps({"sourceDay":day,"status":"PROMPT_READY",
+                "targetDate":"2026-12-26","jobId":"muse_1234567890abcdefabcd","targets":[{"term":"test"}]}))
+            job = json.loads(status.read_text())
+            packet = d/"packet"/(job["jobId"]+".targets.json")
+            packet.write_text(json.dumps(job))
+            (d/"packet"/(job["jobId"]+".prompt.txt")).write_text("ok")
+            self.assertEqual(packet_for(root,day)["targets"]["jobId"],job["jobId"])
+            packet.write_text(json.dumps({**job,"targets":[]}))
+            with self.assertRaises(ValueError):
+                packet_for(root,day)
+
+    def test_index_retry_never_repeats_publication(self):
+        import watch_podcast as w
+        from unittest.mock import patch
+        receipt = dict(status="PUBLISHED", materialId="m", mediaSha256="a", subtitleSha256="s")
+        row = dict(kind="podcast", materialId="m", audioSha256="a", subtitleSha256="s", sound=True)
+        packet = {"targets":{"jobId":"one"}}
+        with (
+            tempfile.TemporaryDirectory() as temp,
+            patch.object(w,"ROOT",Path(temp)),
+            patch.object(w,"packet_for",return_value=packet),
+            patch.object(w.time,"sleep"),
+            patch.object(w,"generate",return_value=receipt) as generate,
+            patch.object(w,"broker") as broker,
+        ):
+            broker.return_value=[]
+            self.assertEqual(w.run("2026-12-25",True),3)
+            broker.return_value=[row]
+            self.assertEqual(w.run("2026-12-25",True),0)
+            packet["targets"]["jobId"]="two"
+            with self.assertRaisesRegex(ValueError,"already published"):
+                w.run("2026-12-25",True)
+            generate.assert_called_once()
+
+    def test_index_requires_both_hashes_and_audio(self):
+        import watch_podcast as w
+        receipt = dict(status="PUBLISHED", materialId="x", mediaSha256="a", subtitleSha256="s")
+        row = dict(kind="podcast",materialId="x",audioSha256="a",subtitleSha256="s",sound=True)
+        for changes, expected in [({},True), (dict(audioSha256="other"),False), (dict(sound=False),False), (dict(subtitleSha256="other"),False)]:
+            self.assertEqual(w.index_confirms(receipt,[{**row,**changes}]), expected)
+
     def test_select_targets_prefers_multi_article_and_skips_recent(self):
         rows = _sample_news_rows()
         targets, err = dp.select_daily_targets(rows, day_taipei="2026-12-23")
@@ -179,7 +272,7 @@ class DailyPodcastTests(unittest.TestCase):
 
     def test_cloud_tts_wav_parser_and_original_script_envelope(self):
         import base64
-        import run_windows_daily_podcast as rwdp
+        import podcast_pipeline as rwdp
 
         with tempfile.TemporaryDirectory() as tmp:
             wav_path = Path(tmp) / "sample.wav"
@@ -197,7 +290,7 @@ class DailyPodcastTests(unittest.TestCase):
         self.assertEqual(extracted, {"ok": True})
 
     def test_collect_recent_sense_ids_and_dynamic_taxonomy(self):
-        import run_windows_daily_podcast as rwdp
+        import podcast_pipeline as rwdp
 
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
