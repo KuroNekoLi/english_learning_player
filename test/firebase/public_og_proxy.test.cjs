@@ -128,6 +128,8 @@ test('publicOgProxy serves escaped bilingual SEO page only for verified syntheti
     headers: { 'user-agent': 'Line/14.0' },
   }, crawlerShare);
   assert.equal(crawlerShare.statusCode, 200);
+  assert.equal(crawlerShare.headers.vary, 'User-Agent');
+  assert.equal(crawlerShare.headers['cache-control'], 'private, no-store');
   assert.match(crawlerShare.body, /Coffee &lt;Deal&gt;/);
 
   const browserShare = mockRes();
@@ -137,6 +139,8 @@ test('publicOgProxy serves escaped bilingual SEO page only for verified syntheti
     headers: { 'user-agent': 'Mozilla/5.0' },
   }, browserShare);
   assert.equal(browserShare.statusCode, 302);
+  assert.equal(browserShare.headers.vary, 'User-Agent');
+  assert.equal(browserShare.headers['cache-control'], 'private, no-store');
   assert.equal(browserShare.headers.location, '/challenge/orig_synth_1?ref=share_challenge');
 
   const crawlerNews = mockRes();

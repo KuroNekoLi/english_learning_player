@@ -4,6 +4,7 @@
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <application
         android:label="${appLabel}"
         android:name="${applicationName}"
@@ -30,6 +31,19 @@
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>
+            </intent-filter>
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" android:host="elp.kuroneki.uk" android:pathPrefix="/today" />
+                <data android:scheme="https" android:host="elp.kuroneki.uk" android:pathPrefix="/review" />
+                <data android:scheme="https" android:host="elp.kuroneki.uk" android:pathPrefix="/podcast" />
+                <data android:scheme="https" android:host="elp.kuroneki.uk" android:pathPrefix="/challenge" />
+                <data android:scheme="https" android:host="elp.kuroneki.uk" android:pathPrefix="/news" />
+                <data android:scheme="https" android:host="elp.kuroneki.uk" android:pathPrefix="/s" />
+                <data android:scheme="https" android:host="elp.kuroneki.uk" android:pathPrefix="/privacy" />
+                <data android:scheme="https" android:host="elp.kuroneki.uk" android:pathPrefix="/terms" />
             </intent-filter>
         </activity>
         <service

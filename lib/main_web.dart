@@ -140,6 +140,8 @@ final class EnglishLearningWebApp extends ConsumerWidget {
               settings: const WebAccountPage(),
               signedIn: uid != null,
               initialLink: link,
+              onSignOut: () =>
+                  ref.read(webFirebaseSessionProvider.notifier).signOut(),
             ),
             accountPage: const WebAccountPage(),
           ),

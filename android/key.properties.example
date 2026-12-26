@@ -1,0 +1,5 @@
+# Copy to android/key.properties (gitignored) when building a Play Store .aab
+storePassword=REPLACE_WITH_STORE_PASSWORD
+keyPassword=REPLACE_WITH_KEY_PASSWORD
+keyAlias=upload
+storeFile=/absolute/path/to/elp-upload-keystore.jks

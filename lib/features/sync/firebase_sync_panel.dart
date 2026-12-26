@@ -10,7 +10,9 @@ import '../auth/social_sign_in.dart';
 import '../auth/username_password_dialog.dart';
 import '../auth/link_read_only_username_dialog.dart';
 import '../progress/domain/progress_models.dart';
+import '../auth/delete_account_dialog.dart';
 import 'firebase_sync_view_model.dart';
+import 'local_data_reset_controller.dart';
 import 'sync_preference.dart';
 import 'widgets/sync_consent_controls.dart';
 import 'widgets/local_data_reset_tile.dart';
@@ -170,9 +172,49 @@ final class _FirebaseSyncPanelState extends ConsumerState<FirebaseSyncPanel> {
                 signOut: () =>
                     ref.read(firebaseSessionProvider.notifier).signOut(),
               ),
+            if (uid != null && !state.readOnly && endpoint != null)
+              ListTile(
+                key: const ValueKey('deleteAccountTile'),
+                leading: Icon(
+                  Icons.person_remove_outlined,
+                  color: Theme.of(context).colorScheme.error,
+                ),
+                title: Text(
+                  '刪除帳號與個人資料',
+                  style: TextStyle(color: Theme.of(context).colorScheme.error),
+                ),
+                subtitle: const Text('永久刪除雲端個人資料與登入帳號（平台共用教材不受影響）'),
+                enabled: !syncBusy,
+                onTap: syncBusy
+                    ? null
+                    : () => _confirmDeleteAccount(context, uid, endpoint),
+              ),
           ],
         ),
       ),
+    );
+  }
+
+  Future<void> _confirmDeleteAccount(
+    BuildContext context,
+    String uid,
+    dynamic endpoint,
+  ) async {
+    final session = ref.read(firebaseAuthSessionProvider);
+    if (session == null) return;
+    await showDeleteAccountDialog(
+      context,
+      onConfirmedDelete: () async {
+        await executeAccountDeletion(
+          endpoint: endpoint,
+          http: ref.read(firebaseHttpProvider),
+          session: session,
+          uid: uid,
+        );
+        await ref
+            .read(localDataResetControllerProvider.notifier)
+            .reset(() => ref.read(firebaseSessionProvider.notifier).signOut());
+      },
     );
   }
 }

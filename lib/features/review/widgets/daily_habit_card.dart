@@ -5,6 +5,7 @@ import '../../entitlements/entitlement_provider.dart';
 import '../../listening_edition/edition_widgets.dart';
 import '../review_providers.dart';
 import 'fsrs_review_page.dart';
+import 'rating_prompt_banner.dart';
 
 /// Calm editorial strip summarizing today's 5-minute commuter habit & streak.
 class DailyHabitCard extends ConsumerWidget {
@@ -85,6 +86,10 @@ class DailyHabitCard extends ConsumerWidget {
                 label: '聽力 $mins/$goal 分鐘',
               ),
             ],
+          ),
+          RatingPromptBanner(
+            streakDays: streak.streakDays,
+            completedToday: streak.completedToday,
           ),
         ],
       ),

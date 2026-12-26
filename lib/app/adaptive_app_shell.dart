@@ -24,12 +24,14 @@ final class AdaptiveAppShell extends ConsumerWidget {
     required this.settings,
     required this.signedIn,
     this.initialLink,
+    this.onSignOut,
   });
 
   final Widget library;
   final Widget settings;
   final bool signedIn;
   final AppDeepLink? initialLink;
+  final Future<void> Function()? onSignOut;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -41,6 +43,7 @@ final class AdaptiveAppShell extends ConsumerWidget {
       key: ValueKey((scope.ownerId, scope.cloudUid)),
       signedIn: signedIn,
       initialLink: initialLink,
+      onSignOut: onSignOut,
       pages: (openSettings) => [
         library,
         CloudMaterialFeedPage(
@@ -60,9 +63,11 @@ class _ShellBody extends ConsumerStatefulWidget {
     required this.pages,
     required this.signedIn,
     this.initialLink,
+    this.onSignOut,
   });
   final bool signedIn;
   final AppDeepLink? initialLink;
+  final Future<void> Function()? onSignOut;
   final List<Widget> Function(VoidCallback openSettings) pages;
 
   @override
@@ -118,7 +123,11 @@ class _ShellBodyState extends ConsumerState<_ShellBody> {
         ),
         reviewHeader: const ReviewCenterHeader(),
       ),
-      MyWorkspace(select: _select, signedIn: widget.signedIn),
+      MyWorkspace(
+        select: _select,
+        signedIn: widget.signedIn,
+        onSignOut: widget.onSignOut,
+      ),
       ...widget.pages(() => _select(ShellTab.account)),
     ];
     final compact =

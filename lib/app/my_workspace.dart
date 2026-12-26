@@ -2,18 +2,37 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../core/db/account_database_providers.dart';
+import '../features/auth/data/firebase_identity_session.dart';
+import '../features/auth/delete_account_dialog.dart';
+import '../features/auth/firebase_session_controller.dart';
+import '../features/digest/commuter_reminder_provider.dart';
 import '../features/digest/digest_preference_provider.dart';
 import '../features/entitlements/entitlement_provider.dart';
 import '../features/library/library_view_model.dart';
 import '../features/listening_edition/edition_widgets.dart';
 import '../features/listening_edition/edition_view_model.dart';
+import '../features/pwa/pwa_install_banner.dart';
+import '../features/sync/data/firebase_sync_session_native.dart'
+    if (dart.library.js_interop) '../features/sync/data/firebase_sync_session_web.dart'
+    as sync_platform;
+import '../features/sync/local_data_reset_controller.dart';
 import 'legal_pages.dart';
 import 'shell_routes.dart';
 
+final _workspaceSyncSessionProvider = Provider<FirebaseIdentitySession?>(
+  (ref) => sync_platform.watchSyncSession(ref),
+);
+
 class MyWorkspace extends ConsumerWidget {
-  const MyWorkspace({super.key, required this.select, required this.signedIn});
+  const MyWorkspace({
+    super.key,
+    required this.select,
+    required this.signedIn,
+    this.onSignOut,
+  });
   final ValueChanged<int> select;
   final bool signedIn;
+  final Future<void> Function()? onSignOut;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -28,6 +47,15 @@ class MyWorkspace extends ConsumerWidget {
     final journal = ref.watch(editionProvider);
     final entitlement = ref.watch(userEntitlementProvider).asData?.value;
     final digest = ref.watch(digestPreferenceProvider).asData?.value;
+    final reminder = ref.watch(commuterReminderProvider).asData?.value;
+    final session = ref.watch(_workspaceSyncSessionProvider);
+    final endpoint = ref.watch(sync_platform.firebaseMediaEndpointProvider);
+    final canDeleteAccount =
+        signedIn &&
+        onSignOut != null &&
+        session?.uid != null &&
+        endpoint != null &&
+        scope.cloudUid == scope.ownerId;
     final due = journal.saved
         .where(
           (key) =>
@@ -95,6 +123,7 @@ class MyWorkspace extends ConsumerWidget {
                 ),
               ],
               const SizedBox(height: 18),
+              const PwaInstallBanner(),
               Wrap(
                 alignment: WrapAlignment.spaceBetween,
                 crossAxisAlignment: WrapCrossAlignment.center,
@@ -149,6 +178,28 @@ class MyWorkspace extends ConsumerWidget {
                   onTap: () => select(index),
                 ),
               ],
+              if (reminder != null) ...[
+                Divider(height: 1, color: context.ink.divider),
+                SwitchListTile(
+                  contentPadding: const EdgeInsets.symmetric(
+                    horizontal: 2,
+                    vertical: 8,
+                  ),
+                  secondary: Icon(
+                    Icons.notifications_none_rounded,
+                    color: context.ink.primary,
+                  ),
+                  title: Text('每日通勤提醒', style: context.serif(20)),
+                  subtitle: Text(
+                    '每天 ${reminder.formattedTime} 提醒打開 5 分鐘日報（本機設定，預設關閉）',
+                    style: context.meta,
+                  ),
+                  value: reminder.enabled,
+                  onChanged: (value) => ref
+                      .read(commuterReminderProvider.notifier)
+                      .setEnabled(value),
+                ),
+              ],
               if (signedIn && digest != null) ...[
                 Divider(height: 1, color: context.ink.divider),
                 SwitchListTile(
@@ -193,6 +244,29 @@ class MyWorkspace extends ConsumerWidget {
                     ),
                     child: const Text('服務條款'),
                   ),
+                  if (canDeleteAccount)
+                    TextButton(
+                      key: const ValueKey('workspaceDeleteAccount'),
+                      style: TextButton.styleFrom(
+                        foregroundColor: Theme.of(context).colorScheme.error,
+                      ),
+                      onPressed: () => showDeleteAccountDialog(
+                        context,
+                        onConfirmedDelete: () async {
+                          final uid = session!.uid!;
+                          await executeAccountDeletion(
+                            endpoint: endpoint,
+                            http: ref.read(firebaseHttpProvider),
+                            session: session,
+                            uid: uid,
+                          );
+                          await ref
+                              .read(localDataResetControllerProvider.notifier)
+                              .reset(onSignOut!);
+                        },
+                      ),
+                      child: const Text('刪除帳號與個人資料'),
+                    ),
                 ],
               ),
             ],

@@ -108,6 +108,20 @@
     globalThis.elpFirebaseAuthBridgeReady = new Promise((resolve) => {
       globalThis.elpFirebaseAuthBridgeResolve = resolve;
     });
+    globalThis.elpDeferredInstallPrompt = null;
+    window.addEventListener('beforeinstallprompt', (event) => {
+      event.preventDefault();
+      globalThis.elpDeferredInstallPrompt = event;
+    });
+    globalThis.elpCanInstallPwa = () => Boolean(globalThis.elpDeferredInstallPrompt);
+    globalThis.elpTriggerInstallPwa = async () => {
+      const promptEvent = globalThis.elpDeferredInstallPrompt;
+      if (!promptEvent) return false;
+      promptEvent.prompt();
+      const result = await promptEvent.userChoice;
+      globalThis.elpDeferredInstallPrompt = null;
+      return result?.outcome === 'accepted';
+    };
   </script>
   <script
     type="module"

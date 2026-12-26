@@ -44,7 +44,7 @@ flowchart LR
 | **Phase 1** | 零門檻免登入體驗 × 移除同步攔截牆 × 15 秒通勤引導 × 4 頁精簡導覽與統一複習中心 × 一鍵連播今日 5 分鐘日報 | **已完成 / 正式站已上線（2026-12-26）** | `main` `8062cd0` · `readPublicShowcase(us-central1)` · Live Hosting `e962b7f46b59d9fd` |
 | **Phase 2** | 獨立 `lib/features/review/`（純 Dart FSRS-5）× Drift v35→v36 無損遷移舊收藏 × Sync V3 跨裝置複習同步 × 今日 5 分鐘習慣與連續天數（護盾） | **已完成 / 正式站已上線（2026-12-26）** | `feat/market-growth-phase-2` → `main` · `firestore.rules` · `projectReview*` Triggers · Live Hosting |
 | **Phase 3** | `elp.kuroneki.uk` 成長引擎 × 原生 Deep Links × 分享挑戰連結與 PNG 成就圖卡 × 動態 OG 與原創 SEO 頁 × 每日 5 分鐘電子報 × Server-only `Entitlement`／漏斗埋點／App Check | **已完成 / 正式站已上線（2026-12-26）** | `feat/market-growth-phase-3` → `main` · `firestore.rules` · `publicOgProxy` · Live Hosting |
-| **Phase 4** | 四平台上架工程（`deleteUserAccountData`、`/privacy` & `/terms`、iOS `PrivacyInfo.xcprivacy` & Sign in with Apple、Android Release Keystore & App Links、macOS 沙盒/公證檢核、本機通勤提醒與 5 天好評引導、PWA 安裝橫幅、12 人 14 天封閉盲測） | 待開始 | 待憑證就位與 Phase 3 完成 |
+| **Phase 4** | 四平台上架工程（`deleteUserAccountData`、`/privacy` & `/terms`、iOS/macOS `PrivacyInfo.xcprivacy` & Associated Domains、Android Release Keystore & App Links、macOS 沙盒說明、5 天好評引導、本機通勤提醒偏好、PWA 安裝橫幅、`docs/store-release-runbook.md`） | **已完成 / 已併入 `main` 與正式站上線（2026-12-26）** | `feat/market-growth-phase-4` → `main` · `deleteUserAccountData` · `.well-known` · [store-release-runbook.md](store-release-runbook.md) |
 
 ---
 
@@ -90,11 +90,11 @@ flowchart LR
 - 擴充 `lib/core/analytics/analytics_service.dart` 為 18 個零參數漏斗事件（絕不傳送音訊／字幕／私人檔名），並於 `readPublicShowcase` 預留 `ELP_PUBLIC_APP_CHECK_ENFORCED`（預設 `false` 監控模式）。
 
 ### Phase 4 — 四平台上架合規與營運就緒
-- 新增 `firebase-functions/delete-user-account.cjs` 與 `lib/features/auth/delete_account_dialog.dart`（Apple 5.1.1(v) & Google Play 強制刪除帳號與所有個人資料）。
-- `android/app/build.gradle.kts` & `AndroidManifest.xml`：正式 Upload Keystore 簽章 `.aab`、App Links、`POST_NOTIFICATIONS`（opt-in）。
-- `ios/Runner/Info.plist` & `ios/Runner/PrivacyInfo.xcprivacy`：Apple Privacy Manifest、Sign in with Apple 正式驗證、Universal Links、本機通勤提醒。
-- `macos/Runner/Release.entitlements`：審查 `com.apple.security.network.server`（Mac App Store vs Signed & Notarized DMG）。
-- 連續 5 天後的溫和商店好評引導；Web PWA 安裝提示；`elp.kuroneki.uk` 自訂網域、Authorized Domains、Storage CORS 與 `.well-known` 驗證檔。
+- 已新增 `firebase-functions/delete-user-account.cjs`、`lib/features/auth/delete_account_dialog.dart`（要求輸入 `DELETE` 確認，刪除 `users/{uid}` Firestore/Storage/Auth 且絕不影響平台共用教材）。
+- 已更新 `android/app/build.gradle.kts`（讀取 `android/key.properties` 正式簽章並保留 `key.properties.example`）、`AndroidManifest.xml`（`POST_NOTIFICATIONS` 與 `elp.kuroneki.uk` App Links）。
+- 已新增 `ios/Runner/PrivacyInfo.xcprivacy`、`macos/Runner/PrivacyInfo.xcprivacy`、`ios/Runner/Runner.entitlements`（Associated Domains）、`web/.well-known/apple-app-site-association`、`web/.well-known/assetlinks.json`、`config/storage-cors.json`。
+- 已新增 5 天連續通勤溫和好評引導（`rating_prompt_policy.dart` / `rating_prompt_banner.dart`）、本機通勤提醒偏好（`commuter_reminder_provider.dart`）與 Web PWA 安裝橫幅（`pwa_install_banner.dart`）。
+- 外部主控台 DNS／Keystore／Team ID／Play 14 天封閉測試檢核清單見 [store-release-runbook.md](store-release-runbook.md)。
 
 ---
 

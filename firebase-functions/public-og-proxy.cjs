@@ -212,7 +212,8 @@ function createPublicOgProxy({
         const materialId = parts[2];
         if (!isSocialCrawler(ua)) {
           res.status(302)
-            .set('Cache-Control', 'no-store')
+            .set('Vary', 'User-Agent')
+            .set('Cache-Control', 'private, no-store')
             .set('Location', `/${kind}/${encodeURIComponent(materialId)}${querySuffix}`)
             .send('');
           return;
@@ -220,22 +221,31 @@ function createPublicOgProxy({
         if (kind === 'podcast' || kind === 'challenge') {
           const row = await findVerifiedOriginal(materialId);
           if (row) {
-            res.status(200).set('Content-Type', 'text/html; charset=utf-8').set('Cache-Control', 'public, max-age=180').send(
-              originalSeoHtml({ origin, row, path: `/${kind}/${materialId}`, isSeoPage: false }),
-            );
+            res.status(200)
+              .set('Vary', 'User-Agent')
+              .set('Content-Type', 'text/html; charset=utf-8')
+              .set('Cache-Control', 'private, no-store')
+              .send(
+                originalSeoHtml({ origin, row, path: `/${kind}/${materialId}`, isSeoPage: false }),
+              );
             return;
           }
         }
-        res.status(200).set('X-Robots-Tag', 'noindex, nofollow').set('Content-Type', 'text/html; charset=utf-8').send(
-          genericOgHtml({
-            origin,
-            path: '/today',
-            title: kind === 'news'
-              ? 'ELP 英文日報 · 登入免費聽今日新聞'
-              : 'ELP 英文日報 · 每天通勤 5 分鐘',
-            description: '免登入試聽 ELP 原創雙語情境 Podcast，登入解鎖每日完整新聞精聽。',
-          }),
-        );
+        res.status(200)
+          .set('Vary', 'User-Agent')
+          .set('Cache-Control', 'private, no-store')
+          .set('X-Robots-Tag', 'noindex, nofollow')
+          .set('Content-Type', 'text/html; charset=utf-8')
+          .send(
+            genericOgHtml({
+              origin,
+              path: '/today',
+              title: kind === 'news'
+                ? 'ELP 英文日報 · 登入免費聽今日新聞'
+                : 'ELP 英文日報 · 每天通勤 5 分鐘',
+              description: '免登入試聽 ELP 原創雙語情境 Podcast，登入解鎖每日完整新聞精聽。',
+            }),
+          );
         return;
       }
 

@@ -352,6 +352,19 @@ exports.publicOgProxy = onRequest({
   bucket: getStorage().bucket(),
 }));
 
+const { createDeleteUserAccountHandler } = require('./delete-user-account.cjs');
+exports.deleteUserAccountData = onCall({
+  region: deltaRegion,
+  timeoutSeconds: 120,
+  memory: '256MiB',
+  invoker: 'public',
+}, writerMaintenance.callable(createDeleteUserAccountHandler({
+  db: getFirestore(),
+  bucket: getStorage().bucket(),
+  auth: getAuth(),
+  HttpsError,
+})));
+
 exports.readMaterialText = onCall({
   region: process.env.ELP_PROGRESS_REGION || 'us-central1',
   timeoutSeconds: 30,

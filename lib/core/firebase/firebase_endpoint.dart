@@ -130,6 +130,8 @@ final class FirebaseEndpoint {
 
   Uri get sharedNewsroomFunction => _vocabularyFunction('readSharedNewsroom');
   Uri get publicShowcaseFunction => _vocabularyFunction('readPublicShowcase');
+  Uri get deleteUserAccountFunction =>
+      _vocabularyFunction('deleteUserAccountData');
 
   Uri get mediaPlaybackFunction {
     final region = progressRegion ?? 'us-central1';

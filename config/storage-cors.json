@@ -1,0 +1,17 @@
+[
+  {
+    "origin": [
+      "https://elp.kuroneki.uk",
+      "https://english-learning-player-auth.web.app"
+    ],
+    "method": ["GET", "HEAD", "PUT", "POST", "OPTIONS"],
+    "responseHeader": [
+      "Content-Type",
+      "Authorization",
+      "Content-Length",
+      "Range",
+      "x-goog-resumable"
+    ],
+    "maxAgeSeconds": 3600
+  }
+]

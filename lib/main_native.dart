@@ -207,6 +207,8 @@ class EnglishLearningPlayer extends ConsumerWidget {
               settings: const SourceManagementPage(),
               signedIn: uid != null,
               initialLink: link,
+              onSignOut: () =>
+                  ref.read(firebaseSessionProvider.notifier).signOut(),
             ),
             accountPage: const FirebaseSyncPanel(),
           ),
