@@ -1,0 +1,20 @@
+[Unit]
+Description=ELP daily situational Podcast generation, validation and index check
+After=network-online.target docker.service elp-newsroom-podcast-prompt.service
+Requires=docker.service
+Wants=network-online.target
+StartLimitIntervalSec=2h
+StartLimitBurst=3
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -B /opt/elp-podcast/current/tool/newsroom/watch_podcast.py --live-once
+TimeoutStartSec=45min
+Restart=on-failure
+RestartSec=5min
+PrivateTmp=true
+NoNewPrivileges=true
+UMask=0077
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/elp-podcast

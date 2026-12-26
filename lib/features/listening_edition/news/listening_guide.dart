@@ -42,6 +42,29 @@ class GuideButton extends ConsumerWidget {
   }
 }
 
+// Old editions only have a transcript. Apply the same evidence checks on both.
+int? backgroundFromTranscript(Article a) {
+  if (a.podcast || a.issue == null) return null;
+  final preferred = a.issue!.backgroundCue;
+  final context = RegExp(
+    r'\b(?:because|following|previously|last (?:month|year|week)|in the wake of|as a result of|since 20\d\d)\b',
+    caseSensitive: false,
+  );
+  final lines = a.story.lines;
+  for (final i in [?preferred, ...Iterable.generate(lines.length)]) {
+    if (i < 0 || i >= lines.length || i == a.target || i == a.issue!.quote) {
+      continue;
+    }
+    final en = lines[i].english.trim(), zh = lines[i].chinese.trim();
+    if (RegExp(r'^[A-Z].{12,159}[.?!]$').hasMatch(en) &&
+        RegExp(r'^.{6,67}[。？！]$').hasMatch(zh) &&
+        context.hasMatch(en)) {
+      return i;
+    }
+  }
+  return null;
+}
+
 class _Guide extends StatelessWidget {
   const _Guide(this.article, this.items, {required this.allowRelated});
   final Article article;
@@ -53,6 +76,7 @@ class _Guide extends StatelessWidget {
     final a = article;
     final info = a.issue!;
     final quote = info.quote;
+    final background = backgroundFromTranscript(a);
     final related = allowRelated
         ? a.moments
               .map((i) => anotherVoice((article: a, index: i), items))
@@ -60,14 +84,7 @@ class _Guide extends StatelessWidget {
               .firstOrNull
         : null;
     final pair = allowRelated && a.paired
-        ? items
-              .where(
-                (b) =>
-                    b.id != a.id &&
-                    b.paired &&
-                    b.issue?.editionId == info.editionId,
-              )
-              .firstOrNull
+        ? items.where(a.matchesPair).firstOrNull
         : null;
     final example = allowRelated ? crossFormatExample(a, items) : null;
     final other =
@@ -100,9 +117,35 @@ class _Guide extends StatelessWidget {
                 padding: const EdgeInsets.only(top: 8),
                 child: Text('原創情境・合成語音', style: context.meta),
               ),
+            if (background != null) ...[
+              const SizedBox(height: 20),
+              const Overline('報導背景　 /　 原文摘錄'),
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                title: Text(
+                  a.story.lines[background].chinese,
+                  style: const TextStyle(height: 1.55),
+                ),
+                subtitle: Text('聽原句　${clock(a.starts[background])}'),
+                trailing: const Icon(Icons.play_circle_outline),
+                onTap: () =>
+                    Navigator.pop(context, (article: a, index: background)),
+              ),
+            ],
+            const SizedBox(height: 18),
+            const Overline('帶著問題聽'),
+            const SizedBox(height: 8),
+            Text(
+              a.podcast
+                  ? '對話裡的兩個人想解決什麼問題？他們最後怎麼決定？'
+                  : background != null
+                  ? '這段背景和今天的消息有什麼關係？留意報導怎麼交代前因後果。'
+                  : '報導一開始提到誰？接下來，哪些細節解釋了這則消息為什麼重要？',
+              style: const TextStyle(height: 1.55),
+            ),
             if (info.analysis?.context?.prerequisites.isNotEmpty == true) ...[
               const SizedBox(height: 16),
-              const Overline('先備概念　 /　 來自本篇核准註解'),
+              const Overline('先聽懂這幾個說法'),
               for (final p in info.analysis!.context!.prerequisites)
                 ListTile(
                   contentPadding: EdgeInsets.zero,
@@ -217,7 +260,11 @@ class _Moment extends StatelessWidget {
                   ),
                   const SizedBox(height: 5),
                   Text(
-                    line.note.isEmpty ? line.chinese : line.note,
+                    line.note.isEmpty ||
+                            line.note.startsWith('對照原句') ||
+                            line.note.startsWith('原句與另一段')
+                        ? line.chinese
+                        : line.note,
                     style: context.meta.copyWith(height: 1.5),
                   ),
                 ],

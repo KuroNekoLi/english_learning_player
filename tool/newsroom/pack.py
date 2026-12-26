@@ -19,6 +19,36 @@ LOCAL = HOME/'.codepilot-mcp'
 BASE = ROOT/'build/newsroom'
 FFMPEG = os.environ.get('FFMPEG') or shutil.which('ffmpeg') or str(LOCAL/'bbc-tools/bin/ffmpeg.exe')
 
+def add_dialogue_notes(notes, kit, links, lines, times):
+    """Use the verified original-script turn when transcription heuristics omit a phrase.
+
+    Do not infer a term from the subtitle or relax the news transcription filter.
+    Require the same span, meaning and exact cue boundaries in the validated Kit.
+    """
+    sentences = {s['sentenceId']:s for s in kit.get('sentences', [])}
+    for link in links:
+        cue = link.get('targetCue')
+        term = link.get('exactSpan')
+        meaning = link.get('whySameUseZh')
+        if (link.get('verified') is not True or link.get('voiceKind') != 'synthetic'
+                or type(cue) is not int or not 0 <= cue < len(lines)
+                or not term or not meaning or not re.search(r'(?<!\w)' + re.escape(term) + r'(?!\w)', lines[cue])):
+            continue
+        for item in kit.get('items', []):
+            if item.get('explanationZhTw') != meaning:
+                continue
+            for hit in item.get('occurrences', []):
+                spans = sentences.get(hit['sentenceId'], {}).get('sourceSpans', [])
+                if hit.get('matchedText') != term or len(spans) != 1:
+                    continue
+                span = spans[0]
+                if span.get('cueOrdinal') != cue or times[cue] != (span.get('rawStartMs'),span.get('rawEndMs')):
+                    continue
+                group = notes.setdefault(cue, [])
+                if not any(entry[0].casefold() == term.casefold() for entry in group):
+                    group.append([term,meaning])
+
+
 def auto_question(lines, notes):
     for i, entries in notes.items():
         good = [v for v in entries if 3<=len(v[0])<=40]
@@ -107,7 +137,16 @@ def listening_guide(kit, text, lines, notes, target):
         picks.append(i)
         if len(picks)==3:
             break
-    return dict(topics=topics, quote=quote, cues=sorted(picks))
+    guide = dict(topics=topics, quote=quote, cues=sorted(picks))
+    # Only an intact sentence from this report may provide background.
+    # Never promote glossary meanings, generated prose or a quiz answer.
+    for i, complete, _, _ in ranked:
+        if i in (target, quote) or not complete:
+            continue
+        if re.search(r'\b(?:because|following|previously|last (?:month|year|week)|in the wake of|as a result of|since 20\d\d)\b', lines[i], re.I):
+            guide['backgroundCue'] = i
+            break
+    return guide
 
 
 def video_still(media, target, at_ms):
@@ -225,6 +264,8 @@ def build_item(item, args, art):
                 valid_links.append(rl)
         if valid_links:
             a['reviewLinks'] = valid_links
+            if a['kind'] == 'podcast':
+                add_dialogue_notes(notes, kit, valid_links, lines, times)
     if recording:
         a['recording'] = recording
     if reading:
@@ -265,7 +306,16 @@ def compile_issue(args):
         if pair and (len(pair)!=2 or articles[0]!=pair[0] or not spec.get('compare') or not spec.get('intro')):
             raise ValueError('Pair must have a lead and two sources')
         if pair:
-            pair[0].update(compare=spec['compare'],intro=spec['intro'])
+            # Only editor-verified comparisons get an event ID. Word overlap alone is never an event.
+            event = spec.get('eventId', '')
+            if event and (not re.fullmatch(r'[a-z0-9][a-z0-9_-]{5,80}', event)
+                          or not all(item.get('eventId') == event for item in spec['items'] if item.get('pair'))
+                          or not spec['intro'].rstrip().endswith(('?', '？'))):
+                raise ValueError('Expected matching editorial event IDs and a listening question')
+            for side in pair:
+                side.update(compare=spec['compare'],intro=spec['intro'])
+                if event:
+                    side['eventId'] = event
         # Search hints must actually occur in at least two stories.
         hints = ['when it comes to','interest rates','in terms of','right now','at least','a lot of','I think']
         articles[0]['queries'] = [p for p in hints if sum(p.lower() in a['srt'].lower() for a in articles)>=2][:5]

@@ -8,6 +8,7 @@ import 'vocabulary_page.dart';
 import 'news_view_model.dart';
 import 'news_widgets.dart';
 import 'article_player_route.dart';
+import 'episode_feature.dart';
 
 class Concordance extends ConsumerStatefulWidget {
   const Concordance(this.items, {super.key});
@@ -145,6 +146,7 @@ class Revisit extends ConsumerWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         const Overline('我的複習'),
+        RevisitDoor(items),
         WordIndexLink(items, review: true),
         ArchiveWords(items),
         const SizedBox(height: 18),
@@ -195,11 +197,12 @@ class Revisit extends ConsumerWidget {
                 openArticlePlayer(context, ref, hit.article, index: hit.index),
           ),
         ],
-        const Divider(height: 48),
-        Text(
-          '收藏文章　${books.length}',
-          style: Theme.of(context).textTheme.titleLarge,
-        ),
+        if (books.isNotEmpty) const Divider(height: 48),
+        if (books.isNotEmpty)
+          Text(
+            '收藏文章　${books.length}',
+            style: Theme.of(context).textTheme.titleLarge,
+          ),
         for (final a in books)
           ListTile(
             contentPadding: EdgeInsets.zero,

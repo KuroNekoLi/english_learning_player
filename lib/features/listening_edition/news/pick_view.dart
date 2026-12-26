@@ -11,6 +11,7 @@ import 'listening_picks.dart';
 import 'news_catalog.dart';
 import 'news_view_model.dart';
 import 'news_widgets.dart';
+import 'missing_source_button.dart';
 import 'term_bookmark.dart';
 import 'vocabulary.dart';
 import 'vocabulary_page.dart';
@@ -126,8 +127,11 @@ class PickView extends ConsumerWidget {
           .toList();
       final verifiedExamples = verified.isEmpty
           ? matchVerifiedRevisit(seeds, scope, now: now, includeExamples: true)
-              .where((item) => !journal.isRevisitSkipped(revisitSkipKey(item), now))
-              .toList()
+                .where(
+                  (item) =>
+                      !journal.isRevisitSkipped(revisitSkipKey(item), now),
+                )
+                .toList()
           : const <VerifiedReencounter>[];
       final pairs = matchReview(seeds, news);
       return _RevisitList(
@@ -148,129 +152,199 @@ class PickView extends ConsumerWidget {
     };
     final result = personalRankNews(news, journal, knownTerms: knownTerms);
     final picks = lane == ListeningLane.easy ? result.easy : result.stretch;
-    if (picks.isEmpty) {
-      return _EmptyLane('這批能比較的完整新聞還不夠。可以先從精選試聽。', onReset);
-    }
     final easy = lane == ListeningLane.easy;
-    final caption = result.personalized
-        ? (result.allFasterThanComfort
-            ? '這批相對好跟上　·　舒適參考約每分鐘 ${result.baseline!.comfortWpm} 字'
-            : '已依你近期首聽紀錄排序（${result.baseline!.sampleCount} 次／${result.baseline!.distinctArticles} 篇，參考約 ${result.baseline!.comfortWpm} 字/分）')
-        : '${archive != null ? "當日" : "已載入"} ${result.ranked.length} 篇可比較　·　依${easy ? "易到難" : "難到易"}排列';
+    final valid = journal.firstListens
+        .where((r) => r.isValidComfortSample)
+        .take(30);
+    final sources = valid.map((e) => e.materialId).toSet().length;
+    final enabled = journal.personalRecommendations;
+    final summary = result.personalized
+        ? '參考語速 ${result.baseline!.comfortWpm} 字／分'
+        : enabled
+        ? '首聽答對 ${valid.length.clamp(0, 5)}/5 次　·　${sources.clamp(0, 3)}/3 篇'
+        : '依語速、句長和常見用字排序';
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _PickHeader(
-          easy ? '從好跟上的報導開始' : '試試更緊湊的報導',
-          caption,
-          detail: '只比較有足夠英文字幕和時間碼的新聞。語速以字幕字數和經過時間估算，包含停頓。個人化推薦僅在你開啟後，依本機帳號近期「原速、無提示、未重播」的答對紀錄計算參考語速，不會傳送給共用索引或推算檢定級數。',
-          personalEnabled: journal.personalRecommendations,
-          hasHistory: journal.firstListens.isNotEmpty,
-          onTogglePersonal: (v) =>
-              ref.read(editionProvider.notifier).setPersonalRecommendations(v),
-          onClearHistory: () =>
-              ref.read(editionProvider.notifier).clearPersonalHistory(),
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                easy ? '今天，放輕鬆聽' : '試試快一點的報導',
+                style: context.serif(23, height: 1.2),
+              ),
+            ),
+            IconButton(
+              tooltip: '怎麼挑選？',
+              onPressed: () => _explain(context, ref, journal),
+              icon: const Icon(Icons.info_outline_rounded),
+            ),
+          ],
         ),
-        for (final (i, pick) in picks.take(8).indexed)
-          _NewsChoice(pick, lead: i == 0),
+        Row(
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    result.personalized
+                        ? '個人化推薦'
+                        : enabled
+                        ? '正在了解你的聽力'
+                        : '開啟個人化推薦',
+                    style: TextStyle(
+                      color: context.ink.primary,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  Text(summary, style: context.meta),
+                ],
+              ),
+            ),
+            Switch(
+              value: enabled,
+              onChanged: ref
+                  .read(editionProvider.notifier)
+                  .setPersonalRecommendations,
+            ),
+          ],
+        ),
+        if (enabled && !result.personalized)
+          TextButton(
+            onPressed: () => _explain(context, ref, journal),
+            child: const Text('怎麼累積首聽紀錄？'),
+          ),
+        const Divider(height: 24),
+        if (picks.isEmpty)
+          _EmptyLane(
+            result.personalized && !easy
+                ? '這批沒有稍快又合適的報導。可以先從精選挑一篇，試著關掉字幕。'
+                : '可比較的新聞還不夠，先聽今天的精選。',
+            onReset,
+          ),
+        for (final pick in picks.take(8)) _NewsChoice(pick),
       ],
+    );
+  }
+
+  void _explain(BuildContext context, WidgetRef ref, Journal journal) {
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('怎麼挑選？'),
+        content: const SingleChildScrollView(
+          child: Text(
+            '依英文字幕估算平均語速，包含停頓。也會參考句長、用字與句型。\n\n做「聽一句」或「聽辨」時，第一次用原速聽完、不看提示也不重播就答對，算一次。累積 5 次、涵蓋至少 3 篇新聞後，就會依你的紀錄推薦。\n\n紀錄只留在這部裝置的個人帳號。',
+          ),
+        ),
+        actions: [
+          if (journal.firstListens.isNotEmpty ||
+              journal.skippedRevisits.isNotEmpty)
+            TextButton(
+              onPressed: () async {
+                final confirmed = await showDialog<bool>(
+                  context: ctx,
+                  builder: (dialog) => AlertDialog(
+                    title: const Text('清除聽力紀錄？'),
+                    content: const Text('將清除首聽、隔日練習成績和今天跳過的項目，並關閉個人化推薦。收藏會保留。'),
+                    actions: [
+                      TextButton(
+                        onPressed: () => Navigator.pop(dialog, false),
+                        child: const Text('取消'),
+                      ),
+                      TextButton(
+                        onPressed: () => Navigator.pop(dialog, true),
+                        child: const Text('確認清除'),
+                      ),
+                    ],
+                  ),
+                );
+                if (confirmed == true && context.mounted && ctx.mounted) {
+                  ref.read(editionProvider.notifier).clearPersonalHistory();
+                  Navigator.pop(ctx);
+                }
+              },
+              child: const Text('清除聽力紀錄'),
+            ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('知道了'),
+          ),
+        ],
+      ),
     );
   }
 }
 
 class _PickHeader extends StatelessWidget {
-  const _PickHeader(
-    this.title,
-    this.caption, {
-    this.detail,
-    this.personalEnabled,
-    this.hasHistory = false,
-    this.onTogglePersonal,
-    this.onClearHistory,
-  });
+  const _PickHeader(this.title, this.caption);
   final String title, caption;
-  final String? detail;
-  final bool? personalEnabled;
-  final bool hasHistory;
-  final ValueChanged<bool>? onTogglePersonal;
-  final VoidCallback? onClearHistory;
   @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.only(bottom: 18),
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          title,
-          style: context
-              .serif(25, height: 1.25)
-              .copyWith(fontWeight: FontWeight.w600),
-        ),
-        const SizedBox(height: 7),
-        Row(
-          children: [
-            Expanded(child: Text(caption, style: context.meta)),
-            if (detail != null)
-              TextButton(
-                onPressed: () => showDialog<void>(
-                  context: context,
-                  builder: (ctx) => AlertDialog(
-                    title: const Text('怎麼挑選？'),
-                    content: SingleChildScrollView(
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(detail!),
-                          if (personalEnabled != null &&
-                              onTogglePersonal != null) ...[
-                            const SizedBox(height: 12),
-                            SwitchListTile(
-                              contentPadding: EdgeInsets.zero,
-                              title: const Text('個人化推薦'),
-                              subtitle: const Text('僅使用本機此帳號的近期首聽紀錄'),
-                              value: personalEnabled!,
-                              onChanged: (v) {
-                                onTogglePersonal!(v);
-                                Navigator.pop(ctx);
-                              },
-                            ),
-                          ],
-                          if (hasHistory && onClearHistory != null)
-                            Align(
-                              alignment: Alignment.centerLeft,
-                              child: TextButton(
-                                onPressed: () {
-                                  onClearHistory!();
-                                  Navigator.pop(ctx);
-                                },
-                                child: const Text('清除個人推薦紀錄'),
-                              ),
-                            ),
-                        ],
-                      ),
-                    ),
-                    actions: [
-                      TextButton(
-                        onPressed: () => Navigator.pop(ctx),
-                        child: const Text('知道了'),
-                      ),
-                    ],
-                  ),
-                ),
-                child: const Text('怎麼挑選？'),
-              ),
-          ],
-        ),
-      ],
-    ),
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      Text(
+        title,
+        style: context
+            .serif(24, height: 1.2)
+            .copyWith(fontWeight: FontWeight.w600),
+      ),
+      const SizedBox(height: 6),
+      Text(caption, style: context.meta.copyWith(fontSize: 15)),
+      const SizedBox(height: 14),
+    ],
   );
 }
 
+class NewsSample extends ConsumerWidget {
+  const NewsSample(this.profile, {super.key});
+  final ListeningProfile profile;
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final window = profile.window;
+    final hit = profile.sample;
+    final state = ref.watch(practiceProvider);
+    final selected =
+        state.queue.isNotEmpty && state.current.key == hit.clip.key;
+    final playing =
+        selected && ref.watch(playbackProvider).asData?.value.playing == true;
+    final label = selected && state.error
+        ? '重試'
+        : playing
+        ? '暫停'
+        : '試聽 ${(profile.previewMs / 1000).round()} 秒';
+    return TextButton.icon(
+      onPressed: () {
+        final vm = ref.read(practiceProvider.notifier);
+        if (selected && !state.error) {
+          vm.toggle();
+        } else if (window != null) {
+          vm.preview(
+            hit.clip,
+            window.startMs,
+            window.endMs,
+            () => previewUri(ref, hit.article),
+          );
+        } else {
+          ref.play(hit);
+        }
+      },
+      icon: Icon(
+        playing
+            ? Icons.pause_circle_filled_rounded
+            : Icons.play_circle_fill_rounded,
+        size: 28,
+      ),
+      label: Text(label),
+    );
+  }
+}
+
 class _NewsChoice extends ConsumerWidget {
-  const _NewsChoice(this.pick, {required this.lead});
+  const _NewsChoice(this.pick);
   final RankedNews pick;
-  final bool lead;
+
   Widget _title(BuildContext context, bool wide, VoidCallback play) {
     final a = pick.profile.article;
     final date = a.issue!.issuedAt?.add(const Duration(hours: 8));
@@ -287,17 +361,19 @@ class _NewsChoice extends ConsumerWidget {
             ),
           ),
           const SizedBox(height: 7),
+          if (a.issue!.topics.isNotEmpty) ...[
+            Text(
+              a.issue!.topics.first,
+              style: context.meta.copyWith(fontSize: 15),
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+            ),
+            const SizedBox(height: 4),
+          ],
           Text(
             a.story.title,
             style: context
-                .serif(
-                  lead
-                      ? (wide ? 38 : 30)
-                      : wide
-                      ? 25
-                      : 20,
-                  height: 1.13,
-                )
+                .serif(wide ? 25 : 20, height: 1.18)
                 .copyWith(fontWeight: FontWeight.w600),
           ),
         ],
@@ -307,15 +383,12 @@ class _NewsChoice extends ConsumerWidget {
 
   Widget _actions(BuildContext context, WidgetRef ref, VoidCallback play) {
     final a = pick.profile.article;
-    final sample = pick.profile.sample;
-    final ms = a.ends[sample.index] - a.starts[sample.index];
     return Wrap(
       spacing: 10,
       runSpacing: 8,
       crossAxisAlignment: WrapCrossAlignment.center,
       children: [
-        ListenButton(sample, name: '試聽 ${a.story.title}'),
-        Text('試聽 ${(ms / 1000).round()} 秒', style: context.meta),
+        NewsSample(pick.profile),
         TextButton(onPressed: play, child: const Text('完整聽讀')),
         if (a.moments.isNotEmpty)
           GuideButton(
@@ -331,7 +404,12 @@ class _NewsChoice extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final profile = pick.profile;
     final a = profile.article;
-    void play() => openArticlePlayer(context, ref, a);
+    void play() => openArticlePlayer(
+      context,
+      ref,
+      a,
+      index: ref.read(editionProvider).start(a.story),
+    );
     return LayoutBuilder(
       builder: (context, box) {
         final wide = box.maxWidth >= 730 && !context.largeType;
@@ -344,7 +422,7 @@ class _NewsChoice extends ConsumerWidget {
         final text = Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            if (!lead && !wide)
+            if (!wide)
               Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
@@ -355,14 +433,6 @@ class _NewsChoice extends ConsumerWidget {
               )
             else
               title,
-            if (lead)
-              Padding(
-                padding: const EdgeInsets.only(top: 10),
-                child: Text(
-                  a.standfirst,
-                  style: context.meta.copyWith(fontSize: 16),
-                ),
-              ),
             const SizedBox(height: 12),
             Text(
               pick.reasons.isNotEmpty
@@ -382,20 +452,14 @@ class _NewsChoice extends ConsumerWidget {
           children: [
             if (wide)
               Row(
-                crossAxisAlignment: lead
-                    ? CrossAxisAlignment.center
-                    : CrossAxisAlignment.start,
+                crossAxisAlignment: CrossAxisAlignment.center,
                 children: [
-                  SizedBox(
-                    width: box.maxWidth * (lead ? .46 : .24),
-                    child: cover,
-                  ),
+                  SizedBox(width: box.maxWidth * .24, child: cover),
                   const SizedBox(width: 26),
                   Expanded(child: text),
                 ],
               )
             else ...[
-              if (lead) ...[cover, const SizedBox(height: 14)],
               text,
             ],
             const Divider(height: 40),
@@ -444,44 +508,50 @@ class _RevisitList extends ConsumerWidget {
         ? firstPair(articles, targets)
         : null;
     final original = seeds.map((s) => s.original).whereType<Hit>().firstOrNull;
-    final stats = RevisitStats.compute(ref.watch(editionProvider).firstListens);
+    final stats = RevisitStats.compute(
+      ref
+          .watch(editionProvider)
+          .firstListens
+          .where((r) => r.attemptKey.isNotEmpty)
+          .toList(),
+    );
     final statsLine = stats.hasData
         ? [
             if (stats.newTotal > 0)
-              '新語境無提示 ${stats.newUnassisted}/${stats.newTotal} 次',
+              '新語境首聽答對 ${stats.newUnassisted}/${stats.newTotal} 次',
             if (stats.sameTotal > 0)
-              '原句重聽無提示 ${stats.sameUnassisted}/${stats.sameTotal} 次',
+              '原句首聽答對 ${stats.sameUnassisted}/${stats.sameTotal} 次',
           ].join('　／　')
         : null;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        MissingSourceButton(articles, articles),
         if (statsLine != null)
           Padding(
             padding: const EdgeInsets.only(bottom: 12),
             child: Text(statsLine, style: context.meta),
           ),
         if (verified.isNotEmpty) ...[
-          _PickHeader('新聞用法，在生活對話裡再聽一次', '先不看字聽 5–12 秒原音，按「沒聽清」可慢放與揭示雙語字幕。'),
+          _PickHeader('新聞用法，在生活對話裡再聽一次', '先聽一遍，再選出對話裡出現的片語。'),
           for (final item in verified.take(6))
             _VerifiedEcho(
               item,
-              key: ValueKey('verified-${item.link.senseId}-${item.hit.clip.key}'),
+              key: ValueKey(
+                'verified-${item.link.senseId}-${item.hit.clip.key}',
+              ),
             ),
         ],
         if (pairs.isNotEmpty) ...[
-          _PickHeader(
-            '這些說法，又聽到了',
-            '在 ${pairs.length} 篇報導中，找到你練過的詞語。試試先聽再看原句。',
-          ),
+          _PickHeader('這些說法，又聽到了', '在 ${pairs.length} 篇報導中，找到你練過的詞語。試試先聽再看原句。'),
           for (final pair in pairs.take(8))
             _Echo(pair, key: ValueKey(pair.hit.clip.key + pair.term)),
         ],
         if (verified.isEmpty && pairs.isEmpty) ...[
           _PickHeader(
-            seeds.isEmpty ? '先挑一個詞，換情境聽' : '這批新聞還沒遇到相同說法',
+            seeds.isEmpty ? '用一段對話暖身' : '這批新聞還沒遇到相同說法',
             seeds.isEmpty
-                ? '收藏單字、片語或有詞語註解的句子，就能在其他新聞或隔日情境 Podcast 裡再聽一次。'
+                ? '先聽再選，範例不計分。收藏新聞原句，下次回來聽它的新用法。'
                 : original == null
                 ? '有新報導或情境 Podcast 時會再比對。'
                 : '有新報導或情境 Podcast 時會再比對。也可以先重聽收藏的那一句。',
@@ -495,27 +565,6 @@ class _RevisitList extends ConsumerWidget {
                 style: context.serif(20),
               ),
               subtitle: Text('收藏原句　/　${original.timestamp}'),
-              trailing: TextButton(
-                onPressed: () {
-                  final mid = original.article.issue?.materialId ?? '';
-                  final wpm = original.article.issue?.analysis?.pace?.wpm ?? 0;
-                  if (mid.isNotEmpty) {
-                    ref.read(editionProvider.notifier).recordFirstListen(
-                      FirstListenRecord(
-                        materialId: mid,
-                        wpm: wpm,
-                        correct: true,
-                        assisted: false,
-                        slowed: false,
-                        replayed: false,
-                        contextType: 'revisit_same',
-                        atMs: DateTime.now().millisecondsSinceEpoch,
-                      ),
-                    );
-                  }
-                },
-                child: const Text('原句已聽懂'),
-              ),
               onTap: () => openArticlePlayer(
                 context,
                 ref,
@@ -560,95 +609,194 @@ class _VerifiedEcho extends ConsumerStatefulWidget {
 }
 
 class _VerifiedEchoState extends ConsumerState<_VerifiedEcho> {
-  // 0: blind audio, 1: slowed 0.8x, 2: English revealed, 3: bilingual revealed
-  int _stage = 0;
-  bool _done = false;
+  int stage = 0;
+  String? choice;
+  bool repeated = false;
+  bool heard = false;
+  bool started = false;
+  VerifiedReencounter get pair => widget.item;
+  Hit get hit => pair.hit;
+  String get attempt =>
+      '${hit.article.issue!.materialId}/${hit.article.issue!.subtitleSha256}/${hit.index}';
 
-  void _stepUnclear() {
-    if (_stage == 0) {
-      ref.play(widget.item.hit);
-      if (ref.read(practiceProvider.exists)) {
-        final cur = ref.read(practiceProvider);
-        if (cur.speed > 0.85) {
-          ref.read(practiceProvider.notifier).speed();
-        }
-      }
-    }
-    setState(() => _stage = (_stage + 1).clamp(0, 3));
+  List<String> get options {
+    final line = hit.clip.line.english.toLowerCase();
+    final other = <String>{
+      for (final link in hit.article.issue!.reviewLinks)
+        if (link.verified &&
+            link.targetCue != hit.index &&
+            !line.contains(link.exactSpan.toLowerCase()))
+          link.exactSpan,
+    }.take(2).toList();
+    other.insert(hit.index % (other.length + 1), pair.link.exactSpan);
+    return other;
   }
 
-  void _markUnderstood() {
-    final item = widget.item;
-    final materialId = item.hit.article.issue?.materialId ?? '';
-    final wpm = item.hit.article.issue?.analysis?.pace?.wpm ?? 0;
-    if (materialId.isNotEmpty) {
+  void play({bool slow = false}) {
+    repeated = repeated || started;
+    started = true;
+    if (slow) setState(() => stage = 1);
+    ref.read(practiceProvider.notifier).review([
+      hit.clip,
+    ], onceAt: slow ? .8 : 1);
+  }
+
+  void answer(String value) {
+    if (!heard || choice != null) return;
+    final correct = value == pair.link.exactSpan;
+    if (!widget.example) {
+      final info = hit.article.issue!;
       ref
           .read(editionProvider.notifier)
           .recordFirstListen(
             FirstListenRecord(
-              materialId: materialId,
-              wpm: wpm,
-              correct: true,
-              assisted: _stage >= 2,
-              slowed: _stage >= 1,
-              replayed: _stage >= 1,
+              materialId: info.materialId,
+              attemptKey: attempt,
+              wpm: info.analysis?.pace?.wpm ?? 0,
+              correct: correct,
+              assisted: stage > 0,
+              slowed: stage > 0,
+              replayed: repeated,
               contextType: 'revisit_new',
               atMs: DateTime.now().millisecondsSinceEpoch,
             ),
           );
     }
     setState(() {
-      _stage = 3;
-      _done = true;
+      choice = value;
+      stage = 3;
     });
   }
 
   @override
   Widget build(BuildContext context) {
-    final skipKey = revisitSkipKey(widget.item);
-    if (ref.watch(editionProvider).isRevisitSkipped(skipKey, DateTime.now())) {
-      return const SizedBox.shrink();
-    }
-    final item = widget.item;
-    final link = item.link;
-    final hit = item.hit;
+    final item = pair, link = item.link;
     final original = item.original;
-    final revealed = _stage >= 2;
+    final playback = ref.watch(practiceProvider);
+    ref.listen(practiceProvider, (prev, next) {
+      if (started && next.completed(hit.clip.key) && !heard) {
+        repeated =
+            ref.read(editionProvider.notifier).previouslyHeard(hit.clip.key) ||
+            repeated;
+        setState(() => heard = true);
+      }
+    });
+    final active =
+        playback.queue.isNotEmpty && playback.current.key == hit.clip.key;
+    final playing =
+        active && ref.watch(playbackProvider).asData?.value.playing == true;
+    final done = ref
+        .watch(editionProvider)
+        .firstListens
+        .any((r) => r.attemptKey == attempt && r.contextType == 'revisit_new');
+    final note = original?.article.notes
+        .where(
+          (n) =>
+              n.index == original.index &&
+              n.term.toLowerCase() == link.term.toLowerCase(),
+        )
+        .firstOrNull;
+    final choices = options;
+    final revealed = stage >= 2;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         const SizedBox(height: 12),
+        Overline(link.isSynthetic ? '情境對話　／　合成語音' : '新聞對照'),
+        const SizedBox(height: 6),
+        Text(
+          revealed ? link.term : hit.article.story.title,
+          style: context.serif(revealed ? 28 : 23, height: 1.2),
+        ),
+        if (!revealed && link.scenarioZh.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(top: 7),
+            child: Text(
+              link.scenarioZh,
+              style: context.meta.copyWith(fontSize: 15),
+            ),
+          ),
+        const SizedBox(height: 12),
         Wrap(
-          spacing: 10,
-          runSpacing: 4,
+          spacing: 8,
+          runSpacing: 6,
           crossAxisAlignment: WrapCrossAlignment.center,
           children: [
-            if (revealed || widget.example)
-              Text(
-                link.term,
-                style: context
-                    .serif(28, height: 1.15)
-                    .copyWith(fontWeight: FontWeight.w600),
-              )
-            else
-              Text(
-                '先聽情境對話，再揭曉目標說法',
-                style: context.serif(20, height: 1.25),
+            ActionButton(
+              playing
+                  ? '暫停'
+                  : active && playback.error
+                  ? '重新載入'
+                  : heard
+                  ? '再聽一次'
+                  : '聽 ${((hit.article.ends[hit.index] - hit.article.starts[hit.index]) / 1000).round()} 秒',
+              playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
+              () {
+                if (playing ||
+                    (active && started && !heard && !playback.error)) {
+                  ref.read(practiceProvider.notifier).toggle();
+                } else {
+                  play();
+                }
+              },
+            ),
+            if (heard && stage < 3)
+              TextButton(
+                onPressed: () =>
+                    stage == 0 ? play(slow: true) : setState(() => stage++),
+                child: Text(switch (stage) {
+                  0 => '慢放 0.8×',
+                  1 => '看英文',
+                  _ => '看翻譯與用法',
+                }),
               ),
-            if (link.isSynthetic)
-              Text('原創情境・合成語音', style: context.meta),
+            if (!revealed)
+              TextButton(
+                onPressed: () {
+                  ref.stopNews();
+                  ref
+                      .read(editionProvider.notifier)
+                      .skipRevisitToday(revisitSkipKey(item));
+                },
+                child: const Text('今天跳過'),
+              ),
           ],
         ),
-        if (link.scenarioZh.isNotEmpty)
-          Padding(
-            padding: const EdgeInsets.only(top: 4),
-            child: Text('情境：${link.scenarioZh}', style: context.meta),
-          ),
-        const SizedBox(height: 10),
-        _Recording(hit, link.isSynthetic ? '情境對話' : '換個情境'),
+        if (heard && !revealed) ...[
+          const SizedBox(height: 12),
+          if (choices.length > 1) ...[
+            Text(
+              done ? '已練過這題，重練不計分' : '剛才聽到哪個說法？',
+              style: context.meta.copyWith(fontSize: 16),
+            ),
+            const SizedBox(height: 6),
+            for (final text in choices)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 6),
+                child: OutlinedButton(
+                  onPressed: () => answer(text),
+                  child: Text(text),
+                ),
+              ),
+          ] else
+            TextButton(
+              onPressed: () => setState(() => stage = 3),
+              child: const Text('揭曉原句'),
+            ),
+        ],
         if (revealed) ...[
+          if (choice != null)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 8),
+              child: Text(
+                choice == link.exactSpan
+                    ? '答對了！再聽聽它在新聞裡的用法。'
+                    : '你選了「$choice」。再聽一次標示的片語。',
+                style: context.meta.copyWith(fontSize: 16),
+              ),
+            ),
           Container(
-            padding: const EdgeInsets.all(16),
+            padding: const EdgeInsets.all(14),
             color: context.ink.activeSubtitle,
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -659,76 +807,58 @@ class _VerifiedEchoState extends ConsumerState<_VerifiedEcho> {
                   phraseOffset: item.offset,
                   size: 20,
                 ),
-                if (_stage >= 3) ...[
+                if (stage >= 3) ...[
                   const SizedBox(height: 8),
-                  Text(
-                    hit.clip.line.chinese,
-                    style: context.meta.copyWith(fontSize: 16),
-                  ),
-                  const SizedBox(height: 10),
+                  Text(hit.clip.line.chinese),
+                  const SizedBox(height: 6),
                   Text(
                     link.whySameUseZh,
-                    style: TextStyle(color: context.ink.primary, height: 1.5),
+                    style: context.meta.copyWith(fontSize: 15),
                   ),
                 ],
               ],
             ),
           ),
-          const SizedBox(height: 8),
-          if (original != null && original.article.playable)
-            _Recording(original, '回到新聞原句'),
-        ],
-        const SizedBox(height: 8),
-        Wrap(
-          spacing: 8,
-          runSpacing: 6,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          children: [
-            if (_stage < 3)
-              OutlinedButton(
-                onPressed: _stepUnclear,
-                child: Text(
-                  switch (_stage) {
-                    0 => '沒聽清（慢放 0.8×）',
-                    1 => '沒聽清（看英文）',
-                    _ => '看繁中與用法',
-                  },
+          if (original != null) ...[
+            _Recording(original, '新聞原句'),
+            Wrap(
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                if (note != null)
+                  TermBookmark(WordUse(original.article, note))
+                else
+                  SaveButton(original.clip.key),
+                const Text('收藏新聞原句'),
+                TextButton(
+                  onPressed: () => openArticlePlayer(
+                    context,
+                    ref,
+                    original.article,
+                    index: original.index,
+                  ),
+                  child: Text('跳回新聞 ${original.timestamp}'),
                 ),
-              ),
-            if (!_done)
-              TextButton.icon(
-                onPressed: _markUnderstood,
-                icon: const Icon(Icons.check_rounded, size: 18),
-                label: const Text('聽懂了（新語境）'),
-              )
-            else
-              Text('已記錄為新語境聽懂', style: context.meta),
-            TextButton(
-              onPressed: () {
-                ref.stopNews();
-                ref.read(editionProvider.notifier).skipRevisitToday(skipKey);
-              },
-              child: const Text('今天跳過'),
+              ],
             ),
-            TextButton.icon(
+          ],
+        ],
+        Wrap(
+          spacing: 10,
+          children: [
+            TextButton(
               onPressed: () => openArticlePlayer(
                 context,
                 ref,
                 hit.article,
                 index: hit.index,
               ),
-              icon: const Icon(Icons.podcasts, size: 18),
-              label: const Text('聽完整 Podcast'),
+              child: Text('從 ${hit.timestamp} 聽下去'),
             ),
-            if (original != null)
+            if (hit.index != 0)
               TextButton(
-                onPressed: () => openArticlePlayer(
-                  context,
-                  ref,
-                  original.article,
-                  index: original.index,
-                ),
-                child: Text('跳回新聞 ${original.timestamp}'),
+                onPressed: () =>
+                    openArticlePlayer(context, ref, hit.article, index: 0),
+                child: const Text('從頭聽整集'),
               ),
           ],
         ),

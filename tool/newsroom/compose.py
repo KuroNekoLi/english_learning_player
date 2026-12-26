@@ -82,18 +82,16 @@ def find_pair(stories):
                 index.setdefault(w,[]).append((j,c))
     best=None
     for key,rows in index.items():
-        if len(rows)>60: continue
+        if len(rows)>60 or key in {'and then','right now','but then','and they','and that','and this','you know','there is','there are','and the'}: continue
         for (a,x),(b,y) in combinations(rows,2):
             if a==b or x['en'].lower()==y['en'].lower() or x['zh']==y['zh']:continue
             zh=shared_zh(x['zh'],y['zh'])
             if not zh:continue
-            # Require an existing learning annotation or an exact two-word expression.
-            linked=any(key==v.lower() for c in [x,y] for v,_ in c['teach'])
-            if not linked and ' ' not in key:continue
+            # Require an existing learning annotation on each side.
+            linked=all(any(key==v.lower() for v,_ in c['teach']) for c in [x,y])
+            if not linked:continue
             if ' ' not in key and (len(key)<6 or min(len(x['en']),len(y['en']))<18):continue
             overlap = headline_overlap(stories[a], x) + headline_overlap(stories[b], y)
-            if not overlap and any(s.get('title') for s in (stories[a], stories[b])) and not linked:
-                continue
             rank=(14*int(linked)+5*int(' ' in key)+x['score']+y['score']+4*min(overlap,4)+
                   2*min(4,len(zh))+int(zh in ''.join(stories[a]['topics']+stories[b]['topics']))*4)
             if best is None or rank>best[0]:

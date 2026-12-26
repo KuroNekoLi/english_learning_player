@@ -8,6 +8,7 @@ import '../../library/library_view_model.dart';
 import 'daily_catalog.dart';
 import 'daily_layout.dart';
 import 'front_view.dart';
+import 'episode_feature.dart';
 import 'library_reading.dart';
 import 'news_view_model.dart';
 import 'news_library.dart';
@@ -117,7 +118,10 @@ class _NewsState extends ConsumerState<NewsPage> {
                         : 'PODCAST　 /　 ${podcast!.publisher}',
                   ),
                   for (final show in shows) CatalogTile(show),
-                  if (podcast != null)
+                  if (podcast != null &&
+                      (podcast.issue?.reviewLinks.isNotEmpty ?? false))
+                    EpisodeFeature(podcast, items)
+                  else if (podcast != null)
                     LayoutBuilder(
                       builder: (context, box) {
                         final cover = InkWell(
@@ -147,7 +151,11 @@ class _NewsState extends ConsumerState<NewsPage> {
                     )
                   else if (shows.isEmpty)
                     const Text('新節目上架後會出現在這裡。'),
-                  for (final episode in podcasts.skip(1)) ArticleRow(episode),
+                  for (final episode in podcasts.skip(1))
+                    if (episode.issue?.reviewLinks.isNotEmpty ?? false)
+                      EpisodeFeature(episode, items)
+                    else
+                      ArticleRow(episode),
                   const Divider(height: 32),
                   Text('匯入自製節目的雙語字幕，和新聞一起查句、填空、複習。', style: context.meta),
                   Align(

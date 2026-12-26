@@ -84,20 +84,7 @@ Future<void> openArticlePlayer(
       ReaderPage(
         article,
         index: validIndex,
-        material:
-            item ??
-            LearningMaterial(
-              id: issue.materialId,
-              ownerId: scope.ownerId,
-              title: article.story.title,
-              audioAssetId: issue.materialId,
-              status: MaterialStatus.cloudReady,
-              createdAt: issue.issuedAt ?? DateTime.now().toUtc(),
-              publishedAt: issue.issuedAt,
-              audioSha256: issue.audioSha256,
-              hasOfflineAudio: false,
-              isPlatform: true,
-            ),
+        material: item ?? _material(article, issue, scope.ownerId),
         playbackLoader: canUseSyncedPlayer ? null : loader,
       ),
       routeName: '/player/${issue.materialId}',
@@ -152,3 +139,29 @@ Future<void> pushPlayer(BuildContext context, WidgetRef ref, PlayerPage page) =>
 void _message(BuildContext context, String message) =>
     ScaffoldMessenger.of(context)
         .showSnackBar(SnackBar(content: Text(message)));
+
+LearningMaterial _material(Article article, IssueInfo issue, String ownerId) =>
+    LearningMaterial(
+      id: issue.materialId,
+      ownerId: ownerId,
+      title: article.story.title,
+      audioAssetId: issue.materialId,
+      status: MaterialStatus.cloudReady,
+      createdAt: issue.issuedAt ?? DateTime.now().toUtc(),
+      publishedAt: issue.issuedAt,
+      audioSha256: issue.audioSha256,
+      hasOfflineAudio: false,
+      isPlatform: true,
+    );
+
+Future<Uri> previewUri(WidgetRef ref, Article article) async {
+  if (article.previewRecording != null) return article.previewRecording!;
+  final issue = article.issue!;
+  final owner = ref.read(accountScopeProvider).ownerId;
+  final loader = ref.read(sharedOriginalLoaderProvider)(issue);
+  if (loader == null || ref.read(localResetGateProvider)) {
+    throw StateError('Shared audio unavailable');
+  }
+  final bundle = await loader.load(_material(article, issue, owner));
+  return bundle.source.uri;
+}

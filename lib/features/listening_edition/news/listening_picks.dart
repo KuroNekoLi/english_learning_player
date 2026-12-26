@@ -43,6 +43,25 @@ class ListeningProfile {
   final double sentenceWords;
   final List<String> tokens;
   final Hit sample;
+  PreviewAnalysis? get window {
+    final span = article.issue?.analysis?.preview;
+    if (span == null ||
+        span.firstCue != sample.index ||
+        span.lastCue >= article.ends.length ||
+        span.firstCue == span.lastCue ||
+        article.starts[span.firstCue] != span.startMs ||
+        article.ends[span.lastCue] != span.endMs ||
+        span.durationMs < 5000 ||
+        (article.previewRecording == null &&
+            article.story.cloudMaterialId == null)) {
+      return null;
+    }
+    return span;
+  }
+
+  int get previewMs =>
+      window?.durationMs ??
+      article.ends[sample.index] - article.starts[sample.index];
   final double? multiClauseRatio;
   final double? lexiconKnownShare;
   final bool fromServerAnalysis;
@@ -91,7 +110,8 @@ class ListeningProfile {
     final text = lines.map((l) => l.english).join(' ');
     final tokens = _words(text);
     final duration = a.ends.last - a.starts.first;
-    final pace = analysis?.pace?.wpm ?? (tokens.length * 60000 / duration).round();
+    final pace =
+        analysis?.pace?.wpm ?? (tokens.length * 60000 / duration).round();
     if (tokens.length < 40 || pace < 55 || pace > 320) return null;
     double? sentenceWords = analysis?.sentences?.meanWords;
     if (sentenceWords == null) {
@@ -110,7 +130,17 @@ class ListeningProfile {
       a.target,
       ...samples,
     ];
-    final sample = preferred.firstWhere(samples.contains);
+    final range = analysis?.preview;
+    final sample =
+        range != null &&
+            range.lastCue < lines.length &&
+            range.firstCue < range.lastCue &&
+            range.durationMs >= 5000 &&
+            a.starts[range.firstCue] == range.startMs &&
+            a.ends[range.lastCue] == range.endMs &&
+            (a.previewRecording != null || a.story.cloudMaterialId != null)
+        ? range.firstCue
+        : preferred.firstWhere(samples.contains);
     return ListeningProfile._(
       a,
       pace,
@@ -119,7 +149,8 @@ class ListeningProfile {
       (article: a, index: sample),
       multiClauseRatio: analysis?.syntax?.multiClauseRatio,
       lexiconKnownShare: analysis?.vocabulary?.knownShare,
-      fromServerAnalysis: analysis != null &&
+      fromServerAnalysis:
+          analysis != null &&
           (analysis.pace != null || analysis.sentences != null),
     );
   }
@@ -159,10 +190,7 @@ List<RankedNews> rankNews(Iterable<Article> articles) {
         profile: p,
         repeated: repeated[p]!,
         difficulty: difficulty(p),
-        reasons: [
-          '約每分鐘 ${p.wpm} 字',
-          '平均每句 ${p.sentenceWords.round()} 字',
-        ],
+        reasons: ['約每分鐘 ${p.wpm} 字', '平均每句 ${p.sentenceWords.round()} 字'],
       ),
   ];
   scored.sort((a, b) => a.difficulty.compareTo(b.difficulty));
@@ -182,7 +210,10 @@ class ComfortBaseline {
   final int distinctArticles;
 
   static ComfortBaseline? compute(List<FirstListenRecord> records) {
-    final valid = records.where((r) => r.isValidComfortSample).toList();
+    final valid = records
+        .where((r) => r.isValidComfortSample)
+        .take(30)
+        .toList();
     final materials = valid.map((r) => r.materialId).toSet();
     if (valid.length < 5 || materials.length < 3) return null;
     final wpms = valid.map((r) => r.wpm).toList()..sort();
@@ -222,7 +253,9 @@ int _stableCompare(ListeningProfile a, ListeningProfile b) {
   final completenessB =
       (b.article.issue?.analysis != null ? 1 : 0) +
       (b.article.feature != null ? 1 : 0);
-  if (completenessA != completenessB) return completenessB.compareTo(completenessA);
+  if (completenessA != completenessB) {
+    return completenessB.compareTo(completenessA);
+  }
   final dateA = a.article.issue?.issuedAt?.millisecondsSinceEpoch ?? 0;
   final dateB = b.article.issue?.issuedAt?.millisecondsSinceEpoch ?? 0;
   if (dateA != dateB) return dateB.compareTo(dateA);
@@ -240,7 +273,9 @@ PersonalRanking personalRankNews(
   final baseline = journal.personalRecommendations
       ? ComfortBaseline.compute(journal.firstListens)
       : null;
-  if (!journal.personalRecommendations || baseline == null || baseRanked.length < 2) {
+  if (!journal.personalRecommendations ||
+      baseline == null ||
+      baseRanked.length < 2) {
     return PersonalRanking(
       easy: laneNews(baseRanked, ListeningLane.easy),
       stretch: laneNews(baseRanked, ListeningLane.stretch),
@@ -263,11 +298,19 @@ PersonalRanking personalRankNews(
   // Easy: near/below comfort pace, shorter sentences, more known words, fewer multi-clauses.
   double easyScore(RankedNews r) {
     final p = r.profile;
-    final pacePenalty = (p.wpm - comfort) / 25.0;
+    final delta = (p.wpm - comfort * .93) / comfort;
+    final pacePenalty = delta.abs() * (delta > 0 ? 7 : 4);
     final sentPenalty = (p.sentenceWords - 12.0) / 8.0;
     final clausePenalty = (p.multiClauseRatio ?? 0.3) * 1.2;
     final knownBonus = known.isEmpty ? 0.0 : knownRatio(p) * 1.5;
-    return pacePenalty + 0.45 * sentPenalty + 0.35 * clausePenalty - knownBonus;
+    final rarePenalty = p.lexiconKnownShare == null
+        ? 0
+        : .45 * (1 - p.lexiconKnownShare!);
+    return pacePenalty +
+        0.45 * sentPenalty +
+        0.35 * clausePenalty +
+        rarePenalty -
+        knownBonus;
   }
 
   // Stretch: gently elevate ONE dimension (~+10% pace, keeping sentence/clause manageable).
@@ -279,7 +322,11 @@ PersonalRanking personalRankNews(
     final tooHardPenalty = p.wpm > comfort * 1.45 ? 1.2 : 0.0;
     final sentControl = math.max(0.0, p.sentenceWords - 16.0) / 10.0;
     final clauseGentle = (p.multiClauseRatio ?? 0.3) > 0.6 ? 0.6 : 0.0;
-    return paceGap + tooSlowPenalty + tooHardPenalty + 0.4 * sentControl + clauseGentle;
+    return paceGap +
+        tooSlowPenalty +
+        tooHardPenalty +
+        0.4 * sentControl +
+        clauseGentle;
   }
 
   List<String> buildEasyReasons(RankedNews r) {
@@ -287,7 +334,7 @@ PersonalRanking personalRankNews(
     final diff = p.wpm - comfort;
     final reasons = <String>[
       if (diff <= -8)
-        '約每分鐘 ${p.wpm} 字，比你最近聽懂的稍慢'
+        '約每分鐘 ${p.wpm} 字，比參考語速慢 ${-diff} 字'
       else if (diff.abs() < 8)
         '約每分鐘 ${p.wpm} 字，接近你最近聽懂的語速'
       else
@@ -310,7 +357,11 @@ PersonalRanking personalRankNews(
       if (pct >= 4 && pct <= 22)
         '比舒適語速快約 $pct%，適合小幅挑戰'
       else
-        '約每分鐘 ${p.wpm} 字（略高於舒適區）',
+        '約每分鐘 ${p.wpm} 字，${pct == 0
+            ? "接近參考語速"
+            : pct > 0
+            ? "比參考快 $pct%"
+            : "比參考慢 ${-pct}%"}',
     ];
     if (p.multiClauseRatio != null && p.multiClauseRatio! <= 0.45) {
       reasons.add('句構負荷維持在可理解範圍');
@@ -320,36 +371,47 @@ PersonalRanking personalRankNews(
     return reasons.take(2).toList();
   }
 
-  final sortedEasy = [...baseRanked]..sort((a, b) {
-    final cmp = easyScore(a).compareTo(easyScore(b));
-    return cmp != 0 ? cmp : _stableCompare(a.profile, b.profile);
-  });
-  final split = (sortedEasy.length / 2).ceil().clamp(1, sortedEasy.length - 1);
-  final easyItems = sortedEasy
-      .take(split)
-      .map((r) => (
-            profile: r.profile,
-            difficulty: r.difficulty,
-            repeated: r.repeated,
-            reasons: buildEasyReasons(r),
-          ))
+  final sortedEasy = [...baseRanked]
+    ..sort((a, b) {
+      final cmp = easyScore(a).compareTo(easyScore(b));
+      return cmp != 0 ? cmp : _stableCompare(a.profile, b.profile);
+    });
+  final within = sortedEasy
+      .where((r) => r.profile.wpm <= comfort * 1.035)
+      .toList();
+  final easyItems = (within.isNotEmpty ? within : sortedEasy.take(1))
+      .map(
+        (r) => (
+          profile: r.profile,
+          difficulty: r.difficulty,
+          repeated: r.repeated,
+          reasons: buildEasyReasons(r),
+        ),
+      )
       .toList();
   final easyIds = easyItems.map((r) => r.profile.article.id).toSet();
 
-  final stretchPool = baseRanked
-      .where((r) => !easyIds.contains(r.profile.article.id))
-      .toList()
-    ..sort((a, b) {
-      final cmp = stretchScore(a).compareTo(stretchScore(b));
-      return cmp != 0 ? cmp : _stableCompare(a.profile, b.profile);
-    });
+  final stretchPool =
+      baseRanked
+          .where(
+            (r) =>
+                !easyIds.contains(r.profile.article.id) &&
+                r.profile.wpm <= comfort * 1.35,
+          )
+          .toList()
+        ..sort((a, b) {
+          final cmp = stretchScore(a).compareTo(stretchScore(b));
+          return cmp != 0 ? cmp : _stableCompare(a.profile, b.profile);
+        });
   final stretchItems = stretchPool
-      .map((r) => (
-            profile: r.profile,
-            difficulty: r.difficulty,
-            repeated: r.repeated,
-            reasons: buildStretchReasons(r),
-          ))
+      .map(
+        (r) => (
+          profile: r.profile,
+          difficulty: r.difficulty,
+          repeated: r.repeated,
+          reasons: buildStretchReasons(r),
+        ),
+      )
       .toList();
 
   return PersonalRanking(
@@ -530,7 +592,7 @@ List<VerifiedReencounter> matchVerifiedRevisit(
       if (a.issue != null && a.issue!.materialId.isNotEmpty)
         a.issue!.materialId: a,
   };
-  final seedTerms = seeds.map((s) => s.term.trim().toLowerCase()).toSet();
+
   final results = <VerifiedReencounter>[];
   final seen = <String>{};
 
@@ -539,7 +601,8 @@ List<VerifiedReencounter> matchVerifiedRevisit(
     if (!target.playable || links.isEmpty) continue;
     for (final link in links) {
       if (!link.verified) continue;
-      if (link.availableFrom != null && link.availableFrom!.isAfter(currentNow)) {
+      if (link.availableFrom != null &&
+          link.availableFrom!.isAfter(currentNow)) {
         continue;
       }
       final source = byMaterialId[link.sourceMaterialId];
@@ -558,14 +621,17 @@ List<VerifiedReencounter> matchVerifiedRevisit(
         link.exactSpan.toLowerCase(),
       );
       if (offset < 0) continue;
-      final matchedSaved =
-          seedTerms.contains(link.term.toLowerCase()) ||
-          seeds.any(
-            (s) =>
-                s.original != null &&
-                s.original!.article.issue?.materialId == link.sourceMaterialId &&
-                s.original!.index == link.sourceCue,
-          );
+      final matchedSaved = seeds.any(
+        (s) =>
+            s.term.trim().toLowerCase() == link.term.trim().toLowerCase() &&
+            ((s.original == null &&
+                    s.sourceIds.contains(link.sourceMaterialId)) ||
+                (s.original?.article.issue?.materialId ==
+                        link.sourceMaterialId &&
+                    s.original?.article.issue?.subtitleSha256 ==
+                        link.sourceSubtitleSha256 &&
+                    s.original?.index == link.sourceCue)),
+      );
       if (!matchedSaved && !includeExamples) continue;
       final key = '${target.id}:${link.targetCue}:${link.senseId}';
       if (!seen.add(key)) continue;
@@ -579,7 +645,9 @@ List<VerifiedReencounter> matchVerifiedRevisit(
     }
   }
   results.sort((a, b) {
-    final savedCmp = (b.fromSavedSeed ? 1 : 0).compareTo(a.fromSavedSeed ? 1 : 0);
+    final savedCmp = (b.fromSavedSeed ? 1 : 0).compareTo(
+      a.fromSavedSeed ? 1 : 0,
+    );
     return savedCmp != 0 ? savedCmp : a.link.term.compareTo(b.link.term);
   });
   return results;
@@ -602,10 +670,14 @@ class RevisitStats {
     for (final r in records) {
       if (r.contextType == 'revisit_new') {
         newTotal++;
-        if (r.correct && !r.assisted && !r.slowed) newUnassisted++;
+        if (r.correct && !r.assisted && !r.slowed && !r.replayed) {
+          newUnassisted++;
+        }
       } else if (r.contextType == 'revisit_same') {
         sameTotal++;
-        if (r.correct && !r.assisted && !r.slowed) sameUnassisted++;
+        if (r.correct && !r.assisted && !r.slowed && !r.replayed) {
+          sameUnassisted++;
+        }
       }
     }
     return RevisitStats(

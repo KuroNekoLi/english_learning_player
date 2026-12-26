@@ -1,4 +1,16 @@
 # VPS 每日教材與清理操作
+## 2026-12-26 起的隔日 Podcast
+
+本節取代下方的 Windows 發布說明。全程由 VPS 執行。台北時間 00:20 的 `elp-newsroom-podcast-prompt.timer` 選取共用新聞並排除前七日用過的義項。00:35 的 `elp-newsroom-podcast.timer` 只處理昨天的選題及今天的刊期。使用 Gemini 生成與第二次審稿、Chirp3-HD 雙人配音、FFmpeg 完整解碼、雙語 SRT、Dart Learning Kit 以及 Coordinator 伺服器原生驗證。只透過原有 Publisher 發布。目錄服務每 15 分鐘同步，正式索引的內容摘要、教材 ID、音檔及字幕摘要均吻合後才回報 INDEX_CONFIRMED。
+
+- 在 VPS 查詢 `systemctl list-timers 'elp-newsroom-podcast*'`、`systemctl status elp-newsroom-podcast.service`、`journalctl -u elp-newsroom-podcast.service` 與 `/var/lib/elp-podcast/last-run.json`。服務是 oneshot，完成後 inactive 且 Result=success 屬正常。
+- NO_TARGETS 只接受當日明確的 SKIPPED 結果。缺少選題、日期不符、來源不一致會失敗。FAILED 先檢查日誌與身分授權。WAITING_FOR_INDEX 是已發布等索引，INDEX_PENDING 或 INDEX_UNAVAILABLE 請先確認 candidates 服務與讀權。一天一集，失敗依限額重試，保留既有稿件、音檔與收據。成本上限依程式估算，並非雲端帳單硬上限。
+- 同日重跑用 `sudo systemctl start elp-newsroom-podcast.service`。若已有該日發布收據只重新核對索引。不要刪除 cache 或手動修改收據強制再發。生成服務與選題目錄分離。Windows 工作 ELP-Newsroom-DailyPodcast 已停用，本機只支援 `python -B tool/newsroom/run_windows_daily_podcast.py --dry-run`，仍會使用本機雲端授權及配額。
+- VPS 生成身分為既有專用 Google 服務帳號 codepilot-original-worker。既有 Publisher 在隔離的 broker 容器內，僅透過該服務帳號上的 elpPodcastAccessToken 自訂角色取得 30 分鐘的短效憑證。該角色只有 iam.serviceAccounts.getAccessToken。未新增私鑰。生成容器不掛載 Publisher 私鑰、Docker socket 或 Windows 憑證。Coordinator 使用獨立的 elp-daily-podcast-linux-v1 身分與 bbc.pipeline 能力，經管理 API 註冊。enroll.mjs 僅在 Coordinator 容器內執行，輸出只可直接導向 root 專用的 /etc/elp-podcast/worker.json，權限 0600。不可輸出至終端、工單或 Git。
+- 重新部署用 `python -B tool/newsroom/build_podcast_release.py <新的輸出檔.tar>` 建立白名單封裝。經驗證的 SSH 傳到 VPS，核對 SHA-256 後由 root 解至 /opt/elp-podcast/releases/<摘要>。保留 /var/lib/elp-podcast、/etc/elp-podcast、既有選題目錄與工具映像。cache 子目錄由 65532:65532 持有且權限 0700。從釋出目錄以 root 執行 `bash tool/newsroom/vps_podcast/activate.sh`，再確認 timer 已 enable 且 active。腳本保留上次釋出路徑及原始選題腳本。先跑測試與 dry-run，確定舊發布端已停止才啟動 timer。
+- 回退先暫停生成 timer，確認沒有運作中的發布工作。以 /opt/elp-podcast/backup/previous-release 記錄的上一版執行 activate.sh，驗證後恢復 timer。不可雙邊發行。Podcast 詞彙打包透過 elp-newsroom-candidates.service.d/elp-podcast-terms.conf 指定增量版本，回退時只移除此覆寫並 daemon-reload。選題與其餘新聞編排沿用既有服務。
+- 2026-12-26 完整驗收《更新住房福利與合規申報》orig_274bf865627747a1。50.97 秒、8 輪、3 筆已驗證的原新聞對照。Coordinator 記錄為 Linux 發布，伺服器驗證通過，正式目錄回讀與實際播放通過。同日重跑未改變狀態與收據。本次手動啟動 systemd 服務驗收，首次定時啟動待 12/27 凌晨。
+
 
 ## 每日與歷史教材共用流程（2026-12-22）
 
