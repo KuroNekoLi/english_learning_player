@@ -108,11 +108,15 @@ class CommuterQueueState {
     this.items = const [],
     this.currentIndex = 0,
     this.active = false,
+    this.completedCount = 0,
+    this.lastCompletedSeconds = 0,
   });
 
   final List<DailyEntry> items;
   final int currentIndex;
   final bool active;
+  final int completedCount;
+  final int lastCompletedSeconds;
 
   DailyEntry? get current =>
       active && currentIndex >= 0 && currentIndex < items.length
@@ -163,8 +167,14 @@ class CommuterQueueNotifier extends Notifier<CommuterQueueState> {
   }
 
   DailyEntry? advance() {
+    final finished = state.current;
+    final finishedSec = finished == null ? 0 : estimateEntrySeconds(finished);
+    final nextCount = state.completedCount + (finished == null ? 0 : 1);
     if (!state.hasNext) {
-      state = const CommuterQueueState();
+      state = CommuterQueueState(
+        completedCount: nextCount,
+        lastCompletedSeconds: finishedSec,
+      );
       return null;
     }
     final next = state.currentIndex + 1;
@@ -172,6 +182,8 @@ class CommuterQueueNotifier extends Notifier<CommuterQueueState> {
       items: state.items,
       currentIndex: next,
       active: true,
+      completedCount: nextCount,
+      lastCompletedSeconds: finishedSec,
     );
     return state.items[next];
   }

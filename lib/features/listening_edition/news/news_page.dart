@@ -23,10 +23,14 @@ class NewsPage extends ConsumerStatefulWidget {
     required this.section,
     required this.select,
     required this.signedIn,
+    this.habitBanner,
+    this.reviewHeader,
   });
   final int section;
   final ValueChanged<int> select;
   final bool signedIn;
+  final Widget? habitBanner;
+  final Widget? reviewHeader;
   @override
   ConsumerState<NewsPage> createState() => _NewsState();
 }
@@ -109,8 +113,9 @@ class _NewsState extends ConsumerState<NewsPage> {
                 rows,
                 select: widget.select,
                 signedIn: widget.signedIn,
+                habitBanner: widget.habitBanner,
               ),
-              1 => UnifiedReviewView(items: items),
+              1 => UnifiedReviewView(items: items, header: widget.reviewHeader),
               2 => Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [

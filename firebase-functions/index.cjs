@@ -259,6 +259,18 @@ exports.journalWordContextChange = onDocumentWritten({
   document: 'users/{uid}/wordContexts/{contextId}', region: deltaRegion, retry: true,
 }, (event) => usesV3()?v3Recovery.run(event.params.uid,'wordBank',event.id,{scope:'wordContexts',id:event.params.contextId}):deltaWriter(event,'wordContexts',event.params.contextId));
 
+const { createV3ReviewProjector } = require('./sync-v3-review.cjs');
+const v3Review = createV3ReviewProjector({ db: getFirestore(), FieldValue });
+exports.projectReviewCardChange = onDocumentWritten({
+  document: 'users/{uid}/reviewCards/{cardId}', region: deltaRegion, retry: true,
+}, (event) => v3Review({ uid: event.params.uid, eventId: event.id, scope: 'reviewCards', id: event.params.cardId }));
+exports.projectReviewLogChange = onDocumentWritten({
+  document: 'users/{uid}/reviewLogs/{logId}', region: deltaRegion, retry: true,
+}, (event) => v3Review({ uid: event.params.uid, eventId: event.id, scope: 'reviewLogs', id: event.params.logId }));
+exports.projectHabitDayChange = onDocumentWritten({
+  document: 'users/{uid}/habitDays/{localDay}', region: deltaRegion, retry: true,
+}, (event) => v3Review({ uid: event.params.uid, eventId: event.id, scope: 'habitDays', id: event.params.localDay }));
+
 // Candidate only. Both server and client gates default off.
 const contentVNextEnabled=defineBoolean('ELP_CONTENT_VNEXT_ENABLED',{default:false});
 const {searchVocabulary}=require('./vocabulary-query.cjs');

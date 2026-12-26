@@ -11,6 +11,7 @@ import 'shell_routes.dart';
 import '../features/listening_edition/edition_widgets.dart';
 import '../features/library/widgets/cloud_material_feed_page.dart';
 import '../features/player/widgets/recent_playback_mini_player.dart';
+import '../features/review/widgets/daily_habit_card.dart';
 import 'cloud_material_retrieval_route.dart';
 
 /// Presentation-only 4-tab shell. The existing root Navigator owns all detail and
@@ -88,7 +89,15 @@ class _ShellBodyState extends ConsumerState<_ShellBody> {
   @override
   Widget build(BuildContext context) {
     final pages = [
-      NewsPage(section: _section, select: _select, signedIn: widget.signedIn),
+      NewsPage(
+        section: _section,
+        select: _select,
+        signedIn: widget.signedIn,
+        habitBanner: DailyHabitCard(
+          onOpenReview: () => _select(ShellTab.review),
+        ),
+        reviewHeader: const ReviewCenterHeader(),
+      ),
       MyWorkspace(select: _select, signedIn: widget.signedIn),
       ...widget.pages(() => _select(ShellTab.account)),
     ];

@@ -1,0 +1,193 @@
+import 'dart:async';
+
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../core/db/account_database_providers.dart';
+import '../auth/firebase_session_controller.dart';
+import '../dictionary/dictionary_dependencies.dart';
+import '../listening_edition/edition_view_model.dart';
+import '../listening_edition/news/commuter_playlist.dart';
+import '../listening_edition/news/news_view_model.dart';
+import '../sync/data/firebase_sync_session_native.dart'
+    if (dart.library.js_interop) '../sync/data/firebase_sync_session_web.dart'
+    as platform;
+import 'data/review_repository.dart';
+import 'domain/fsrs_scheduler.dart';
+import 'domain/review_models.dart';
+import 'services/review_cloud_sync.dart';
+import 'services/review_legacy_backfill.dart';
+
+final class ReviewDashboardState {
+  const ReviewDashboardState({
+    this.totalCards = 0,
+    this.masteredCards = 0,
+    this.dueQueue = const [],
+    this.streak = const HabitStreakSummary(
+      streakDays: 0,
+      completedToday: false,
+      freezeUsedThisWeek: false,
+      today: DailyHabitActivity(localDay: ''),
+    ),
+    this.weeklyAccuracy,
+    this.syncStatus,
+  });
+
+  final int totalCards;
+  final int masteredCards;
+  final List<ReviewCard> dueQueue;
+  final HabitStreakSummary streak;
+  final double? weeklyAccuracy;
+  final String? syncStatus;
+
+  int get dueCount => dueQueue.length;
+  int get estimatedMinutes => (dueCount * 0.4).ceil().clamp(1, 15);
+}
+
+final reviewRepositoryProvider = FutureProvider<ReviewRepository>((ref) async {
+  final scope = ref.watch(accountScopeProvider);
+  final db = await ref.watch(localDatabaseProvider.future);
+  return ReviewRepository(db, ownerId: scope.ownerId);
+});
+
+final reviewDashboardProvider =
+    AsyncNotifierProvider<ReviewDashboardNotifier, ReviewDashboardState>(
+      ReviewDashboardNotifier.new,
+    );
+
+final class ReviewDashboardNotifier extends AsyncNotifier<ReviewDashboardState> {
+  String? _syncStatus;
+
+  @override
+  Future<ReviewDashboardState> build() async {
+    ref.listen<CommuterQueueState>(commuterQueueProvider, (prev, next) {
+      if (prev != null && next.completedCount > prev.completedCount) {
+        unawaited(
+          recordListening(
+            addSeconds: next.lastCompletedSeconds,
+            articleCompleted: true,
+          ),
+        );
+      }
+    });
+    final scope = ref.watch(accountScopeProvider);
+    final repo = await ref.watch(reviewRepositoryProvider.future);
+    final journal = ref.watch(editionProvider);
+    final articles = ref.watch(newsProvider).asData?.value ?? const [];
+    final wordBank =
+        ref.watch(savedDictionaryWordsProvider).asData?.value ?? const [];
+    final now = DateTime.now();
+    await backfillLegacyReviewCards(
+      repository: repo,
+      journal: journal,
+      articles: articles,
+      wordBank: wordBank,
+      now: now,
+    );
+    if (ref.read(accountScopeProvider).ownerId != scope.ownerId) {
+      return const ReviewDashboardState();
+    }
+    return _snapshot(repo, journal.dailyMinutesGoal, now);
+  }
+
+  Future<ReviewDashboardState> _snapshot(
+    ReviewRepository repo,
+    int goalMinutes,
+    DateTime now,
+  ) async {
+    final all = await repo.listCards();
+    final due = await repo.dueCards(now);
+    final days = await repo.recentHabitDays();
+    final logs = await repo.listLogs(limit: 120);
+    final weekAgo = now.subtract(const Duration(days: 7)).millisecondsSinceEpoch;
+    final weekLogs = logs.where((l) => l.reviewedAtMs >= weekAgo).toList();
+    final accuracy = weekLogs.isEmpty
+        ? null
+        : weekLogs.where((l) => l.rating != FsrsRating.again).length /
+              weekLogs.length;
+    return ReviewDashboardState(
+      totalCards: all.length,
+      masteredCards: all.where((c) => c.fsrs.isMastered).length,
+      dueQueue: due,
+      streak: computeHabitStreak(days, now, defaultGoalMinutes: goalMinutes),
+      weeklyAccuracy: accuracy,
+      syncStatus: _syncStatus,
+    );
+  }
+
+  Future<void> submitRating({
+    required ReviewCard card,
+    required FsrsRating rating,
+    String contextType = 'vocab_recall',
+    bool assisted = false,
+    bool slowed = false,
+  }) async {
+    final scope = ref.read(accountScopeProvider);
+    final repo = await ref.read(reviewRepositoryProvider.future);
+    final journal = ref.read(editionProvider);
+    final session = platform.watchSyncSession(ref);
+    final readOnly = session?.uid != null && scope.cloudUid != scope.ownerId;
+    await repo.recordReview(
+      card: card,
+      rating: rating,
+      now: DateTime.now(),
+      contextType: contextType,
+      assisted: assisted,
+      slowed: slowed,
+      goalMinutes: journal.dailyMinutesGoal,
+      readOnly: readOnly,
+    );
+    ref.invalidateSelf();
+    unawaited(syncNow());
+  }
+
+  Future<void> recordListening({
+    required int addSeconds,
+    bool articleCompleted = false,
+  }) async {
+    if (addSeconds <= 0 && !articleCompleted) return;
+    final scope = ref.read(accountScopeProvider);
+    final repo = await ref.read(reviewRepositoryProvider.future);
+    final journal = ref.read(editionProvider);
+    final session = platform.watchSyncSession(ref);
+    final readOnly = session?.uid != null && scope.cloudUid != scope.ownerId;
+    await repo.recordListeningProgress(
+      now: DateTime.now(),
+      addSeconds: addSeconds,
+      articleCompleted: articleCompleted,
+      goalMinutes: journal.dailyMinutesGoal,
+      readOnly: readOnly,
+    );
+    ref.invalidateSelf();
+  }
+
+  Future<void> syncNow() async {
+    final scope = ref.read(accountScopeProvider);
+    final session = platform.watchSyncSession(ref);
+    final endpoint = ref.read(platform.firebaseMediaEndpointProvider);
+    if (session == null || endpoint == null || session.uid == null) return;
+    final uid = session.uid!;
+    final repo = await ref.read(reviewRepositoryProvider.future);
+    final readOnly = scope.cloudUid != scope.ownerId;
+    final syncer = ReviewCloudSync(
+      endpoint: endpoint,
+      session: session,
+      http: ref.read(firebaseHttpProvider),
+    );
+    final res = await syncer.sync(
+      repository: repo,
+      uid: uid,
+      readOnly: readOnly,
+      isCurrent: () =>
+          ref.mounted && ref.read(accountScopeProvider).ownerId == scope.ownerId,
+    );
+    _syncStatus = res.available
+        ? '已同步（${res.pushed}/${res.pulled}）'
+        : '本機儲存中（雲端規則待啟用）';
+    if (ref.mounted) {
+      final journal = ref.read(editionProvider);
+      state = AsyncData(
+        await _snapshot(repo, journal.dailyMinutesGoal, DateTime.now()),
+      );
+    }
+  }
+}

@@ -7,8 +7,9 @@ import 'news_library.dart';
 
 /// Unified review destination merging Newsroom phrase/sentence review and WordBank.
 class UnifiedReviewView extends StatefulWidget {
-  const UnifiedReviewView({super.key, required this.items});
+  const UnifiedReviewView({super.key, required this.items, this.header});
   final List<Article> items;
+  final Widget? header;
 
   @override
   State<UnifiedReviewView> createState() => _UnifiedReviewViewState();
@@ -22,6 +23,7 @@ class _UnifiedReviewViewState extends State<UnifiedReviewView> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        ?widget.header,
         Padding(
           padding: const EdgeInsets.only(bottom: 18),
           child: Wrap(

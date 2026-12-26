@@ -31,10 +31,12 @@ class FrontView extends ConsumerStatefulWidget {
     super.key,
     required this.select,
     required this.signedIn,
+    this.habitBanner,
   });
   final List<DailyEntry> rows;
   final ValueChanged<int> select;
   final bool signedIn;
+  final Widget? habitBanner;
   @override
   ConsumerState<FrontView> createState() => _FrontState();
 }
@@ -244,6 +246,7 @@ class _FrontState extends ConsumerState<FrontView> with WidgetsBindingObserver {
           onOpenReview: () => widget.select(1),
           onSignIn: promptSignIn,
         ),
+        if (widget.signedIn) ?widget.habitBanner,
         if (widget.signedIn && !journal.onboardingDone)
           const CommuterOnboardingCard(),
         if (lead != null) LaneBar(lane, chooseLane),

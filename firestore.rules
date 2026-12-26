@@ -361,6 +361,93 @@ service cloud.firestore {
       allow write: if false;
     }
 
+    // Phase 2 FSRS-5 cross-device review state & daily commuter habit tracking.
+    // Strict owner isolation; read-only accounts cannot mutate review history.
+    match /users/{uid}/reviewCards/{cardId} {
+      function validReviewCard() {
+        let d = request.resource.data;
+        let keys = [
+          'schemaVersion', 'ownerId', 'cardId', 'sourceKind', 'sourceKey',
+          'payloadJson', 'dueAtMs', 'revision', 'updatedAtMs', 'opId'
+        ];
+        return d.keys().hasOnly(keys) && d.keys().hasAll(keys)
+          && d.schemaVersion == 1 && d.ownerId == uid && d.cardId == cardId
+          && cardId.matches('^[a-f0-9]{64}$')
+          && d.sourceKind in ['newsroom_vocab', 'newsroom_sentence', 'word_bank']
+          && d.sourceKey is string && d.sourceKey.size() > 0 && d.sourceKey.size() <= 512
+          && d.payloadJson is string && d.payloadJson.size() > 0 && d.payloadJson.size() <= 32768
+          && d.dueAtMs is int && d.dueAtMs >= 0
+          && d.revision is int && d.revision >= 1
+          && d.updatedAtMs is int && d.updatedAtMs >= 0
+          && d.opId is string && d.opId.matches('^[a-fA-F0-9-]{36}$');
+      }
+      allow read: if canReadOwner(uid);
+      allow create: if canWriteOwner(uid) && validReviewCard();
+      allow update: if canWriteOwner(uid) && validReviewCard()
+        && request.resource.data.revision >= resource.data.revision;
+      allow delete: if false;
+    }
+
+    match /users/{uid}/reviewLogs/{logId} {
+      function validReviewLog() {
+        let d = request.resource.data;
+        let keys = [
+          'schemaVersion', 'ownerId', 'logId', 'cardId', 'rating',
+          'contextType', 'assisted', 'slowed', 'reviewedAtMs'
+        ];
+        return d.keys().hasOnly(keys) && d.keys().hasAll(keys)
+          && d.schemaVersion == 1 && d.ownerId == uid && d.logId == logId
+          && logId.matches('^[a-fA-F0-9-]{36}$')
+          && d.cardId is string && d.cardId.matches('^[a-f0-9]{64}$')
+          && d.rating is int && d.rating >= 1 && d.rating <= 4
+          && d.contextType is string && d.contextType.size() > 0 && d.contextType.size() <= 64
+          && d.assisted is bool && d.slowed is bool
+          && d.reviewedAtMs is int && d.reviewedAtMs > 0;
+      }
+      allow read: if canReadOwner(uid);
+      // Append-only: offline devices converge by replaying unique UUID logs.
+      allow create: if canWriteOwner(uid) && validReviewLog();
+      allow update, delete: if false;
+    }
+
+    match /users/{uid}/habitDays/{localDay} {
+      function validHabitDay() {
+        let d = request.resource.data;
+        let keys = [
+          'schemaVersion', 'ownerId', 'localDay', 'listeningSeconds',
+          'reviewsDone', 'articlesDone', 'goalMinutes', 'updatedAtMs'
+        ];
+        return d.keys().hasOnly(keys) && d.keys().hasAll(keys)
+          && d.schemaVersion == 1 && d.ownerId == uid && d.localDay == localDay
+          && localDay.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+          && d.listeningSeconds is int && d.listeningSeconds >= 0
+          && d.reviewsDone is int && d.reviewsDone >= 0
+          && d.articlesDone is int && d.articlesDone >= 0
+          && d.goalMinutes is int && d.goalMinutes >= 1 && d.goalMinutes <= 120
+          && d.updatedAtMs is int && d.updatedAtMs >= 0;
+      }
+      allow read: if canReadOwner(uid);
+      allow create: if canWriteOwner(uid) && validHabitDay();
+      allow update: if canWriteOwner(uid) && validHabitDay()
+        && request.resource.data.listeningSeconds >= resource.data.listeningSeconds
+        && request.resource.data.reviewsDone >= resource.data.reviewsDone
+        && request.resource.data.articlesDone >= resource.data.articlesDone;
+      allow delete: if false;
+    }
+
+    match /users/{uid}/syncV3/reviewState {
+      allow get: if canReadOwner(uid);
+      allow list, write: if false;
+    }
+    match /users/{uid}/syncV3/reviewState/events/{eventId} {
+      allow read: if canReadOwner(uid);
+      allow write: if false;
+    }
+    match /users/{uid}/syncV3/reviewState/snapshots/{snapshotId} {
+      allow get: if canReadOwner(uid);
+      allow list, write: if false;
+    }
+
     // Shared Cloud Catalog SSOT: read-only for authenticated users; writes are
     // strictly server-only via Firebase Admin / Publisher.
     match /platformCatalog/v1/syncV3/{stateId} {

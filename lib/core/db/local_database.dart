@@ -5,6 +5,7 @@ import 'package:drift/drift.dart';
 import 'package:uuid/uuid.dart';
 
 import '../content/content_cache_schema.dart';
+import 'review_schema.dart';
 import 'word_bank_conflict_schema.dart';
 import '../sync/subtitle_outbox_entry.dart';
 import '../sync/learning_outbox_entry.dart';
@@ -13,7 +14,7 @@ class LocalDatabase extends GeneratedDatabase {
   LocalDatabase(super.executor);
 
   @override
-  int get schemaVersion => 35;
+  int get schemaVersion => 36;
 
   @override
   Iterable<TableInfo<Table, Object?>> get allSchemaEntities => const [];
@@ -101,6 +102,7 @@ class LocalDatabase extends GeneratedDatabase {
       await _createPersonalLearningSchema();
       await createContentCacheSchema(this);
       await createWordBankConflictSchema(this);
+      await createReviewSchema(this);
     },
     onUpgrade: (migrator, from, to) async {
       if (from < 2) await _createSubtitleSchema();
@@ -181,6 +183,9 @@ class LocalDatabase extends GeneratedDatabase {
       }
       if (from < 35) {
         await transaction(_upgradeCatalogScopeAndV3Domains);
+      }
+      if (from < 36) {
+        await createReviewSchema(this);
       }
     },
     beforeOpen: (details) async {
