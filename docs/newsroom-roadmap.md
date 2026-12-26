@@ -1,5 +1,7 @@
 # ELP Newsroom 下一步可以做什麼？
 
+> **2026-12-26 · 市場化與四平台成長計畫**　已核准 Phase 1–4 執行藍圖、網域 `elp.kuroneki.uk`、4 頁導覽重塑、FSRS-5 跨裝置同步與上架準備，請見 [market-growth-plan.md](market-growth-plan.md)。
+
 > **2026-12-26 · Podcast 已遷移至 VPS**　每日 00:20 選題，00:35 生成、驗證、發布並核對索引。Windows 僅限試跑。下方舊版 Windows 排程紀錄已失效，請依 [VPS 操作手冊](../tool/newsroom/VPS-OPERATIONS.md) 執行。
 
 

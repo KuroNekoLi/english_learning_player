@@ -1,6 +1,6 @@
 # 工程文件入口
 
-> [Newsroom 啟動與教材來源](../tool/newsroom/README.md) · [後續產品方向](newsroom-roadmap.md)
+> [市場化與四平台成長實作計畫](market-growth-plan.md) · [Newsroom 啟動與教材來源](../tool/newsroom/README.md) · [後續產品方向](newsroom-roadmap.md)
 
 > 狀態：Specification baseline v0.1。Stage 1 契約及 Stage 2 WP-02..10、Stage 3 WP-11～WP-14 已重驗；遠端 playlist metadata 與實機跨裝置 E2E 仍有未完成項目，Gate C 尚未通過。日期：2026-11-17。
 > 優先完成一條可量測的使用者旅程：Mac iCloud 資料夾新增 M4A＋雙 SRT → 自動配對匯入 → 雲端同步 → iPhone 同帳號續播。
@@ -33,6 +33,7 @@
 | [14-web-platform.md](14-web-platform.md) | Web 平台範圍、瀏覽器儲存、Google Web OAuth、WP-17 驗收 | Web Agent / QA |
 | [15-editorial-design-system.md](15-editorial-design-system.md) | Editorial Reader 明暗主題、共用元件與無障礙規格（Visual Baseline v1.0） | UI Agent / QA |
 | [16-product-research-and-roadmap.md](16-product-research-and-roadmap.md) | 現有功能盤點、競品研究、每日智慧複習與後續 AI 候選 Roadmap（研究提案） | PM / Product Agent / Architecture |
+| [market-growth-plan.md](market-growth-plan.md) | 市場化與四平台成長實作計畫（Phase 1–4 定案、檔案契約、驗證命令與 Agent 交接入口） | 全體 / Product / Executor |
 
 ## 讀法：接收 → 處理 → 輸出
 每一個元件都要回答：收到上一層什麼？處理哪些規則？交給下一層什麼？如何證明正確？不得堆砌互不相連的檔案名稱。
