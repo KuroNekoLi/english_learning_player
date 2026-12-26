@@ -42,8 +42,8 @@ flowchart LR
 | Phase | 主題 | 狀態 | 分支 / 交付 |
 | --- | --- | --- | --- |
 | **Phase 1** | 零門檻免登入體驗 × 移除同步攔截牆 × 15 秒通勤引導 × 4 頁精簡導覽與統一複習中心 × 一鍵連播今日 5 分鐘日報 | **已完成 / 正式站已上線（2026-12-26）** | `main` `8062cd0` · `readPublicShowcase(us-central1)` · Live Hosting `e962b7f46b59d9fd` |
-| **Phase 2** | 獨立 `lib/features/review/`（純 Dart FSRS-5）× Drift v35→v36 無損遷移舊收藏 × Sync V3 跨裝置複習同步 × 今日 5 分鐘習慣與連續天數（護盾） | **已完成實作 / Debug 待驗收（雲端規則與 Triggers 待核准部署）** | `feat/market-growth-phase-2` → Debug 頻道 |
-| **Phase 3** | `elp.kuroneki.uk` 綁定 × `go_router` Deep Links × 分享挑戰連結與 PNG 成就圖卡 × 動態 OG 與原創 SEO 頁 × 每日 5 分鐘電子報 × Server-only `Entitlement`／漏斗埋點／App Check | 待開始 | 待 Phase 2 完成 |
+| **Phase 2** | 獨立 `lib/features/review/`（純 Dart FSRS-5）× Drift v35→v36 無損遷移舊收藏 × Sync V3 跨裝置複習同步 × 今日 5 分鐘習慣與連續天數（護盾） | **已完成 / 正式站已上線（2026-12-26）** | `feat/market-growth-phase-2` → `main` · `firestore.rules` · `projectReview*` Triggers · Live Hosting |
+| **Phase 3** | `elp.kuroneki.uk` 綁定 × Deep Links × 分享挑戰連結與 PNG 成就圖卡 × 動態 OG 與原創 SEO 頁 × 每日 5 分鐘電子報 × Server-only `Entitlement`／漏斗埋點／App Check | **進行中（`feat/market-growth-phase-3`）** | 待 Phase 3 Debug 驗收後核准發布 |
 | **Phase 4** | 四平台上架工程（`deleteUserAccountData`、`/privacy` & `/terms`、iOS `PrivacyInfo.xcprivacy` & Sign in with Apple、Android Release Keystore & App Links、macOS 沙盒/公證檢核、本機通勤提醒與 5 天好評引導、PWA 安裝橫幅、12 人 14 天封閉盲測） | 待開始 | 待憑證就位與 Phase 3 完成 |
 
 ---
