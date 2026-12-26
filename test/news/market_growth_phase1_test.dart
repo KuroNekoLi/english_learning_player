@@ -10,6 +10,7 @@ import 'package:english_learning_player/features/listening_edition/news/commuter
 import 'package:english_learning_player/features/listening_edition/news/daily_catalog.dart';
 import 'package:english_learning_player/features/listening_edition/news/news_catalog.dart';
 import 'package:english_learning_player/features/listening_edition/news/news_view_model.dart';
+import 'package:english_learning_player/features/listening_edition/news/shared_newsroom_client.dart';
 import 'package:english_learning_player/features/listening_edition/news/unified_review_view.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -276,11 +277,56 @@ void main() {
     expect(find.text('查句'), findsNothing);
     expect(find.text('每天通勤 5 分鐘，聽懂真實英文。'), findsOneWidget);
   });
+
+  test(
+    'publicNewsTeasersProvider reactively emits teasers after newsProvider loads',
+    () async {
+      const sample = NewsTeaser(
+        materialId: 'bbc_teaser_1',
+        title: 'Rate Cut Signals',
+        standfirst: '央行訊號',
+        publisher: 'BBC',
+        category: '財經',
+        duration: '02:10',
+        issuedAt: null,
+        wpm: 155,
+      );
+      final container = ProviderContainer(
+        overrides: [
+          newsProvider.overrideWith(() => _TeaserNewsCatalog([sample])),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      expect(container.read(publicNewsTeasersProvider), isEmpty);
+      await container.read(newsProvider.future);
+      expect(
+        container.read(publicNewsTeasersProvider).map((t) => t.materialId),
+        ['bbc_teaser_1'],
+      );
+    },
+  );
 }
 
 class _EmptyNewsCatalog extends NewsCatalog {
   @override
   Future<List<Article>> build() async => const [];
+}
+
+class _TeaserNewsCatalog extends NewsCatalog {
+  _TeaserNewsCatalog(this._sampleTeasers);
+  final List<NewsTeaser> _sampleTeasers;
+  List<NewsTeaser> _loaded = const [];
+
+  @override
+  List<NewsTeaser> get teasers => _loaded;
+
+  @override
+  Future<List<Article>> build() async {
+    await Future<void>.delayed(Duration.zero);
+    _loaded = _sampleTeasers;
+    return const [];
+  }
 }
 
 class _TestScope extends Notifier<AccountScope> {

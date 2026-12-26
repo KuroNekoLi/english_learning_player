@@ -36,7 +36,10 @@ class _UnifiedReviewViewState extends State<UnifiedReviewView> {
         if (_mode == 0)
           Revisit(widget.items)
         else
-          const SizedBox(height: 620, child: WordBankPage()),
+          SizedBox(
+            height: (MediaQuery.sizeOf(context).height - 230).clamp(400.0, 860.0),
+            child: const WordBankPage(),
+          ),
       ],
     );
   }

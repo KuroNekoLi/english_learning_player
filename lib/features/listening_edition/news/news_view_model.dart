@@ -11,9 +11,10 @@ final newsProvider = AsyncNotifierProvider<NewsCatalog, List<Article>>(
   NewsCatalog.new,
 );
 
-final publicNewsTeasersProvider = Provider<List<NewsTeaser>>(
-  (ref) => ref.watch(newsProvider.notifier).teasers,
-);
+final publicNewsTeasersProvider = Provider<List<NewsTeaser>>((ref) {
+  ref.watch(newsProvider);
+  return ref.read(newsProvider.notifier).teasers;
+});
 
 class NewsCatalog extends AsyncNotifier<List<Article>> {
   // Personal library sync runs independently of the shared edition.
