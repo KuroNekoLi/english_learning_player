@@ -1,15 +1,50 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../../core/audio/speech_playback.dart';
+import '../../listening_edition/edition.dart';
 import '../../listening_edition/edition_widgets.dart';
+import '../../listening_edition/news/news_catalog.dart';
+import '../../listening_edition/news/news_view_model.dart';
+import '../../listening_edition/news/vocabulary.dart';
+import '../../listening_edition/practice_view_model.dart';
 import '../domain/fsrs_scheduler.dart';
 import '../domain/review_models.dart';
 import '../review_providers.dart';
 
 typedef ReviewSubmitCallback =
-    Future<void> Function(ReviewCard card, FsrsRating rating, bool assisted);
+    Future<void> Function(
+      ReviewCard card,
+      FsrsRating rating,
+      bool assisted,
+      bool slowed,
+    );
 
-/// Focused FSRS-5 active recall screen with 4-grade interval previews.
+Clip? _resolveOriginalClip(ReviewCard card, List<Article> articles) {
+  if (card.sourceKind == ReviewSourceKind.newsroomVocab) {
+    for (final use in vocabulary(articles)) {
+      if (use.key == card.sourceKey && use.article.playable) {
+        return use.hit.clip;
+      }
+    }
+    return null;
+  }
+  if (card.sourceKind == ReviewSourceKind.newsroomSentence) {
+    for (final article in articles) {
+      if (!article.playable) continue;
+      for (var i = 0; i < article.story.lines.length; i++) {
+        final clip = article.story.clip(i);
+        if (clip.key == card.sourceKey) return clip;
+      }
+    }
+  }
+  return null;
+}
+
+/// Focused FSRS-5 active recall screen with live original-clip / 0.8× slow play,
+/// explicit TTS fallback, and 4-grade interval previews.
 class FsrsReviewPage extends ConsumerStatefulWidget {
   const FsrsReviewPage({
     super.key,
@@ -27,18 +62,66 @@ class FsrsReviewPage extends ConsumerStatefulWidget {
 }
 
 class _FsrsReviewPageState extends ConsumerState<FsrsReviewPage> {
+  final Object _speechOwner = Object();
+  late final SpeechPlayback _speech;
+  late final PracticeViewModel _practice;
+  bool _playedOriginal = false;
   int _index = 0;
   int _recalled = 0;
   bool _revealed = false;
+  bool _slowed = false;
   bool _submitting = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _speech = ref.read(speechPlaybackProvider);
+    _practice = ref.read(practiceProvider.notifier);
+  }
+
+  void _stopAudio() {
+    if (_playedOriginal) {
+      _playedOriginal = false;
+      _practice.resetPreview();
+    }
+    unawaited(_speech.stop(_speechOwner));
+  }
+
+  void _playOriginal(Clip clip, {required bool slow}) {
+    unawaited(_speech.stop(_speechOwner));
+    _playedOriginal = true;
+    if (slow) setState(() => _slowed = true);
+    _practice.review([clip], onceAt: slow ? 0.8 : 1.0);
+  }
+
+  void _speakTts(ReviewCard card) {
+    final text = card.englishSentence.isNotEmpty
+        ? card.englishSentence
+        : card.term;
+    if (text.trim().isEmpty) return;
+    if (_playedOriginal) {
+      _playedOriginal = false;
+      _practice.resetPreview();
+    }
+    unawaited(_speech.speak(_speechOwner, text, 'en-US'));
+  }
+
+  @override
+  void dispose() {
+    _stopAudio();
+    super.dispose();
+  }
 
   Future<void> _rate(FsrsRating rating) async {
     if (_submitting || _index >= widget.initialQueue.length) return;
     final card = widget.initialQueue[_index];
+    final wasSlowed = _slowed;
+    final wasRevealed = _revealed;
     setState(() => _submitting = true);
+    _stopAudio();
     try {
       if (widget.onSubmit != null) {
-        await widget.onSubmit!(card, rating, _revealed);
+        await widget.onSubmit!(card, rating, wasRevealed, wasSlowed);
       } else {
         await ref
             .read(reviewDashboardProvider.notifier)
@@ -46,6 +129,8 @@ class _FsrsReviewPageState extends ConsumerState<FsrsReviewPage> {
               card: card,
               rating: rating,
               contextType: card.sourceKind.wire,
+              assisted: wasRevealed,
+              slowed: wasSlowed,
             );
       }
       if (!mounted) return;
@@ -53,51 +138,80 @@ class _FsrsReviewPageState extends ConsumerState<FsrsReviewPage> {
         if (rating != FsrsRating.again) _recalled++;
         _index++;
         _revealed = false;
+        _slowed = false;
       });
     } finally {
       if (mounted) setState(() => _submitting = false);
     }
   }
 
+  Widget _buildAudioControls(ReviewCard card, Clip? originalClip) {
+    if (originalClip != null) {
+      return Wrap(
+        spacing: 10,
+        runSpacing: 8,
+        children: [
+          OutlinedButton.icon(
+            key: const ValueKey('fsrs-play-original'),
+            onPressed: () => _playOriginal(originalClip, slow: false),
+            icon: const Icon(Icons.play_arrow_rounded, size: 18),
+            label: const Text('重聽原音'),
+          ),
+          OutlinedButton.icon(
+            key: const ValueKey('fsrs-play-slow'),
+            onPressed: () => _playOriginal(originalClip, slow: true),
+            icon: const Icon(Icons.slow_motion_video_rounded, size: 18),
+            label: const Text('0.8× 慢放'),
+          ),
+        ],
+      );
+    }
+    return Align(
+      alignment: Alignment.centerLeft,
+      child: OutlinedButton.icon(
+        key: const ValueKey('fsrs-play-tts'),
+        onPressed: () => _speakTts(card),
+        icon: const Icon(Icons.volume_up_outlined, size: 18),
+        label: const Text('朗讀發音 (TTS)'),
+      ),
+    );
+  }
+
+  Widget _buildCompleted(BuildContext context, int total) => Scaffold(
+    appBar: AppBar(title: const Text('今日複習完成')),
+    body: Center(
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 460),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text('已完成 $total 張記憶卡', style: context.serif(28)),
+              const SizedBox(height: 10),
+              Text('這次記得 $_recalled / $total 張。', style: context.meta),
+              const SizedBox(height: 24),
+              ActionButton(
+                '回到複習中心',
+                Icons.check_rounded,
+                () => Navigator.of(context).pop(),
+              ),
+            ],
+          ),
+        ),
+      ),
+    ),
+  );
+
   @override
   Widget build(BuildContext context) {
     final total = widget.initialQueue.length;
-    if (_index >= total) {
-      return Scaffold(
-        appBar: AppBar(title: const Text('今日複習完成')),
-        body: Center(
-          child: Padding(
-            padding: const EdgeInsets.all(24),
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 460),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text('已完成 $total 張記憶卡', style: context.serif(28)),
-                  const SizedBox(height: 10),
-                  Text('這次記得 $_recalled / $total 張。', style: context.meta),
-                  const SizedBox(height: 24),
-                  ActionButton(
-                    '回到複習中心',
-                    Icons.check_rounded,
-                    () => Navigator.of(context).pop(),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
-      );
-    }
+    if (_index >= total) return _buildCompleted(context, total);
 
     final card = widget.initialQueue[_index];
+    final articles = ref.watch(newsProvider).asData?.value ?? const [];
+    final originalClip = _resolveOriginalClip(card, articles);
     final now = DateTime.now();
-    final sourceLabel = switch ((card.sourceKind, card.hasOriginalAudio)) {
-      (ReviewSourceKind.wordBank, true) => '單字原句',
-      (ReviewSourceKind.wordBank, false) => 'TTS 語音備援',
-      (_, true) => '新聞原音',
-      (_, false) => '文字記憶卡',
-    };
 
     return Scaffold(
       appBar: AppBar(title: Text('FSRS 複習　${_index + 1} / $total')),
@@ -115,7 +229,7 @@ class _FsrsReviewPageState extends ConsumerState<FsrsReviewPage> {
                   backgroundColor: Theme.of(context).dividerColor,
                 ),
                 const SizedBox(height: 20),
-                Overline(sourceLabel),
+                Overline(originalClip != null ? '新聞原音' : 'TTS 語音備援'),
                 const SizedBox(height: 14),
                 Text(card.term, style: context.serif(34, height: 1.18)),
                 if (card.englishSentence.isNotEmpty) ...[
@@ -125,6 +239,8 @@ class _FsrsReviewPageState extends ConsumerState<FsrsReviewPage> {
                     style: context.serif(20, height: 1.45),
                   ),
                 ],
+                const SizedBox(height: 16),
+                _buildAudioControls(card, originalClip),
                 const SizedBox(height: 24),
                 if (!_revealed)
                   Align(

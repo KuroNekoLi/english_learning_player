@@ -44,12 +44,21 @@ final class ReviewCloudSync {
           _ => 'habitDays',
         };
         try {
-          await _patchDoc(uid, [
-            'users',
-            uid,
-            collection,
-            entityId,
-          ], payload);
+          if (entityType == 'reviewLog') {
+            await _createDocIdempotent(
+              uid,
+              ['users', uid, collection],
+              entityId,
+              payload,
+            );
+          } else {
+            await _patchDoc(uid, [
+              'users',
+              uid,
+              collection,
+              entityId,
+            ], payload);
+          }
           await repository.markOutboxSynced(opId);
           pushed++;
         } catch (_) {
@@ -114,6 +123,26 @@ final class ReviewCloudSync {
     } catch (_) {
       return (pushed: pushed, pulled: pulled, available: false);
     }
+  }
+
+  Future<void> _createDocIdempotent(
+    String uid,
+    List<String> collectionPath,
+    String documentId,
+    Map<String, dynamic> data,
+  ) async {
+    final fields = <String, dynamic>{
+      for (final e in data.entries) e.key: _toFirestoreValue(e.value),
+    };
+    final res = await http.send(
+      'POST',
+      endpoint.firestore(collectionPath, {'documentId': documentId}),
+      authorization: () async => 'Bearer ${await session.tokenFor(uid)}',
+      contentType: 'application/json',
+      bytes: utf8.encode(jsonEncode({'fields': fields})),
+    );
+    if (res.statusCode == 409) return;
+    await http.requireSuccess(res);
   }
 
   Future<void> _patchDoc(

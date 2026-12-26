@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/db/account_database_providers.dart';
+import '../auth/data/firebase_identity_session.dart';
 import '../auth/firebase_session_controller.dart';
 import '../dictionary/dictionary_dependencies.dart';
 import '../listening_edition/edition_view_model.dart';
@@ -42,6 +43,10 @@ final class ReviewDashboardState {
   int get dueCount => dueQueue.length;
   int get estimatedMinutes => (dueCount * 0.4).ceil().clamp(1, 15);
 }
+
+final _reviewSyncSessionProvider = Provider<FirebaseIdentitySession?>(
+  (ref) => platform.watchSyncSession(ref),
+);
 
 final reviewRepositoryProvider = FutureProvider<ReviewRepository>((ref) async {
   final scope = ref.watch(accountScopeProvider);
@@ -124,7 +129,7 @@ final class ReviewDashboardNotifier extends AsyncNotifier<ReviewDashboardState> 
     final scope = ref.read(accountScopeProvider);
     final repo = await ref.read(reviewRepositoryProvider.future);
     final journal = ref.read(editionProvider);
-    final session = platform.watchSyncSession(ref);
+    final session = ref.read(_reviewSyncSessionProvider);
     final readOnly = session?.uid != null && scope.cloudUid != scope.ownerId;
     await repo.recordReview(
       card: card,
@@ -148,7 +153,7 @@ final class ReviewDashboardNotifier extends AsyncNotifier<ReviewDashboardState> 
     final scope = ref.read(accountScopeProvider);
     final repo = await ref.read(reviewRepositoryProvider.future);
     final journal = ref.read(editionProvider);
-    final session = platform.watchSyncSession(ref);
+    final session = ref.read(_reviewSyncSessionProvider);
     final readOnly = session?.uid != null && scope.cloudUid != scope.ownerId;
     await repo.recordListeningProgress(
       now: DateTime.now(),
@@ -162,7 +167,7 @@ final class ReviewDashboardNotifier extends AsyncNotifier<ReviewDashboardState> 
 
   Future<void> syncNow() async {
     final scope = ref.read(accountScopeProvider);
-    final session = platform.watchSyncSession(ref);
+    final session = ref.read(_reviewSyncSessionProvider);
     final endpoint = ref.read(platform.firebaseMediaEndpointProvider);
     if (session == null || endpoint == null || session.uid == null) return;
     final uid = session.uid!;

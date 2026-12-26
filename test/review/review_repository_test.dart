@@ -1,17 +1,25 @@
 import 'dart:io';
 
 import 'package:drift/drift.dart' show driftRuntimeOptions;
+import 'package:english_learning_player/core/db/account_database_providers.dart';
 import 'package:english_learning_player/core/db/account_database_service.dart';
 import 'package:english_learning_player/core/db/account_scope.dart';
+import 'package:english_learning_player/features/dictionary/dictionary_dependencies.dart';
 import 'package:english_learning_player/features/dictionary/domain/original_word_context.dart';
 import 'package:english_learning_player/features/dictionary/domain/saved_dictionary_word.dart';
 import 'package:english_learning_player/features/dictionary/domain/word.dart';
+import 'package:english_learning_player/features/listening_edition/edition_repository.dart';
 import 'package:english_learning_player/features/listening_edition/edition_view_model.dart';
+import 'package:english_learning_player/features/listening_edition/news/news_catalog.dart';
+import 'package:english_learning_player/features/listening_edition/news/news_view_model.dart';
 import 'package:english_learning_player/features/review/data/review_repository.dart';
 import 'package:english_learning_player/features/review/domain/fsrs_scheduler.dart';
 import 'package:english_learning_player/features/review/domain/review_models.dart';
+import 'package:english_learning_player/features/review/review_providers.dart';
 import 'package:english_learning_player/features/review/services/review_legacy_backfill.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
   driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
@@ -192,4 +200,60 @@ void main() {
     expect(saved.meaning, '調降評等');
     expect(saved.hasOriginalAudio, isTrue);
   });
+
+  test('ReviewDashboardNotifier submitRating and recordListening run without ref.watch errors', () async {
+    SharedPreferences.setMockInitialValues({});
+    final root = await Directory.systemTemp.createTemp('elp-review-notifier-');
+    addTearDown(() => root.delete(recursive: true));
+    final storage = AccountDatabaseService(supportDirectory: root);
+    final db = await storage.open(AccountScope('alice'));
+    addTearDown(db.close);
+    final repo = ReviewRepository(db, ownerId: 'alice');
+    final now = DateTime.utc(2026, 12, 26, 8);
+    final card = ReviewCard(
+      cardId: reviewCardId(ReviewSourceKind.wordBank, 'momentum'),
+      ownerId: 'alice',
+      sourceKind: ReviewSourceKind.wordBank,
+      sourceKey: 'momentum',
+      term: 'momentum',
+      meaning: '動能',
+      englishSentence: 'The project gained momentum.',
+      chineseSentence: '專案獲得動能。',
+      fsrs: FsrsCardState.initial(dueAtMs: now.millisecondsSinceEpoch),
+      revision: 1,
+      updatedAtMs: now.millisecondsSinceEpoch,
+      opId: '33333333-3333-3333-3333-333333333333',
+    );
+    await repo.upsertCard(card, enqueueSync: false);
+    final edRepo = await EditionRepository.open();
+    final container = ProviderContainer(
+      overrides: [
+        accountScopeProvider.overrideWithValue(AccountScope('alice')),
+        reviewRepositoryProvider.overrideWith((ref) async => repo),
+        editionRepositoryProvider.overrideWithValue(edRepo),
+        newsProvider.overrideWith(() => _EmptyNews()),
+        savedDictionaryWordsProvider.overrideWith((ref) async => const []),
+      ],
+    );
+    addTearDown(container.dispose);
+
+    final sub = container.listen(reviewDashboardProvider, (_, _) {});
+    addTearDown(sub.close);
+    await container.read(reviewDashboardProvider.future);
+    final notifier = container.read(reviewDashboardProvider.notifier);
+    await notifier.submitRating(card: card, rating: FsrsRating.good);
+    await notifier.recordListening(addSeconds: 120, articleCompleted: true);
+
+    final updated = await repo.listCards();
+    expect(updated.single.fsrs.reps, 1);
+    final today = (await repo.recentHabitDays())[localDayKey(DateTime.now())];
+    expect(today?.reviewsDone, 1);
+    expect(today?.listeningSeconds, 120);
+    expect(today?.articlesDone, 1);
+  });
+}
+
+class _EmptyNews extends NewsCatalog {
+  @override
+  Future<List<Article>> build() async => const [];
 }
