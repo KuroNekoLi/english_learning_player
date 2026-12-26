@@ -37,9 +37,11 @@ final class SyncConsentControls extends ConsumerWidget {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text('開啟教材同步？', style: Theme.of(context).textTheme.titleLarge),
+          Text('同步個人匯入的音檔與進度？', style: Theme.of(context).textTheme.titleLarge),
           Text(
-            readOnly ? '開啟後會讀取此 Google 帳號的教材清單、字幕與續播進度。點擊教材可串流，也可自行下載供離線播放。' : '開啟後會將本機匯入的音檔與字幕上傳至 Firebase。其他裝置會同步教材清單、字幕與續播進度，可串流播放或自行下載音檔。',
+            readOnly
+                ? '每日共用日報登入後即可直接瀏覽。開啟同步後，可額外讀取此帳號的教材清單、字幕與續播進度。'
+                : '每日共用日報登入後即可直接瀏覽。開啟後，會將你自行匯入的本機音檔與字幕同步至 Firebase，方便跨裝置續播。',
           ),
           Wrap(
             spacing: 12,

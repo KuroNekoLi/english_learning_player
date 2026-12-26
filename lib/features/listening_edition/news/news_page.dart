@@ -15,6 +15,7 @@ import 'news_library.dart';
 import 'news_widgets.dart';
 import 'reader_page.dart';
 import 'article_player_route.dart';
+import 'unified_review_view.dart';
 
 class NewsPage extends ConsumerStatefulWidget {
   const NewsPage({
@@ -50,7 +51,7 @@ class _NewsState extends ConsumerState<NewsPage> {
     try {
       final a = await ref.read(newsProvider.notifier).add(podcast: podcast);
       if (!mounted || a == null) return;
-      widget.select(podcast ? 1 : 9);
+      widget.select(podcast ? 2 : 7);
       await pushNews(context, ref, ReaderPage(a));
     } catch (e) {
       if (mounted) {
@@ -109,14 +110,33 @@ class _NewsState extends ConsumerState<NewsPage> {
                 select: widget.select,
                 signedIn: widget.signedIn,
               ),
-              1 => Column(
+              1 => UnifiedReviewView(items: items),
+              2 => Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   Overline(
                     podcast?.issue == null
-                        ? 'PODCAST　 /　 長篇聽讀'
-                        : 'PODCAST　 /　 ${podcast!.publisher}',
+                        ? '節目庫　 /　 原創 PODCAST'
+                        : '節目庫　 /　 ${podcast!.publisher}',
                   ),
+                  const SizedBox(height: 10),
+                  Wrap(
+                    spacing: 12,
+                    runSpacing: 6,
+                    children: [
+                      TextButton.icon(
+                        onPressed: () => widget.select(8),
+                        icon: const Icon(Icons.manage_search_rounded, size: 18),
+                        label: const Text('跨篇查句'),
+                      ),
+                      TextButton.icon(
+                        onPressed: () => widget.select(5),
+                        icon: const Icon(Icons.cloud_outlined, size: 18),
+                        label: const Text('共用雲端目錄與離線'),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
                   for (final show in shows) CatalogTile(show),
                   if (podcast != null &&
                       (podcast.issue?.reviewLinks.isNotEmpty ?? false))
@@ -168,8 +188,7 @@ class _NewsState extends ConsumerState<NewsPage> {
                   ),
                 ],
               ),
-              2 => Concordance(items),
-              3 => Revisit(items),
+              8 => Concordance(items),
               _ => Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [

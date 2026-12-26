@@ -99,10 +99,15 @@ class Journal {
     this.personalRecommendations = false,
     this.firstListens = const [],
     this.heardQuestions = const {},
+    this.onboardingDone = false,
+    this.paceGoal = 'balanced',
+    this.dailyMinutesGoal = 5,
   });
   final Set<String> saved, done, learned;
   final Map<String, int> progress, reviewAfter, skippedRevisits;
-  final bool personalRecommendations;
+  final bool personalRecommendations, onboardingDone;
+  final String paceGoal;
+  final int dailyMinutesGoal;
   final List<FirstListenRecord> firstListens;
   final Set<String> heardQuestions;
   bool due(String key, DateTime now) =>
@@ -132,6 +137,9 @@ class Journal {
     bool? personalRecommendations,
     List<FirstListenRecord>? firstListens,
     Set<String>? heardQuestions,
+    bool? onboardingDone,
+    String? paceGoal,
+    int? dailyMinutesGoal,
   }) => Journal(
     saved: saved ?? this.saved,
     done: done ?? this.done,
@@ -145,6 +153,9 @@ class Journal {
         personalRecommendations ?? this.personalRecommendations,
     firstListens: firstListens ?? this.firstListens,
     heardQuestions: heardQuestions ?? this.heardQuestions,
+    onboardingDone: onboardingDone ?? this.onboardingDone,
+    paceGoal: paceGoal ?? this.paceGoal,
+    dailyMinutesGoal: dailyMinutesGoal ?? this.dailyMinutesGoal,
   );
   Map<String, dynamic> json() => {
     'saved': saved.toList(),
@@ -157,6 +168,9 @@ class Journal {
     'personalRecommendations': personalRecommendations,
     'heardQuestions': heardQuestions.toList(),
     'firstListens': firstListens.map((r) => r.toJson()).toList(),
+    'onboardingDone': onboardingDone,
+    'paceGoal': paceGoal,
+    'dailyMinutesGoal': dailyMinutesGoal,
   };
 }
 
@@ -167,7 +181,15 @@ class EditionViewModel extends Notifier<Journal> {
   Journal build() {
     final repo = ref.watch(editionRepositoryProvider);
     try {
-      final data = repo.read();
+      final data = repo.claimGuestProgress() ?? repo.read();
+      final rawPace = data['paceGoal'];
+      final rawMinutes = data['dailyMinutesGoal'];
+      final pace = rawPace == 'easy' || rawPace == 'challenge'
+          ? rawPace as String
+          : 'balanced';
+      final minutes = rawMinutes == 10 || rawMinutes == 15
+          ? rawMinutes as int
+          : 5;
       Set<String> keys(String name) =>
           (data[name] as List? ?? []).whereType<String>().toSet();
       final listens = <FirstListenRecord>[
@@ -191,6 +213,9 @@ class EditionViewModel extends Notifier<Journal> {
         reviewAfter: Map<String, int>.from(data['reviewAfter'] ?? {}),
         skippedRevisits: skipped,
         personalRecommendations: data['personalRecommendations'] == true,
+        onboardingDone: data['onboardingDone'] == true,
+        paceGoal: pace,
+        dailyMinutesGoal: minutes,
         heardQuestions: keys('heardQuestions'),
         // Legacy self-ratings have no evidence that the clip was played.
         firstListens: List.unmodifiable(
@@ -204,6 +229,25 @@ class EditionViewModel extends Notifier<Journal> {
 
   void setPersonalRecommendations(bool enabled) =>
       _set(state.copy(personalRecommendations: enabled));
+
+  void completeOnboarding({
+    required String paceGoal,
+    required int dailyMinutesGoal,
+  }) => _set(
+    state.copy(
+      onboardingDone: true,
+      paceGoal: paceGoal == 'easy' || paceGoal == 'challenge'
+          ? paceGoal
+          : 'balanced',
+      dailyMinutesGoal: dailyMinutesGoal == 10 || dailyMinutesGoal == 15
+          ? dailyMinutesGoal
+          : 5,
+      personalRecommendations: true,
+    ),
+  );
+
+  void dismissOnboarding() => _set(state.copy(onboardingDone: true));
+  void reopenOnboarding() => _set(state.copy(onboardingDone: false));
 
   // A completed listen survives navigation, even if the learner left before answering.
   bool previouslyHeard(String key) {

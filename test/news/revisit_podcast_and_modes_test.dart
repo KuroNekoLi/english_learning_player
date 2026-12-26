@@ -507,6 +507,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('隔日情境複習'), findsOneWidget);
 
+      await tester.ensureVisible(find.text('今天跳過'));
       await tester.tap(find.text('今天跳過'));
       await tester.pumpAndSettle();
       expect(find.text('隔日情境複習'), findsNothing);

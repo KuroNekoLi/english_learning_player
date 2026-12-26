@@ -11,18 +11,45 @@ final newsProvider = AsyncNotifierProvider<NewsCatalog, List<Article>>(
   NewsCatalog.new,
 );
 
+final publicNewsTeasersProvider = Provider<List<NewsTeaser>>(
+  (ref) => ref.watch(newsProvider.notifier).teasers,
+);
+
 class NewsCatalog extends AsyncNotifier<List<Article>> {
   // Personal library sync runs independently of the shared edition.
   bool _sharedUnavailable = false;
   bool get sharedUnavailable => _sharedUnavailable;
+  List<NewsTeaser> _teasers = const [];
+  List<NewsTeaser> get teasers => _teasers;
 
   @override
   Future<List<Article>> build() async {
     final profile = ref.watch(accountScopeProvider).storageKey;
     final remote = ref.watch(sharedNewsroomClientProvider);
+    final showcase = ref.watch(publicShowcaseClientProvider);
     final request = ++_version;
     _sharedUnavailable = false;
+    _teasers = const [];
     final local = await NewsRepository.load(profile);
+    if (remote == null) {
+      if (showcase == null) return local;
+      try {
+        final data = await showcase.load();
+        if (ref.mounted && request == _version) _teasers = data.teasers;
+        final originals = data.rows
+            .map((row) => Article.parse(row, shared: true))
+            .where((article) => article.podcast)
+            .toList();
+        final ids = originals.map((a) => a.issue?.materialId).toSet();
+        return [
+          ...originals,
+          ...local.where((a) => !ids.contains(a.issue?.materialId)),
+        ];
+      } catch (_) {
+        // Keep local/debug items available even when public endpoint is unreachable.
+        return local;
+      }
+    }
     try {
       return await _mergeShared(local, remote);
     } catch (_) {

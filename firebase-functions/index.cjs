@@ -317,6 +317,15 @@ exports.readSharedNewsroom = onCall({
   db: getFirestore(), bucket: getStorage().bucket(),
 }));
 
+exports.readPublicShowcase = onCall({
+  region: process.env.ELP_PROGRESS_REGION || 'us-central1',
+  timeoutSeconds: 30,
+  memory: '256MiB',
+  invoker: 'public',
+}, require('./shared-newsroom.cjs').createPublicShowcase({
+  db: getFirestore(), bucket: getStorage().bucket(),
+}));
+
 exports.readMaterialText = onCall({
   region: process.env.ELP_PROGRESS_REGION || 'us-central1',
   timeoutSeconds: 30,

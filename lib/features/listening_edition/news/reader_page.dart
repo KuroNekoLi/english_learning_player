@@ -20,6 +20,8 @@ import 'news_widgets.dart';
 import 'gap_page.dart';
 import 'listening_guide.dart';
 import 'study_modes.dart';
+import 'commuter_queue_bar.dart';
+import 'daily_catalog.dart';
 
 class ReaderPage extends ConsumerStatefulWidget {
   const ReaderPage(
@@ -29,12 +31,16 @@ class ReaderPage extends ConsumerStatefulWidget {
     this.material,
     this.playbackLoader,
     this.preview = false,
+    this.autoplay = false,
+    this.onAdvanceQueue,
   });
   final Article article;
   final int? index;
   final LearningMaterial? material;
   final MaterialPlaybackLoader? playbackLoader;
   final bool preview;
+  final bool autoplay;
+  final void Function(BuildContext, WidgetRef, DailyEntry)? onAdvanceQueue;
   @override
   ConsumerState<ReaderPage> createState() => _ReaderState();
 }
@@ -79,7 +85,7 @@ class _ReaderState extends ConsumerState<ReaderPage> {
           ? a.starts[active]
           : null,
       playbackLoader: widget.playbackLoader,
-      autoplay: jump,
+      autoplay: jump || widget.autoplay,
     );
     if (mounted && _owns(ref.read(playerViewModelProvider))) {
       await player.setCuePlaybackMode(
@@ -252,6 +258,12 @@ class _ReaderState extends ConsumerState<ReaderPage> {
             constraints: const BoxConstraints(maxWidth: 900),
             child: Column(
               children: [
+                CommuterQueueBar(
+                  article: a,
+                  onAdvance: widget.onAdvanceQueue == null
+                      ? null
+                      : (next) => widget.onAdvanceQueue!(context, ref, next),
+                ),
                 const Divider(height: 1),
                 Padding(
                   padding: const EdgeInsets.symmetric(

@@ -12,11 +12,52 @@ const sha = /^[a-f0-9]{64}$/;
 const day = 86400000;
 const offset = 8 * 3600000;
 const maxIndexBytes = 4 * 1024 * 1024;
+const publicSignedTtlMs = 5 * 60 * 1000;
+const maxPublicOriginals = 2;
+const maxPublicTeasers = 8;
 
 function recent(value, now) {
   const issued = Date.parse(value);
   const cutoff = Math.floor((now + offset) / day) * day - offset - 2 * day;
   return issued >= cutoff && issued <= now;
+}
+
+function isPublicOriginal(row) {
+  return Boolean(
+    row &&
+    row.kind === 'podcast' &&
+    row.analysis &&
+    row.analysis.voice === 'synthetic',
+  );
+}
+
+function buildTeaser(row) {
+  const wpm = Number.isInteger(row.analysis?.pace?.wpm) ? row.analysis.pace.wpm : null;
+  const topics = Array.isArray(row.guide?.topics)
+    ? row.guide.topics.filter(t => typeof t === 'string' && t.trim()).slice(0, 2)
+    : [];
+  const duration = typeof row.duration === 'string' ? row.duration : '';
+  return {
+    materialId: row.materialId,
+    title: typeof row.feature?.title === 'string' ? row.feature.title : (typeof row.name === 'string' ? row.name : ''),
+    standfirst: topics.length ? topics.join('　／　') : (typeof row.feature?.zh === 'string' ? row.feature.zh : ''),
+    publisher: typeof row.publisher === 'string' ? row.publisher : '',
+    category: typeof row.feature?.section === 'string' ? row.feature.section : '新聞',
+    duration,
+    wpm,
+    issuedAt: typeof row.issuedAt === 'string' ? row.issuedAt : '',
+  };
+}
+
+function validPlatformAudioPath(row, materialDoc) {
+  const storagePath = materialDoc?.storagePath;
+  if (typeof storagePath !== 'string' || !storagePath.startsWith('platform/assets/')) {
+    return null;
+  }
+  if (!storagePath.endsWith('/' + row.audioSha256)) {
+    return null;
+  }
+  return storagePath;
 }
 
 function validRow(item) {
@@ -45,10 +86,9 @@ function authorized(row, [doc, tombstone, track]) {
     subtitle.materialId === row.materialId && subtitle.sha256 === row.subtitleSha256);
 }
 
-function createSharedNewsroom({ db, bucket, clock = Date.now }) {
+function createIndexLoader({ db, bucket }) {
   let cachedIndex;
-
-  async function loadIndex(date) {
+  return async function loadIndex(date) {
     const current = (await db.doc(pointer).get()).data();
     if (!current) return { rows: [], days: [] };
     if (current.schemaVersion !== 1 || !sha.test(current.indexSha256 || '')) {
@@ -75,7 +115,11 @@ function createSharedNewsroom({ db, bucket, clock = Date.now }) {
     }
     cachedIndex = { digest, rows };
     return { rows, days };
-  }
+  };
+}
+
+function createSharedNewsroom({ db, bucket, clock = Date.now }) {
+  const loadIndex = createIndexLoader({ db, bucket });
 
   async function signed(path, now) {
     const [url] = await bucket.file(path).getSignedUrl({
@@ -134,4 +178,86 @@ function createSharedNewsroom({ db, bucket, clock = Date.now }) {
   };
 }
 
-module.exports = { createSharedNewsroom, recent };
+/**
+ * Unauthenticated showcase strictly limited to ELP original synthetic podcasts.
+ * Non-original news rows are exposed only as metadata teasers (no srt, no media URLs).
+ */
+function createPublicShowcase({ db, bucket, clock = Date.now }) {
+  const loadIndex = createIndexLoader({ db, bucket });
+
+  async function signedShort(path, now) {
+    const [url] = await bucket.file(path).getSignedUrl({
+      version: 'v4', action: 'read', expires: now + publicSignedTtlMs,
+    });
+    return url;
+  }
+
+  return async (request) => {
+    const data = request.data;
+    if (!data || typeof data !== 'object' || Array.isArray(data)) {
+      throw new HttpsError('invalid-argument', 'Select a showcase operation.');
+    }
+    const now = clock();
+    const keys = Object.keys(data).length;
+    if (data.action === 'index' && keys === 1) {
+      const issue = await loadIndex();
+      const rows = issue.rows
+        .filter(row => recent(row.issuedAt, now))
+        .sort((a, b) => Date.parse(b.issuedAt) - Date.parse(a.issuedAt));
+      if (!rows.length) return { rows: [], teasers: [] };
+      const snapshots = await db.getAll(...rows.flatMap(row => sourceRefs(db, row)));
+      const visible = rows
+        .map((row, i) => ({ row, snaps: snapshots.slice(i * 3, i * 3 + 3) }))
+        .filter(({ row, snaps }) => authorized(row, snaps));
+      const originals = visible.filter(({ row }) => isPublicOriginal(row)).slice(0, maxPublicOriginals);
+      const teasers = visible
+        .filter(({ row }) => !isPublicOriginal(row))
+        .slice(0, maxPublicTeasers)
+        .map(({ row }) => buildTeaser(row));
+      const signedRows = await Promise.all(originals.map(async ({ row, snaps }) => {
+        const copy = { ...row, pair: '', compare: '', intro: '', cover: '' };
+        if (['png','jpg','jpeg','webp'].some(ext => row.cover === 'edition/' + row.id + '.' + ext)) {
+          copy.cloudCover = await signedShort(mediaName(row, row.cover.split('/').at(-1)), now);
+        }
+        const audioPath = validPlatformAudioPath(row, snaps[0].data());
+        if (audioPath) {
+          copy.publicAudioUrl = await signedShort(audioPath, now);
+        }
+        return copy;
+      }));
+      return { rows: signedRows, teasers };
+    }
+    if (data.action === 'clip' && keys === 4 &&
+        id.test(data.materialId || '') && revision.test(data.editionId || '') &&
+        Number.isInteger(data.cue) && data.cue >= 0) {
+      const row = (await loadIndex()).rows.find(r =>
+        r.materialId === data.materialId &&
+        r.editionId === data.editionId &&
+        recent(r.issuedAt, now) &&
+        isPublicOriginal(r) &&
+        data.cue < r.clipCount
+      );
+      if (!row || !authorized(row, await db.getAll(...sourceRefs(db, row)))) {
+        throw new HttpsError('not-found', 'This preview clip is unavailable.');
+      }
+      return { url: await signedShort(mediaName(row, row.id + '-' + data.cue + '.wav'), now) };
+    }
+    if (data.action === 'audio' && keys === 3 &&
+        id.test(data.materialId || '') && revision.test(data.editionId || '')) {
+      const row = (await loadIndex()).rows.find(r =>
+        r.materialId === data.materialId &&
+        r.editionId === data.editionId &&
+        recent(r.issuedAt, now) &&
+        isPublicOriginal(r)
+      );
+      if (!row) throw new HttpsError('not-found', 'This episode is unavailable.');
+      const snaps = await db.getAll(...sourceRefs(db, row));
+      const audioPath = authorized(row, snaps) ? validPlatformAudioPath(row, snaps[0].data()) : null;
+      if (!audioPath) throw new HttpsError('not-found', 'This episode is unavailable.');
+      return { url: await signedShort(audioPath, now) };
+    }
+    throw new HttpsError('invalid-argument', 'Unknown showcase operation.');
+  };
+}
+
+module.exports = { createSharedNewsroom, createPublicShowcase, isPublicOriginal, recent };

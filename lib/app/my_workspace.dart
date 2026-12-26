@@ -5,6 +5,7 @@ import '../core/db/account_database_providers.dart';
 import '../features/library/library_view_model.dart';
 import '../features/listening_edition/edition_widgets.dart';
 import '../features/listening_edition/edition_view_model.dart';
+import 'shell_routes.dart';
 
 class MyWorkspace extends ConsumerWidget {
   const MyWorkspace({super.key, required this.select, required this.signedIn});
@@ -29,12 +30,31 @@ class MyWorkspace extends ConsumerWidget {
               journal.due(key, DateTime.now()),
         )
         .length;
+    final paceLabel = switch (journal.paceGoal) {
+      'easy' => '輕鬆入門',
+      'challenge' => '原速挑戰',
+      _ => '日常新聞',
+    };
     final entries = [
-      (5, Icons.library_books_outlined, '我的教材', '本機檔案、資料夾與播放紀錄'),
-      (9, Icons.subtitles_outlined, '匯入雙語字幕', '用自己的 SRT 逐句閱讀、填空與查句'),
-      (7, Icons.auto_stories_outlined, '單字庫', '查看收藏的單字和例句'),
-      (6, Icons.cloud_outlined, '共用雲端教材', '按頻道和日期找教材，管理離線下載'),
-      (8, Icons.tune_rounded, '帳號與設定', signedIn ? '同步、裝置和外觀' : '登入、同步和外觀'),
+      (ShellTab.library, Icons.library_books_outlined, '我的教材', '本機檔案、資料夾與播放紀錄'),
+      (
+        ShellTab.importSrt,
+        Icons.subtitles_outlined,
+        '匯入雙語字幕',
+        '用自己的 SRT 逐句閱讀、填空與查句',
+      ),
+      (
+        ShellTab.cloudCatalog,
+        Icons.cloud_outlined,
+        '共用雲端教材',
+        '按頻道和日期找教材，管理離線下載',
+      ),
+      (
+        ShellTab.account,
+        Icons.tune_rounded,
+        '帳號與設定',
+        signedIn ? '同步、裝置和外觀' : '登入、同步和外觀',
+      ),
     ];
     return SingleChildScrollView(
       padding: const EdgeInsets.fromLTRB(20, 32, 20, 60),
@@ -51,18 +71,36 @@ class MyWorkspace extends ConsumerWidget {
               Wrap(
                 alignment: WrapAlignment.spaceBetween,
                 crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: 12,
+                runSpacing: 8,
                 children: [
                   Text(
                     [
                       if (downloaded != null) '本機音訊 $downloaded 份',
+                      '通勤 $paceLabel · ${journal.dailyMinutesGoal} 分鐘',
                       '完成挑戰 ${journal.done.length} 篇',
                     ].join('　 /　 '),
                     style: context.meta.copyWith(fontSize: 15),
                   ),
-                  TextButton.icon(
-                    onPressed: () => select(3),
-                    icon: const Icon(Icons.replay),
-                    label: Text(due == 0 ? '我的複習' : '複習 $due 句'),
+                  Wrap(
+                    spacing: 8,
+                    children: [
+                      if (signedIn)
+                        TextButton(
+                          onPressed: () {
+                            ref
+                                .read(editionProvider.notifier)
+                                .reopenOnboarding();
+                            select(ShellTab.today);
+                          },
+                          child: const Text('調整通勤偏好'),
+                        ),
+                      TextButton.icon(
+                        onPressed: () => select(ShellTab.review),
+                        icon: const Icon(Icons.replay),
+                        label: Text(due == 0 ? '複習中心' : '複習 $due 句'),
+                      ),
+                    ],
                   ),
                 ],
               ),

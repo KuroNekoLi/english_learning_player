@@ -18,7 +18,10 @@ import 'daily_layout.dart';
 import 'listening_guide.dart';
 import 'listening_picks.dart';
 import 'pick_view.dart';
-import 'study_modes.dart';
+import 'commuter_hero_card.dart';
+import 'commuter_onboarding_card.dart';
+import 'guest_sign_in_sheet.dart';
+import 'shared_newsroom_client.dart';
 import 'news_view_model.dart';
 import '../../sync/firebase_sync_view_model.dart';
 
@@ -208,6 +211,20 @@ class _FrontState extends ConsumerState<FrontView> with WidgetsBindingObserver {
               pairs.where(a.matchesPair).length == 1,
         )
         .firstOrNull;
+    final dueCount = journal.saved
+        .where(
+          (key) =>
+              RegExp(r'^(story-[-]?\d+-.+|vocab/)').hasMatch(key) &&
+              journal.due(key, DateTime.now()),
+        )
+        .length;
+    final teasers = widget.signedIn
+        ? const <NewsTeaser>[]
+        : ref.watch(publicNewsTeasersProvider);
+    void promptSignIn() => showGuestSignInSheet(
+      context,
+      onSignIn: () => widget.select(6),
+    );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -220,6 +237,15 @@ class _FrontState extends ConsumerState<FrontView> with WidgetsBindingObserver {
               : const [],
           change: chooseDay,
         ),
+        CommuterHeroCard(
+          rows: widget.rows,
+          signedIn: widget.signedIn,
+          dueCount: dueCount,
+          onOpenReview: () => widget.select(1),
+          onSignIn: promptSignIn,
+        ),
+        if (widget.signedIn && !journal.onboardingDone)
+          const CommuterOnboardingCard(),
         if (lead != null) LaneBar(lane, chooseLane),
         if (bannerMatch != null)
           _RevisitBanner(
@@ -244,13 +270,47 @@ class _FrontState extends ConsumerState<FrontView> with WidgetsBindingObserver {
             archive: issue.archive ? issue.practice : null,
             onReset: () => chooseLane(ListeningLane.edition),
           )
-        else if (lead == null)
-          EmptyEdition(
-            signedIn: widget.signedIn,
-            select: widget.select,
-            hasPodcast: widget.rows.any((e) => e.podcast),
-          )
-        else ...[
+        else if (lead == null) ...[
+          if (teasers.isNotEmpty) ...[
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 12),
+              child: Text('今日新聞預告（登入免費聽）', style: context.serif(22)),
+            ),
+            for (final teaser in teasers) ...[
+              const Divider(height: 1),
+              ListTile(
+                contentPadding: const EdgeInsets.symmetric(vertical: 8),
+                title: Text(teaser.title, style: context.serif(20)),
+                subtitle: Text(
+                  [
+                    teaser.category,
+                    if (teaser.publisher.isNotEmpty) teaser.publisher,
+                    if (teaser.wpm != null) '約 ${teaser.wpm} 字／分',
+                    if (teaser.standfirst.isNotEmpty) teaser.standfirst,
+                  ].join('　·　'),
+                  style: context.meta,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                trailing: const Icon(Icons.lock_outline_rounded, size: 18),
+                onTap: promptSignIn,
+              ),
+            ],
+          ] else if (widget.signedIn)
+            EmptyEdition(
+              signedIn: widget.signedIn,
+              select: widget.select,
+              hasPodcast: widget.rows.any((e) => e.podcast),
+            )
+          else
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton(
+                onPressed: () => widget.select(4),
+                child: const Text('或先使用裝置上的個人教材'),
+              ),
+            ),
+        ] else ...[
           if (lead.hasChallenge) _Lead(lead) else CatalogLead(lead),
           if (article != null && article.moments.isNotEmpty)
             Align(
@@ -260,11 +320,6 @@ class _FrontState extends ConsumerState<FrontView> with WidgetsBindingObserver {
                 onOpen: (h) =>
                     openArticlePlayer(context, ref, article, index: h.index),
               ),
-            ),
-          if (article != null)
-            StudyModeStrip(
-              article,
-              pairedArticle: article == compared ? compared : null,
             ),
           const SizedBox(height: 28),
           Divider(height: 1, thickness: 1.35, color: context.ink.textPrimary),

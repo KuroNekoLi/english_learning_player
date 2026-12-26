@@ -127,13 +127,24 @@ final class WebAccountPage extends ConsumerWidget {
                           ),
                         ),
                       ),
-                      TextButton(
-                        key: const ValueKey('webUsernamePasswordSignIn'),
-                        onPressed: busy || !port.isConfigured
-                            ? null
-                            : () =>
-                                  unawaited(_signInWithUsername(context, ref)),
-                        child: const Text('使用帳號密碼登入（唯讀）'),
+                      const SizedBox(height: 12),
+                      ExpansionTile(
+                        tilePadding: EdgeInsets.zero,
+                        title: Text(
+                          '其他登入方式（唯讀帳號）',
+                          style: Theme.of(context).textTheme.bodySmall,
+                        ),
+                        children: [
+                          TextButton(
+                            key: const ValueKey('webUsernamePasswordSignIn'),
+                            onPressed: busy || !port.isConfigured
+                                ? null
+                                : () => unawaited(
+                                    _signInWithUsername(context, ref),
+                                  ),
+                            child: const Text('使用帳號密碼登入（唯讀）'),
+                          ),
+                        ],
                       ),
                     ],
                   )

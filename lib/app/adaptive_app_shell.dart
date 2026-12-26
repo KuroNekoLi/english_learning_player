@@ -7,13 +7,13 @@ import '../features/listening_edition/news/news_page.dart';
 import '../features/listening_edition/news/news_view_model.dart';
 import 'newsroom_header.dart';
 import 'my_workspace.dart';
+import 'shell_routes.dart';
 import '../features/listening_edition/edition_widgets.dart';
-import '../features/dictionary/widgets/word_bank_page.dart';
 import '../features/library/widgets/cloud_material_feed_page.dart';
 import '../features/player/widgets/recent_playback_mini_player.dart';
 import 'cloud_material_retrieval_route.dart';
 
-/// Presentation-only shell. The existing root Navigator owns all detail and
+/// Presentation-only 4-tab shell. The existing root Navigator owns all detail and
 /// player routes, and SyncLanding remains the sole automatic sync scheduler.
 final class AdaptiveAppShell extends ConsumerWidget {
   const AdaptiveAppShell({
@@ -43,7 +43,6 @@ final class AdaptiveAppShell extends ConsumerWidget {
           onSignIn: kIsWeb && !signedIn ? openSettings : null,
           openPlayer: openCloudMaterialPlayer,
         ),
-        const WordBankPage(),
         settings,
       ],
     );
@@ -60,11 +59,21 @@ class _ShellBody extends ConsumerStatefulWidget {
 }
 
 class _ShellBodyState extends ConsumerState<_ShellBody> {
-  int _selected = 0;
-  int _section = 0;
+  int _selected = ShellTab.today;
+  int _section = ShellTab.today;
   final _visited = <int>{0};
 
-  int get _page => _selected < 4 || _selected == 9 ? 0 : _selected - 3;
+  int get _page => switch (_selected) {
+    ShellTab.today ||
+    ShellTab.review ||
+    ShellTab.programs ||
+    ShellTab.importSrt ||
+    ShellTab.concordance => 0,
+    ShellTab.me => 1,
+    ShellTab.library => 2,
+    ShellTab.cloudCatalog => 3,
+    _ => 4,
+  };
 
   void _select(int index) {
     FocusScope.of(context).unfocus();
@@ -81,16 +90,16 @@ class _ShellBodyState extends ConsumerState<_ShellBody> {
     final pages = [
       NewsPage(section: _section, select: _select, signedIn: widget.signedIn),
       MyWorkspace(select: _select, signedIn: widget.signedIn),
-      ...widget.pages(() => _select(8)),
+      ...widget.pages(() => _select(ShellTab.account)),
     ];
     final compact =
         MediaQuery.sizeOf(context).width < 1050 ||
         MediaQuery.textScalerOf(context).scale(16) > 19;
-    final inside = _selected > 4;
+    final inside = _selected >= ShellTab.library;
     return PopScope(
       canPop: !inside,
       onPopInvokedWithResult: (popped, _) {
-        if (!popped && inside) _select(4);
+        if (!popped && inside) _select(ShellTab.parentFor(_selected));
       },
       child: Scaffold(
         body: SafeArea(
@@ -103,9 +112,12 @@ class _ShellBodyState extends ConsumerState<_ShellBody> {
                   child: Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 12),
                     child: TextButton.icon(
-                      onPressed: () => _select(4),
+                      onPressed: () => _select(ShellTab.parentFor(_selected)),
                       icon: const Icon(Icons.arrow_back_rounded),
-                      label: Text('我的', style: context.meta),
+                      label: Text(
+                        ShellTab.parentLabel(_selected),
+                        style: context.meta,
+                      ),
                     ),
                   ),
                 )
@@ -142,7 +154,9 @@ class _ShellBodyState extends ConsumerState<_ShellBody> {
             if (compact)
               NavigationBar(
                 key: const ValueKey('app-navigation-bottom'),
-                selectedIndex: _selected.clamp(0, 4),
+                selectedIndex: inside
+                    ? ShellTab.parentFor(_selected)
+                    : _selected.clamp(0, ShellTab.me),
                 height: 64,
                 labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
                 onDestinationSelected: (i) => _select(i),

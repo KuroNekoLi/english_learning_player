@@ -11,6 +11,8 @@ import 'news_catalog.dart';
 import 'news_widgets.dart';
 import 'reader_page.dart';
 import 'preview_recording_loader.dart';
+import 'daily_catalog.dart';
+import 'shared_newsroom_client.dart';
 import 'shared_original_loader.dart';
 
 String readingLabel(Article article) =>
@@ -22,7 +24,34 @@ Future<void> openArticlePlayer(
   Article article, {
   int? index,
   LearningMaterial? material,
+  bool replaceRoute = false,
+  bool autoplay = false,
 }) async {
+  Future<void> navigate(Widget page, {String? routeName}) {
+    if (replaceRoute) {
+      return Navigator.of(context).pushReplacement(
+        MaterialPageRoute(
+          settings: routeName == null ? null : RouteSettings(name: routeName),
+          builder: (_) => page,
+        ),
+      );
+    }
+    return pushNews(context, ref, page, routeName: routeName);
+  }
+
+  void advanceQueue(BuildContext ctx, WidgetRef r, DailyEntry next) {
+    final nextArticle = next.article;
+    if (nextArticle == null) return;
+    openArticlePlayer(
+      ctx,
+      r,
+      nextArticle,
+      material: next.material,
+      replaceRoute: true,
+      autoplay: true,
+    );
+  }
+
   final scope = ref.read(accountScopeProvider);
   if (ref.read(localResetGateProvider)) return;
 
@@ -48,10 +77,14 @@ Future<void> openArticlePlayer(
       ? index
       : null;
   if (item != null && (item.hasOfflineAudio || source != null)) {
-    await pushNews(
-      context,
-      ref,
-      ReaderPage(article, index: validIndex, material: item),
+    await navigate(
+      ReaderPage(
+        article,
+        index: validIndex,
+        material: item,
+        autoplay: autoplay,
+        onAdvanceQueue: advanceQueue,
+      ),
       routeName: '/player/${item.id}',
     );
     return;
@@ -65,6 +98,23 @@ Future<void> openArticlePlayer(
   if (issue != null && article.story.cloudMaterialId == issue.materialId) {
     final loader = ref.read(sharedOriginalLoaderProvider)(issue);
     if (loader == null) {
+      final showcase = ref.read(publicShowcaseClientProvider);
+      if (showcase != null && article.podcast) {
+        final preview = _material(article, issue, scope.ownerId);
+        await navigate(
+          ReaderPage(
+            article,
+            index: validIndex,
+            material: preview,
+            playbackLoader: PublicShowcasePlaybackLoader(showcase, article),
+            preview: true,
+            autoplay: autoplay,
+            onAdvanceQueue: advanceQueue,
+          ),
+          routeName: '/player/${preview.id}',
+        );
+        return;
+      }
       _message(context, '請登入 ELP 後開啟共用教材。');
       return;
     }
@@ -78,14 +128,14 @@ Future<void> openArticlePlayer(
         ref.read(localResetGateProvider)) {
       return;
     }
-    await pushNews(
-      context,
-      ref,
+    await navigate(
       ReaderPage(
         article,
         index: validIndex,
         material: item ?? _material(article, issue, scope.ownerId),
         playbackLoader: canUseSyncedPlayer ? null : loader,
+        autoplay: autoplay,
+        onAdvanceQueue: advanceQueue,
       ),
       routeName: '/player/${issue.materialId}',
     );
@@ -93,10 +143,14 @@ Future<void> openArticlePlayer(
   }
 
   if (item != null) {
-    await pushNews(
-      context,
-      ref,
-      ReaderPage(article, index: validIndex, material: item),
+    await navigate(
+      ReaderPage(
+        article,
+        index: validIndex,
+        material: item,
+        autoplay: autoplay,
+        onAdvanceQueue: advanceQueue,
+      ),
       routeName: '/player/${item.id}',
     );
     return;
@@ -111,15 +165,15 @@ Future<void> openArticlePlayer(
       createdAt: issue?.issuedAt ?? DateTime.now().toUtc(),
       hasOfflineAudio: false,
     );
-    await pushNews(
-      context,
-      ref,
+    await navigate(
       ReaderPage(
         article,
         index: validIndex,
         material: preview,
         playbackLoader: PreviewRecordingLoader(article),
         preview: true,
+        autoplay: autoplay,
+        onAdvanceQueue: advanceQueue,
       ),
       routeName: '/player/${preview.id}',
     );
@@ -130,7 +184,7 @@ Future<void> openArticlePlayer(
     }
     return;
   }
-  await pushNews(context, ref, ReaderPage(article, index: validIndex));
+  await navigate(ReaderPage(article, index: validIndex));
 }
 
 Future<void> pushPlayer(BuildContext context, WidgetRef ref, PlayerPage page) =>
@@ -159,7 +213,14 @@ Future<Uri> previewUri(WidgetRef ref, Article article) async {
   final issue = article.issue!;
   final owner = ref.read(accountScopeProvider).ownerId;
   final loader = ref.read(sharedOriginalLoaderProvider)(issue);
-  if (loader == null || ref.read(localResetGateProvider)) {
+  if (loader == null) {
+    final showcase = ref.read(publicShowcaseClientProvider);
+    if (showcase == null || ref.read(localResetGateProvider)) {
+      throw StateError('Shared audio unavailable');
+    }
+    return showcase.audio(issue.materialId, issue.editionId);
+  }
+  if (ref.read(localResetGateProvider)) {
     throw StateError('Shared audio unavailable');
   }
   final bundle = await loader.load(_material(article, issue, owner));

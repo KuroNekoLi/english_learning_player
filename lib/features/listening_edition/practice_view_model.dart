@@ -225,11 +225,22 @@ class PracticeViewModel extends Notifier<Practice> {
         uri = clip.uri;
       } else {
         final client = ref.read(sharedNewsroomClientProvider);
-        if (client == null) throw StateError('Shared edition session expired.');
-        uri = await client.clip(cloudId, clip.story.revision, clip.index);
-        if (!ref.mounted ||
-            !identical(ref.read(sharedNewsroomClientProvider), client)) {
-          return;
+        if (client != null) {
+          uri = await client.clip(cloudId, clip.story.revision, clip.index);
+          if (!ref.mounted ||
+              !identical(ref.read(sharedNewsroomClientProvider), client)) {
+            return;
+          }
+        } else {
+          final showcase = ref.read(publicShowcaseClientProvider);
+          if (showcase == null) {
+            throw StateError('Shared edition session expired.');
+          }
+          uri = await showcase.clip(cloudId, clip.story.revision, clip.index);
+          if (!ref.mounted ||
+              !identical(ref.read(publicShowcaseClientProvider), showcase)) {
+            return;
+          }
         }
       }
       if (!ref.mounted || generation != _generation) return;

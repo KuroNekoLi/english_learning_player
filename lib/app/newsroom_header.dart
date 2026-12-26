@@ -3,12 +3,12 @@ import 'package:material_ui/material_ui.dart';
 
 import '../core/design_system/theme_preference.dart';
 import '../features/listening_edition/edition_widgets.dart';
+import 'shell_routes.dart';
 
 const destinations = [
   (icon: Icons.newspaper_outlined, label: '今日'),
-  (icon: Icons.podcasts, label: 'Podcast'),
-  (icon: Icons.manage_search_rounded, label: '查句'),
   (icon: Icons.bookmarks_outlined, label: '複習'),
+  (icon: Icons.podcasts, label: '節目庫'),
   (icon: Icons.person_outline_rounded, label: '我的'),
 ];
 
@@ -28,7 +28,7 @@ class NewsroomHeader extends ConsumerWidget {
     final small = compact;
     final dark = Theme.of(context).brightness == Brightness.dark;
     final brand = InkWell(
-      onTap: () => select(0),
+      onTap: () => select(ShellTab.today),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -67,7 +67,7 @@ class NewsroomHeader extends ConsumerWidget {
       mainAxisSize: MainAxisSize.min,
       children: [
         if (!compact) ...[
-          ModeButton('我的', selected >= 4, () => select(4)),
+          ModeButton('我的', selected >= ShellTab.me, () => select(ShellTab.me)),
           const SizedBox(width: 14),
           SizedBox(
             height: 20,
@@ -120,10 +120,9 @@ class NewsroomHeader extends ConsumerWidget {
                     if (!compact) ...[
                       const Spacer(),
                       for (final (i, label) in [
-                        '今日新聞',
-                        'Podcast',
-                        '跨篇查句',
-                        '我的複習',
+                        '今日日報',
+                        '複習中心',
+                        '節目庫',
                       ].indexed)
                         Padding(
                           padding: const EdgeInsets.symmetric(horizontal: 10),

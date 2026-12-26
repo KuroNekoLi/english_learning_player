@@ -351,12 +351,12 @@ class EmptyEdition extends StatelessWidget {
               ActionButton(
                 signedIn ? '查看同步設定' : '登入與同步',
                 Icons.account_circle_outlined,
-                () => select(8),
+                () => select(6),
               ),
-              TextButton(onPressed: () => select(5), child: const Text('我的教材')),
+              TextButton(onPressed: () => select(4), child: const Text('我的教材')),
               if (hasPodcast)
                 TextButton(
-                  onPressed: () => select(1),
+                  onPressed: () => select(2),
                   child: const Text('收聽 Podcast'),
                 ),
             ],

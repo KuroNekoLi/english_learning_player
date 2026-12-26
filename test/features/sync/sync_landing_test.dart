@@ -56,7 +56,7 @@ void main() {
       expect(started, 1);
     },
   );
-  testWidgets('launches an automatic pass only after the first opt-in', (
+  testWidgets('lands on library immediately and starts sync only after opt-in', (
     tester,
   ) async {
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
@@ -83,19 +83,26 @@ void main() {
         child: MaterialApp(
           home: SyncLanding(
             uid: key.uid,
-            library: const Scaffold(body: Text('教材庫')),
-            accountPage: Scaffold(
-              body: SyncConsentControls(
-                preferenceKey: key,
-                busy: false,
-                onSync: () async {},
+            library: Scaffold(
+              body: Column(
+                children: [
+                  const Text('教材庫'),
+                  SyncConsentControls(
+                    preferenceKey: key,
+                    busy: false,
+                    onSync: () async {},
+                  ),
+                ],
               ),
             ),
+            accountPage: const Scaffold(body: Text('帳號頁')),
           ),
         ),
       ),
     );
     await tester.pumpAndSettle();
+    expect(find.text('教材庫'), findsOneWidget);
+    expect(find.text('帳號頁'), findsNothing);
     expect(find.text('開啟同步'), findsOneWidget);
     await tester.pump(const Duration(seconds: 6));
     expect(runs, 0);

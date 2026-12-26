@@ -38,7 +38,6 @@ final class _SyncLandingState extends ConsumerState<SyncLanding>
   DateTime? _nextCatalog;
   int _idlePolls = 0;
   SyncPreferenceKey? _key;
-  bool _asking = false;
   bool _running = false;
   bool _networkWasOffline = false;
   String _triggerSource = 'startup';
@@ -152,7 +151,7 @@ final class _SyncLandingState extends ConsumerState<SyncLanding>
     }
     final key = _key = (uid: uid, project: endpoint.project);
     final provider = syncPreferenceProvider(key);
-    final preference = ref.watch(provider);
+    ref.watch(provider);
     ref.watch(firebaseSyncViewModelProvider.select((_) => null));
     ref.listen(provider, (before, after) {
       if (after.asData?.value == SyncPreference.enabled &&
@@ -171,11 +170,8 @@ final class _SyncLandingState extends ConsumerState<SyncLanding>
             .clearDownloadProgress();
       }
     });
-    final choice = preference.asData?.value;
-    if (choice == SyncPreference.undecided) _asking = true;
-    if (choice == SyncPreference.enabled || choice == SyncPreference.disabled) {
-      _asking = false;
-    }
-    return _asking ? widget.accountPage : widget.library;
+    // Never trap newly signed-in users on the sync consent screen; shared news
+    // works immediately and private-file cloud sync remains strictly opt-in.
+    return widget.library;
   }
 }
