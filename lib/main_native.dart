@@ -22,6 +22,8 @@ import 'core/media_cache/native_cache_playback_gateway.dart';
 import 'features/sync/sync_preference.dart';
 import 'app/library_page.dart';
 import 'app/adaptive_app_shell.dart';
+import 'app/legal_pages.dart';
+import 'core/routing/app_deep_link.dart';
 import 'features/listening_edition/edition_repository.dart';
 import 'features/listening_edition/edition_view_model.dart';
 import 'features/library/widgets/source_management_page.dart';
@@ -176,21 +178,40 @@ class EnglishLearningPlayer extends ConsumerWidget {
     return MaterialApp(
       key: ValueKey(uid),
       debugShowCheckedModeBanner: false,
-      title: kReleaseMode ? 'ELP' : 'ELP Debug',
+      title: kReleaseMode ? 'ELP 英文日報' : 'ELP Debug',
       builder: (context, child) => LocalDataResetOverlay(child: child!),
       theme: EditorialTheme.light,
       darkTheme: EditorialTheme.dark,
       themeMode:
           ref.watch(themePreferenceProvider).asData?.value ?? ThemeMode.system,
-      home: SyncLanding(
-        uid: uid,
-        library: AdaptiveAppShell(
-          library: const LibraryPage(embedded: true),
-          settings: const SourceManagementPage(),
-          signedIn: uid != null,
-        ),
-        accountPage: const FirebaseSyncPanel(),
-      ),
+      onGenerateRoute: (settings) {
+        final link = AppDeepLink.parseRouteName(settings.name);
+        if (link.kind == AppDeepLinkKind.privacy) {
+          return MaterialPageRoute<void>(
+            settings: settings,
+            builder: (_) => const PrivacyPolicyPage(),
+          );
+        }
+        if (link.kind == AppDeepLinkKind.terms) {
+          return MaterialPageRoute<void>(
+            settings: settings,
+            builder: (_) => const TermsOfServicePage(),
+          );
+        }
+        return MaterialPageRoute<void>(
+          settings: settings,
+          builder: (_) => SyncLanding(
+            uid: uid,
+            library: AdaptiveAppShell(
+              library: const LibraryPage(embedded: true),
+              settings: const SourceManagementPage(),
+              signedIn: uid != null,
+              initialLink: link,
+            ),
+            accountPage: const FirebaseSyncPanel(),
+          ),
+        );
+      },
     );
   }
 }

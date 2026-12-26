@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../../core/analytics/analytics_service.dart';
 import '../edition_view_model.dart';
 import '../edition_widgets.dart';
 import 'article_player_route.dart';
@@ -31,6 +32,9 @@ class CommuterHeroCard extends ConsumerWidget {
     List<DailyEntry> queue,
   ) {
     if (queue.isEmpty) return;
+    if (!signedIn) {
+      ref.read(analyticsServiceProvider).record(AnalyticsEvent.guestPlayStart);
+    }
     final first = queue.first;
     final article = first.article;
     if (article == null) return;
@@ -99,11 +103,21 @@ class CommuterHeroCard extends ConsumerWidget {
               ActionButton(
                 '登入開始今日日報',
                 Icons.login_rounded,
-                onSignIn,
+                () {
+                  ref
+                      .read(analyticsServiceProvider)
+                      .record(AnalyticsEvent.guestSignupPrompt);
+                  onSignIn();
+                },
               ),
             if (queue.isNotEmpty)
               TextButton.icon(
-                onPressed: onSignIn,
+                onPressed: () {
+                  ref
+                      .read(analyticsServiceProvider)
+                      .record(AnalyticsEvent.guestSignupPrompt);
+                  onSignIn();
+                },
                 icon: const Icon(Icons.newspaper_outlined, size: 18),
                 label: const Text('登入解鎖每日完整新聞'),
               ),

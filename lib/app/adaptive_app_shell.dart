@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../core/db/account_database_providers.dart';
+import '../core/routing/app_deep_link.dart';
 import '../features/listening_edition/news/news_page.dart';
 import '../features/listening_edition/news/news_view_model.dart';
 import 'newsroom_header.dart';
@@ -22,11 +23,13 @@ final class AdaptiveAppShell extends ConsumerWidget {
     required this.library,
     required this.settings,
     required this.signedIn,
+    this.initialLink,
   });
 
   final Widget library;
   final Widget settings;
   final bool signedIn;
+  final AppDeepLink? initialLink;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -37,6 +40,7 @@ final class AdaptiveAppShell extends ConsumerWidget {
     return _ShellBody(
       key: ValueKey((scope.ownerId, scope.cloudUid)),
       signedIn: signedIn,
+      initialLink: initialLink,
       pages: (openSettings) => [
         library,
         CloudMaterialFeedPage(
@@ -51,8 +55,14 @@ final class AdaptiveAppShell extends ConsumerWidget {
 }
 
 class _ShellBody extends ConsumerStatefulWidget {
-  const _ShellBody({super.key, required this.pages, required this.signedIn});
+  const _ShellBody({
+    super.key,
+    required this.pages,
+    required this.signedIn,
+    this.initialLink,
+  });
   final bool signedIn;
+  final AppDeepLink? initialLink;
   final List<Widget> Function(VoidCallback openSettings) pages;
 
   @override
@@ -63,6 +73,15 @@ class _ShellBodyState extends ConsumerState<_ShellBody> {
   int _selected = ShellTab.today;
   int _section = ShellTab.today;
   final _visited = <int>{0};
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.initialLink?.kind == AppDeepLinkKind.review) {
+      _selected = ShellTab.review;
+      _section = ShellTab.review;
+    }
+  }
 
   int get _page => switch (_selected) {
     ShellTab.today ||
@@ -93,6 +112,7 @@ class _ShellBodyState extends ConsumerState<_ShellBody> {
         section: _section,
         select: _select,
         signedIn: widget.signedIn,
+        initialLink: widget.initialLink,
         habitBanner: DailyHabitCard(
           onOpenReview: () => _select(ShellTab.review),
         ),

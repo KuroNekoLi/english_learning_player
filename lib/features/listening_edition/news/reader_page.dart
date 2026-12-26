@@ -22,6 +22,7 @@ import 'listening_guide.dart';
 import 'study_modes.dart';
 import 'commuter_queue_bar.dart';
 import 'daily_catalog.dart';
+import 'share_card_sheet.dart';
 
 class ReaderPage extends ConsumerStatefulWidget {
   const ReaderPage(
@@ -249,6 +250,25 @@ class _ReaderState extends ConsumerState<ReaderPage> {
                 }),
               ),
             ),
+          IconButton(
+            tooltip: '分享挑戰與學習卡',
+            icon: const Icon(Icons.share_outlined),
+            onPressed: () => showShareCardSheet(
+              context,
+              title: a.story.title,
+              subtitle: [
+                if (a.publisher.isNotEmpty) a.publisher,
+                a.duration,
+              ].join(' · '),
+              highlights: [
+                for (final n in a.notes.take(3))
+                  n.meaning.isEmpty ? n.term : '${n.term} — ${n.meaning}',
+              ],
+              shareUrl: buildArticleShareUri(a, challenge: a.feature != null),
+              isPublicOriginal:
+                  a.podcast && (a.issue?.analysis?.isSynthetic ?? false),
+            ),
+          ),
           SaveButton(a.story.key),
         ],
       ),

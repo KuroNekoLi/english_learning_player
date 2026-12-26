@@ -448,6 +448,28 @@ service cloud.firestore {
       allow list, write: if false;
     }
 
+    // Phase 3 server-only entitlement state (client can never grant Pro).
+    match /users/{uid}/entitlements/current {
+      allow get: if canReadOwner(uid);
+      allow list, write: if false;
+    }
+
+    // Phase 3 opt-in daily 5-minute commuter digest preference.
+    match /users/{uid}/preferences/digest {
+      function validDigestPreference() {
+        let d = request.resource.data;
+        let keys = ['schemaVersion', 'ownerId', 'enabled', 'hourTaipei', 'updatedAtMs'];
+        return d.keys().hasOnly(keys) && d.keys().hasAll(keys)
+          && d.schemaVersion == 1 && d.ownerId == uid
+          && d.enabled is bool
+          && d.hourTaipei is int && d.hourTaipei >= 5 && d.hourTaipei <= 22
+          && d.updatedAtMs is int && d.updatedAtMs >= 0;
+      }
+      allow get: if canReadOwner(uid);
+      allow create, update: if canWriteOwner(uid) && validDigestPreference();
+      allow list, delete: if false;
+    }
+
     // Shared Cloud Catalog SSOT: read-only for authenticated users; writes are
     // strictly server-only via Firebase Admin / Publisher.
     match /platformCatalog/v1/syncV3/{stateId} {

@@ -1,41 +1,109 @@
 <!DOCTYPE html>
-<html>
+<html lang="zh-Hant">
 <head>
-  <!--
-    If you are serving your web app in a path other than the root, change the
-    href value below to reflect the base path you are serving from.
-
-    The path provided below has to start and end with a slash "/" in order for
-    it to work correctly.
-
-    For more details:
-    * https://developer.mozilla.org/en-US/docs/Web/HTML/Element/base
-
-    This is a placeholder for base href that will be replaced by the value of
-    the `--base-href` argument provided to `flutter build`.
-  -->
   <base href="$FLUTTER_BASE_HREF">
 
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <!-- Browser-managed connection hint; no media or credentials fetched. -->
   <link rel="preconnect" href="https://storage.googleapis.com" crossorigin>
   <meta content="IE=Edge" http-equiv="X-UA-Compatible">
-  <meta name="description" content="English Learning Player">
+  <meta name="description" content="最順手、零廢話的 5 分鐘通勤英文日報。打開就聽、逐句精聽、點字秒懂、零廣告干擾。">
+  <meta name="theme-color" content="#FAF8F4">
+
+  <!-- Open Graph / Twitter -->
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="ELP 英文日報">
+  <meta property="og:title" content="ELP 英文日報 · 每天通勤 5 分鐘">
+  <meta property="og:description" content="最順手、零廢話的 5 分鐘通勤英文日報。打開就聽、逐句精聽、點字秒懂、零廣告干擾。">
+  <meta property="og:url" content="https://elp.kuroneki.uk/">
+  <meta property="og:locale" content="zh_TW">
+  <meta name="twitter:card" content="summary">
+  <meta name="twitter:title" content="ELP 英文日報 · 每天通勤 5 分鐘">
+  <meta name="twitter:description" content="最順手、零廢話的 5 分鐘通勤英文日報。打開就聽、逐句精聽、點字秒懂、零廣告干擾。">
 
   <!-- iOS meta tags & icons -->
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black">
-  <meta name="apple-mobile-web-app-title" content="ELP">
+  <meta name="apple-mobile-web-app-title" content="ELP 英文日報">
   <link rel="apple-touch-icon" href="icons/Icon-192.png">
 
   <!-- Favicon -->
   <link rel="icon" type="image/png" href="favicon.png"/>
 
-  <title>ELP</title>
+  <title>ELP 英文日報 · 每天通勤 5 分鐘</title>
   <link rel="manifest" href="manifest.json">
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: #FAF8F4;
+      color: #1A1A1A;
+    }
+    #elp-boot-splash {
+      position: fixed;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 14px;
+      background: #FAF8F4;
+      color: #1A1A1A;
+      font-family: "Georgia", "Noto Serif TC", serif;
+      z-index: 9999;
+    }
+    #elp-boot-splash .rule {
+      width: 36px;
+      height: 3px;
+      background: #B84A2E;
+    }
+    #elp-boot-splash .brand {
+      font-size: 26px;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+    }
+    #elp-boot-splash .sub {
+      font-family: -apple-system, BlinkMacSystemFont, "Noto Sans TC", sans-serif;
+      font-size: 13px;
+      color: #5A554E;
+      letter-spacing: 0.08em;
+    }
+    #elp-boot-splash .bar {
+      width: 140px;
+      height: 2px;
+      background: #E4DED3;
+      overflow: hidden;
+      margin-top: 6px;
+    }
+    #elp-boot-splash .bar::after {
+      content: "";
+      display: block;
+      width: 45%;
+      height: 100%;
+      background: #B84A2E;
+      animation: elp-slide 1.2s ease-in-out infinite;
+    }
+    @keyframes elp-slide {
+      0% { transform: translateX(-100%); }
+      100% { transform: translateX(240%); }
+    }
+    @media (prefers-color-scheme: dark) {
+      html, body, #elp-boot-splash {
+        background: #121417;
+        color: #F2EFE9;
+      }
+      #elp-boot-splash .sub { color: #A6A096; }
+      #elp-boot-splash .bar { background: #2A2E34; }
+    }
+  </style>
 </head>
 <body>
+  <div id="elp-boot-splash" role="status" aria-live="polite" aria-label="載入 ELP 英文日報">
+    <div class="rule"></div>
+    <div class="brand">ELP 英文日報</div>
+    <div class="sub">每天通勤 5 分鐘 · 正在開啟今日版面</div>
+    <div class="bar"></div>
+  </div>
   <script>
     globalThis.elpFirebaseAuthBridgeReady = new Promise((resolve) => {
       globalThis.elpFirebaseAuthBridgeResolve = resolve;

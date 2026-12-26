@@ -7,6 +7,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'app/web_library_page.dart';
 import 'app/adaptive_app_shell.dart';
+import 'app/legal_pages.dart';
+import 'core/routing/app_deep_link.dart';
 import 'features/listening_edition/edition_repository.dart';
 import 'features/listening_edition/edition_view_model.dart';
 import 'core/analytics/analytics_service.dart';
@@ -27,7 +29,7 @@ import 'features/auth/web/web_account_page.dart';
 import 'features/sync/widgets/sync_landing.dart';
 import 'features/sync/widgets/local_data_reset_tile.dart';
 
-const _appName = kReleaseMode ? 'ELP' : 'ELP Debug';
+const _appName = kReleaseMode ? 'ELP 英文日報' : 'ELP Debug';
 
 void _applyWebBranding() {
   web.document.title = _appName;
@@ -93,6 +95,9 @@ Future<void> main() async {
       child: const EnglishLearningWebApp(),
     ),
   );
+  WidgetsBinding.instance.addPostFrameCallback((_) {
+    web.document.getElementById('elp-boot-splash')?.remove();
+  });
 }
 
 final class EnglishLearningWebApp extends ConsumerWidget {
@@ -112,15 +117,34 @@ final class EnglishLearningWebApp extends ConsumerWidget {
       darkTheme: EditorialTheme.dark,
       themeMode:
           ref.watch(themePreferenceProvider).asData?.value ?? ThemeMode.system,
-      home: SyncLanding(
-        uid: uid,
-        library: AdaptiveAppShell(
-          library: const WebLibraryPage(embedded: true),
-          settings: const WebAccountPage(),
-          signedIn: uid != null,
-        ),
-        accountPage: const WebAccountPage(),
-      ),
+      onGenerateRoute: (settings) {
+        final link = AppDeepLink.parseRouteName(settings.name);
+        if (link.kind == AppDeepLinkKind.privacy) {
+          return MaterialPageRoute<void>(
+            settings: settings,
+            builder: (_) => const PrivacyPolicyPage(),
+          );
+        }
+        if (link.kind == AppDeepLinkKind.terms) {
+          return MaterialPageRoute<void>(
+            settings: settings,
+            builder: (_) => const TermsOfServicePage(),
+          );
+        }
+        return MaterialPageRoute<void>(
+          settings: settings,
+          builder: (_) => SyncLanding(
+            uid: uid,
+            library: AdaptiveAppShell(
+              library: const WebLibraryPage(embedded: true),
+              settings: const WebAccountPage(),
+              signedIn: uid != null,
+              initialLink: link,
+            ),
+            accountPage: const WebAccountPage(),
+          ),
+        );
+      },
     );
   }
 }

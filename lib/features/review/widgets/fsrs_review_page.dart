@@ -3,11 +3,14 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../../core/analytics/analytics_service.dart';
 import '../../../core/audio/speech_playback.dart';
+import '../../../core/routing/app_deep_link.dart';
 import '../../listening_edition/edition.dart';
 import '../../listening_edition/edition_widgets.dart';
 import '../../listening_edition/news/news_catalog.dart';
 import '../../listening_edition/news/news_view_model.dart';
+import '../../listening_edition/news/share_card_sheet.dart';
 import '../../listening_edition/news/vocabulary.dart';
 import '../../listening_edition/practice_view_model.dart';
 import '../domain/fsrs_scheduler.dart';
@@ -134,6 +137,10 @@ class _FsrsReviewPageState extends ConsumerState<FsrsReviewPage> {
             );
       }
       if (!mounted) return;
+      final doneNow = _index + 1 >= widget.initialQueue.length;
+      if (doneNow) {
+        ref.read(analyticsServiceProvider).record(AnalyticsEvent.fsrsReviewDone);
+      }
       setState(() {
         if (rating != FsrsRating.again) _recalled++;
         _index++;
@@ -195,6 +202,24 @@ class _FsrsReviewPageState extends ConsumerState<FsrsReviewPage> {
                 '回到複習中心',
                 Icons.check_rounded,
                 () => Navigator.of(context).pop(),
+              ),
+              const SizedBox(height: 10),
+              OutlinedButton.icon(
+                onPressed: () => showShareCardSheet(
+                  context,
+                  title: '今日完成 $total 張英文記憶卡複習',
+                  subtitle: '記得 $_recalled / $total 張 · FSRS-5 間隔複習',
+                  highlights: [
+                    for (final c in widget.initialQueue.take(3))
+                      c.meaning.isEmpty ? c.term : '${c.term} — ${c.meaning}',
+                  ],
+                  shareUrl: const AppDeepLink(
+                    kind: AppDeepLinkKind.today,
+                    refSource: 'share_review',
+                  ).canonicalUri(),
+                ),
+                icon: const Icon(Icons.share_outlined, size: 18),
+                label: const Text('分享今日複習卡'),
               ),
             ],
           ),

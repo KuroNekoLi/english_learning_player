@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../../core/analytics/analytics_service.dart';
 import '../../../core/db/account_database_providers.dart';
 import '../../dictionary/dictionary_dependencies.dart';
 import '../edition_view_model.dart';
@@ -52,6 +53,7 @@ class _FrontState extends ConsumerState<FrontView> with WidgetsBindingObserver {
 
   int limit = 9;
   bool updating = false;
+  bool _loggedGuestShowcase = false;
   Timer? _updates;
   String? error;
 
@@ -223,6 +225,16 @@ class _FrontState extends ConsumerState<FrontView> with WidgetsBindingObserver {
     final teasers = widget.signedIn
         ? const <NewsTeaser>[]
         : ref.watch(publicNewsTeasersProvider);
+    if (!widget.signedIn && !_loggedGuestShowcase && widget.rows.isNotEmpty) {
+      _loggedGuestShowcase = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) {
+          ref
+              .read(analyticsServiceProvider)
+              .record(AnalyticsEvent.guestShowcaseView);
+        }
+      });
+    }
     void promptSignIn() => showGuestSignInSheet(
       context,
       onSignIn: () => widget.select(6),

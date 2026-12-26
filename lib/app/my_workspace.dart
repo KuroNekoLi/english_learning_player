@@ -2,9 +2,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../core/db/account_database_providers.dart';
+import '../features/digest/digest_preference_provider.dart';
+import '../features/entitlements/entitlement_provider.dart';
 import '../features/library/library_view_model.dart';
 import '../features/listening_edition/edition_widgets.dart';
 import '../features/listening_edition/edition_view_model.dart';
+import 'legal_pages.dart';
 import 'shell_routes.dart';
 
 class MyWorkspace extends ConsumerWidget {
@@ -23,6 +26,8 @@ class MyWorkspace extends ConsumerWidget {
         )
         .length;
     final journal = ref.watch(editionProvider);
+    final entitlement = ref.watch(userEntitlementProvider).asData?.value;
+    final digest = ref.watch(digestPreferenceProvider).asData?.value;
     final due = journal.saved
         .where(
           (key) =>
@@ -67,6 +72,28 @@ class MyWorkspace extends ConsumerWidget {
               const Overline('MY ELP'),
               const SizedBox(height: 12),
               Text('我的', style: context.serif(42)),
+              if (entitlement != null) ...[
+                const SizedBox(height: 10),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 4,
+                    ),
+                    decoration: BoxDecoration(
+                      border: Border.all(color: context.ink.primary),
+                    ),
+                    child: Text(
+                      '方案：${entitlement.label}',
+                      style: context.meta.copyWith(
+                        color: context.ink.primary,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
               const SizedBox(height: 18),
               Wrap(
                 alignment: WrapAlignment.spaceBetween,
@@ -122,6 +149,52 @@ class MyWorkspace extends ConsumerWidget {
                   onTap: () => select(index),
                 ),
               ],
+              if (signedIn && digest != null) ...[
+                Divider(height: 1, color: context.ink.divider),
+                SwitchListTile(
+                  contentPadding: const EdgeInsets.symmetric(
+                    horizontal: 2,
+                    vertical: 8,
+                  ),
+                  secondary: Icon(
+                    Icons.mail_outline_rounded,
+                    color: context.ink.primary,
+                  ),
+                  title: Text('每日 5 分鐘通勤電子報', style: context.serif(20)),
+                  subtitle: Text(
+                    '每天上午 ${digest.hourTaipei}:00 寄出今日精選與第一句連結（預設關閉）',
+                    style: context.meta,
+                  ),
+                  value: digest.enabled,
+                  onChanged: (value) => ref
+                      .read(digestPreferenceProvider.notifier)
+                      .setEnabled(value),
+                ),
+              ],
+              Divider(height: 1, color: context.ink.divider),
+              const SizedBox(height: 16),
+              Wrap(
+                spacing: 16,
+                runSpacing: 6,
+                children: [
+                  TextButton(
+                    onPressed: () => Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => const PrivacyPolicyPage(),
+                      ),
+                    ),
+                    child: const Text('隱私權政策'),
+                  ),
+                  TextButton(
+                    onPressed: () => Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => const TermsOfServicePage(),
+                      ),
+                    ),
+                    child: const Text('服務條款'),
+                  ),
+                ],
+              ),
             ],
           ),
         ),

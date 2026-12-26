@@ -11,6 +11,7 @@ import 'news_view_model.dart';
 import 'news_widgets.dart';
 import 'pick_view.dart';
 import 'missing_source_button.dart';
+import 'share_card_sheet.dart';
 import 'vocabulary_page.dart';
 
 class EpisodeFeature extends ConsumerWidget {
@@ -71,6 +72,29 @@ class EpisodeFeature extends ConsumerWidget {
                 child: const Text('從頭聽'),
               ),
             SaveButton(article.story.key),
+            TextButton.icon(
+              onPressed: () => showShareCardSheet(
+                context,
+                title: article.story.title,
+                subtitle: [
+                  if (article.publisher.isNotEmpty) article.publisher,
+                  article.duration,
+                ].join(' · '),
+                highlights: [
+                  for (final n in article.notes.take(3))
+                    n.meaning.isEmpty ? n.term : '${n.term} — ${n.meaning}',
+                ],
+                shareUrl: buildArticleShareUri(
+                  article,
+                  challenge: article.feature != null,
+                ),
+                isPublicOriginal:
+                    article.podcast &&
+                    (article.issue?.analysis?.isSynthetic ?? false),
+              ),
+              icon: const Icon(Icons.share_outlined, size: 18),
+              label: const Text('分享這集'),
+            ),
             VocabularyLink(article),
             if (article.moments.isNotEmpty)
               GuideButton(

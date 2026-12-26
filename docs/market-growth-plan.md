@@ -43,7 +43,7 @@ flowchart LR
 | --- | --- | --- | --- |
 | **Phase 1** | 零門檻免登入體驗 × 移除同步攔截牆 × 15 秒通勤引導 × 4 頁精簡導覽與統一複習中心 × 一鍵連播今日 5 分鐘日報 | **已完成 / 正式站已上線（2026-12-26）** | `main` `8062cd0` · `readPublicShowcase(us-central1)` · Live Hosting `e962b7f46b59d9fd` |
 | **Phase 2** | 獨立 `lib/features/review/`（純 Dart FSRS-5）× Drift v35→v36 無損遷移舊收藏 × Sync V3 跨裝置複習同步 × 今日 5 分鐘習慣與連續天數（護盾） | **已完成 / 正式站已上線（2026-12-26）** | `feat/market-growth-phase-2` → `main` · `firestore.rules` · `projectReview*` Triggers · Live Hosting |
-| **Phase 3** | `elp.kuroneki.uk` 綁定 × Deep Links × 分享挑戰連結與 PNG 成就圖卡 × 動態 OG 與原創 SEO 頁 × 每日 5 分鐘電子報 × Server-only `Entitlement`／漏斗埋點／App Check | **進行中（`feat/market-growth-phase-3`）** | 待 Phase 3 Debug 驗收後核准發布 |
+| **Phase 3** | `elp.kuroneki.uk` 成長引擎 × 原生 Deep Links × 分享挑戰連結與 PNG 成就圖卡 × 動態 OG 與原創 SEO 頁 × 每日 5 分鐘電子報 × Server-only `Entitlement`／漏斗埋點／App Check | **已完成實作 / Debug 待驗收（`elp.kuroneki.uk` 網域、Phase 3 Rules 與 `publicOgProxy` 待核准部署）** | `feat/market-growth-phase-3` → Debug 頻道 |
 | **Phase 4** | 四平台上架工程（`deleteUserAccountData`、`/privacy` & `/terms`、iOS `PrivacyInfo.xcprivacy` & Sign in with Apple、Android Release Keystore & App Links、macOS 沙盒/公證檢核、本機通勤提醒與 5 天好評引導、PWA 安裝橫幅、12 人 14 天封閉盲測） | 待開始 | 待憑證就位與 Phase 3 完成 |
 
 ---
@@ -82,12 +82,12 @@ flowchart LR
 - `firestore.rules` + `firebase-functions/sync-v3-review.cjs`：新增 `users/{uid}/reviewCards`、`reviewLogs`（append-only）、`habitDays` 與 server-only `syncV3/reviewState` 投影（唯讀帳號禁寫）。
 
 ### Phase 3 — `elp.kuroneki.uk` 成長引擎 × 分享裂變 × SEO × 電子報 × Pro 預留
-- `pubspec.yaml`、`lib/main_web.dart`、`lib/main_native.dart`：導入 `go_router` 支援 `/today`、`/podcast/:id`、`/challenge/:id`、`/news/:id`、`/review`、`/privacy`、`/terms`。
-- 新增 `share_card_sheet.dart`（短連結＋Editorial PNG 學習成就圖卡）與 `firebase-functions/public-og-proxy.cjs`（LINE/Threads/FB 爬蟲動態 OG 預覽）。
-- 公開靜態 `/welcome` 產品頁與 100% 原創 Podcast SEO 雙語片語頁；`web/index.html` 補齊繁中 Meta/OG 與啟動骨架畫面。
-- 可選每日 5 分鐘電子報（Email 一鍵開啟今日第一句）。
-- 新增 `lib/core/entitlements/` 與 server-only `users/{uid}/entitlements/current`（預設 `early_access_free`，預留 `free`/`pro`）。
-- 擴充 `lib/core/analytics/analytics_service.dart`（僅允許白名單事件，絕不傳送音訊／字幕／私人檔名）與 Firebase App Check。
+- 採零新增相依方案：純 Dart `lib/core/routing/app_deep_link.dart`＋原生 `MaterialApp(onGenerateRoute: ...)`（保留 `--no-pub` 與四平台穩定建置），支援 `/today`、`/podcast/:id`、`/challenge/:id`、`/news/:id`、`/review`、`/privacy`、`/terms`。
+- 新增 `share_card_sheet.dart`（短連結＋Editorial PNG 學習成就圖卡）、`firebase-functions/public-og-proxy.cjs`（LINE/Threads/FB 爬蟲動態 OG 預覽與原創 Podcast 雙語 SEO 頁／`sitemap-originals.xml`）與 `firebase-functions/daily-digest-preview.cjs`。
+- 公開靜態 `web/welcome.html`、`web/privacy.html`、`web/terms.html`；`web/index.html` 補齊繁中 Meta/OG 與零 JS 啟動骨架畫面。
+- 可選每日 5 分鐘電子報偏好（`users/{uid}/preferences/digest`，預設關閉）與 `lib/features/digest/digest_preference_provider.dart`。
+- 新增 `lib/core/entitlements/entitlement.dart`、`lib/features/entitlements/entitlement_provider.dart` 與 server-only `users/{uid}/entitlements/current`（預設 `early_access_free`，預留 `free`/`pro`）。
+- 擴充 `lib/core/analytics/analytics_service.dart` 為 18 個零參數漏斗事件（絕不傳送音訊／字幕／私人檔名），並於 `readPublicShowcase` 預留 `ELP_PUBLIC_APP_CHECK_ENFORCED`（預設 `false` 監控模式）。
 
 ### Phase 4 — 四平台上架合規與營運就緒
 - 新增 `firebase-functions/delete-user-account.cjs` 與 `lib/features/auth/delete_account_dialog.dart`（Apple 5.1.1(v) & Google Play 強制刪除帳號與所有個人資料）。

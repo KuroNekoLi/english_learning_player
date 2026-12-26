@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../../core/analytics/analytics_service.dart';
 import '../edition_view_model.dart';
 import '../edition_widgets.dart';
 
@@ -90,12 +91,17 @@ class _CommuterOnboardingCardState
             child: ActionButton(
               '套用我的通勤清單',
               Icons.check_rounded,
-              () => ref
-                  .read(editionProvider.notifier)
-                  .completeOnboarding(
-                    paceGoal: _pace,
-                    dailyMinutesGoal: _minutes,
-                  ),
+              () {
+                ref
+                    .read(analyticsServiceProvider)
+                    .record(AnalyticsEvent.onboardingComplete);
+                ref
+                    .read(editionProvider.notifier)
+                    .completeOnboarding(
+                      paceGoal: _pace,
+                      dailyMinutesGoal: _minutes,
+                    );
+              },
             ),
           ),
         ],

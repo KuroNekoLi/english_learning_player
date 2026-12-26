@@ -11,7 +11,16 @@ enum AnalyticsEvent {
   subtitleToggle('subtitle_toggle'),
   vocabularySave('vocabulary_save'),
   syncComplete('sync_complete'),
-  syncFailed('sync_failed');
+  syncFailed('sync_failed'),
+  guestShowcaseView('guest_showcase_view'),
+  guestPlayStart('guest_play_start'),
+  guestSignupPrompt('guest_signup_prompt'),
+  signupComplete('signup_complete'),
+  onboardingComplete('onboarding_complete'),
+  dailyGoalComplete('daily_goal_complete'),
+  fsrsReviewDone('fsrs_review_done'),
+  shareLinkCopied('share_link_copied'),
+  d1RevisitAnswered('d1_revisit_answered');
 
   const AnalyticsEvent(this.eventName);
   final String eventName;

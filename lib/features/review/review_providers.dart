@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/analytics/analytics_service.dart';
 import '../../core/db/account_database_providers.dart';
 import '../auth/data/firebase_identity_session.dart';
 import '../auth/firebase_session_controller.dart';
@@ -131,18 +132,35 @@ final class ReviewDashboardNotifier extends AsyncNotifier<ReviewDashboardState> 
     final journal = ref.read(editionProvider);
     final session = ref.read(_reviewSyncSessionProvider);
     final readOnly = session?.uid != null && scope.cloudUid != scope.ownerId;
+    final prevDone = state.asData?.value.streak.completedToday ?? false;
+    final now = DateTime.now();
     await repo.recordReview(
       card: card,
       rating: rating,
-      now: DateTime.now(),
+      now: now,
       contextType: contextType,
       assisted: assisted,
       slowed: slowed,
       goalMinutes: journal.dailyMinutesGoal,
       readOnly: readOnly,
     );
+    await _emitDailyGoalIfNewlyCompleted(repo, journal.dailyMinutesGoal, now, prevDone);
     ref.invalidateSelf();
     unawaited(syncNow());
+  }
+
+  Future<void> _emitDailyGoalIfNewlyCompleted(
+    ReviewRepository repo,
+    int goalMinutes,
+    DateTime now,
+    bool prevDone,
+  ) async {
+    if (prevDone) return;
+    final days = await repo.recentHabitDays();
+    final after = computeHabitStreak(days, now, defaultGoalMinutes: goalMinutes);
+    if (after.completedToday) {
+      ref.read(analyticsServiceProvider).record(AnalyticsEvent.dailyGoalComplete);
+    }
   }
 
   Future<void> recordListening({
@@ -155,13 +173,16 @@ final class ReviewDashboardNotifier extends AsyncNotifier<ReviewDashboardState> 
     final journal = ref.read(editionProvider);
     final session = ref.read(_reviewSyncSessionProvider);
     final readOnly = session?.uid != null && scope.cloudUid != scope.ownerId;
+    final prevDone = state.asData?.value.streak.completedToday ?? false;
+    final now = DateTime.now();
     await repo.recordListeningProgress(
-      now: DateTime.now(),
+      now: now,
       addSeconds: addSeconds,
       articleCompleted: articleCompleted,
       goalMinutes: journal.dailyMinutesGoal,
       readOnly: readOnly,
     );
+    await _emitDailyGoalIfNewlyCompleted(repo, journal.dailyMinutesGoal, now, prevDone);
     ref.invalidateSelf();
   }
 

@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../entitlements/entitlement_provider.dart';
 import '../../listening_edition/edition_widgets.dart';
 import '../review_providers.dart';
 import 'fsrs_review_page.dart';
@@ -130,6 +131,7 @@ class ReviewCenterHeader extends ConsumerWidget {
     final async = ref.watch(reviewDashboardProvider);
     final data = async.asData?.value;
     if (data == null) return const SizedBox.shrink();
+    final entitlement = ref.watch(userEntitlementProvider).asData?.value;
     final accuracyLabel = data.weeklyAccuracy == null
         ? '尚無本週紀錄'
         : '本週答對 ${(data.weeklyAccuracy! * 100).round()}%';
@@ -158,6 +160,10 @@ class ReviewCenterHeader extends ConsumerWidget {
               '已掌握 ${data.masteredCards} / ${data.totalCards} 詞',
               '連續 ${data.streak.streakDays} 天',
               accuracyLabel,
+              if (entitlement != null)
+                entitlement.fsrsCardLimit == null
+                    ? entitlement.label
+                    : '${entitlement.label}（上限 ${entitlement.fsrsCardLimit} 詞）',
               if (data.syncStatus != null) data.syncStatus!,
             ].join('　·　'),
             style: context.meta,

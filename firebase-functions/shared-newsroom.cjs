@@ -182,7 +182,12 @@ function createSharedNewsroom({ db, bucket, clock = Date.now }) {
  * Unauthenticated showcase strictly limited to ELP original synthetic podcasts.
  * Non-original news rows are exposed only as metadata teasers (no srt, no media URLs).
  */
-function createPublicShowcase({ db, bucket, clock = Date.now }) {
+function createPublicShowcase({
+  db,
+  bucket,
+  clock = Date.now,
+  isAppCheckEnforced = () => false,
+}) {
   const loadIndex = createIndexLoader({ db, bucket });
 
   async function signedShort(path, now) {
@@ -193,6 +198,9 @@ function createPublicShowcase({ db, bucket, clock = Date.now }) {
   }
 
   return async (request) => {
+    if (isAppCheckEnforced() && !request.app) {
+      throw new HttpsError('failed-precondition', 'App Check token required.');
+    }
     const data = request.data;
     if (!data || typeof data !== 'object' || Array.isArray(data)) {
       throw new HttpsError('invalid-argument', 'Select a showcase operation.');
@@ -260,4 +268,13 @@ function createPublicShowcase({ db, bucket, clock = Date.now }) {
   };
 }
 
-module.exports = { createSharedNewsroom, createPublicShowcase, isPublicOriginal, recent };
+module.exports = {
+  createSharedNewsroom,
+  createPublicShowcase,
+  createIndexLoader,
+  sourceRefs,
+  authorized,
+  buildTeaser,
+  isPublicOriginal,
+  recent,
+};

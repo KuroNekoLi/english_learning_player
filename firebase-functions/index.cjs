@@ -3,7 +3,7 @@ const { initializeApp } = require('firebase-admin/app');
 const { getAuth } = require('firebase-admin/auth');
 const { getFirestore, FieldValue } = require('firebase-admin/firestore');
 const { getStorage } = require('firebase-admin/storage');
-const { onCall, HttpsError } = require('firebase-functions/v2/https');
+const { onCall, onRequest, HttpsError } = require('firebase-functions/v2/https');
 const { onDocumentWritten, onDocumentCreated } = require('firebase-functions/v2/firestore');
 const { onSchedule } = require('firebase-functions/v2/scheduler');
 const { runScheduledRetention } = require('./sync-retention-schedule.cjs');
@@ -329,13 +329,27 @@ exports.readSharedNewsroom = onCall({
   db: getFirestore(), bucket: getStorage().bucket(),
 }));
 
+const publicAppCheckEnforced = defineBoolean('ELP_PUBLIC_APP_CHECK_ENFORCED', { default: false });
+
 exports.readPublicShowcase = onCall({
   region: process.env.ELP_PROGRESS_REGION || 'us-central1',
   timeoutSeconds: 30,
   memory: '256MiB',
   invoker: 'public',
 }, require('./shared-newsroom.cjs').createPublicShowcase({
-  db: getFirestore(), bucket: getStorage().bucket(),
+  db: getFirestore(),
+  bucket: getStorage().bucket(),
+  isAppCheckEnforced: () => publicAppCheckEnforced.value(),
+}));
+
+exports.publicOgProxy = onRequest({
+  region: deltaRegion,
+  timeoutSeconds: 30,
+  memory: '256MiB',
+  invoker: 'public',
+}, require('./public-og-proxy.cjs').createPublicOgProxy({
+  db: getFirestore(),
+  bucket: getStorage().bucket(),
 }));
 
 exports.readMaterialText = onCall({

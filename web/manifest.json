@@ -1,11 +1,11 @@
 {
-    "name": "ELP",
+    "name": "ELP 英文日報",
     "short_name": "ELP",
     "start_url": ".",
     "display": "standalone",
-    "background_color": "#08183C",
-    "theme_color": "#08183C",
-    "description": "English Learning Player",
+    "background_color": "#FAF8F4",
+    "theme_color": "#FAF8F4",
+    "description": "最順手、零廢話的 5 分鐘通勤英文日報",
     "orientation": "portrait-primary",
     "prefer_related_applications": false,
     "icons": [

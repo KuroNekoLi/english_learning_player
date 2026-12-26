@@ -4,11 +4,14 @@ import 'package:material_ui/material_ui.dart';
 import '../edition_widgets.dart';
 import '../edition_view_model.dart';
 import '../../../core/db/account_database_providers.dart';
+import '../../../core/routing/app_deep_link.dart';
 import '../../library/library_view_model.dart';
+import 'challenge_page.dart';
 import 'daily_catalog.dart';
 import 'daily_layout.dart';
 import 'front_view.dart';
 import 'episode_feature.dart';
+import 'guest_sign_in_sheet.dart';
 import 'library_reading.dart';
 import 'news_view_model.dart';
 import 'news_library.dart';
@@ -23,12 +26,14 @@ class NewsPage extends ConsumerStatefulWidget {
     required this.section,
     required this.select,
     required this.signedIn,
+    this.initialLink,
     this.habitBanner,
     this.reviewHeader,
   });
   final int section;
   final ValueChanged<int> select;
   final bool signedIn;
+  final AppDeepLink? initialLink;
   final Widget? habitBanner;
   final Widget? reviewHeader;
   @override
@@ -36,12 +41,49 @@ class NewsPage extends ConsumerStatefulWidget {
 }
 
 class _NewsState extends ConsumerState<NewsPage> {
+  String? _consumedDeepLinkKey;
+
   @override
   void didUpdateWidget(NewsPage oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (widget.section != oldWidget.section && scroll.hasClients) {
       scroll.jumpTo(0);
     }
+  }
+
+  void _maybeHandleDeepLink(List<DailyEntry> rows) {
+    final link = widget.initialLink;
+    if (link == null ||
+        !link.hasMaterialTarget ||
+        _consumedDeepLinkKey == link.identityKey) {
+      return;
+    }
+    _consumedDeepLinkKey = link.identityKey;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final id = link.materialId!;
+      final match = rows
+          .where(
+            (r) => r.article?.issue?.materialId == id || r.material?.id == id,
+          )
+          .firstOrNull;
+      if (match?.article != null) {
+        final article = match!.article!;
+        if (link.kind == AppDeepLinkKind.challenge && article.feature != null) {
+          pushNews(context, ref, ChallengePage(article));
+        } else {
+          openArticlePlayer(context, ref, article, material: match.material);
+        }
+        return;
+      }
+      if (!widget.signedIn) {
+        showGuestSignInSheet(context, onSignIn: () => widget.select(6));
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('找不到這則教材，已回到今日日報。')),
+        );
+      }
+    });
   }
 
   final scroll = ScrollController();
@@ -90,6 +132,7 @@ class _NewsState extends ConsumerState<NewsPage> {
                 ref.watch(libraryViewModelProvider).asData?.value ?? [];
             final owner = ref.watch(accountScopeProvider).ownerId;
             final rows = dailyCatalog([...base, ...local], catalog, owner);
+            _maybeHandleDeepLink(rows);
             final packaged = rows
                 .where((e) => e.article?.issue != null)
                 .map((e) => e.material?.id)

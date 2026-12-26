@@ -22,6 +22,15 @@ void main() {
       'vocabulary_save',
       'sync_complete',
       'sync_failed',
+      'guest_showcase_view',
+      'guest_play_start',
+      'guest_signup_prompt',
+      'signup_complete',
+      'onboarding_complete',
+      'daily_goal_complete',
+      'fsrs_review_done',
+      'share_link_copied',
+      'd1_revisit_answered',
     ]);
   });
 

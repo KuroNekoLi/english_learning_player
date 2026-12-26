@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../../core/analytics/analytics_service.dart';
 import '../../dictionary/dictionary_dependencies.dart';
 import '../edition_view_model.dart';
 import '../edition_widgets.dart';
@@ -646,6 +647,9 @@ class _VerifiedEchoState extends ConsumerState<_VerifiedEcho> {
     final correct = value == pair.link.exactSpan;
     if (!widget.example) {
       final info = hit.article.issue!;
+      ref
+          .read(analyticsServiceProvider)
+          .record(AnalyticsEvent.d1RevisitAnswered);
       ref
           .read(editionProvider.notifier)
           .recordFirstListen(
