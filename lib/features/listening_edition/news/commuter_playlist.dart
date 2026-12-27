@@ -6,18 +6,19 @@ import 'listening_picks.dart';
 import 'news_catalog.dart';
 
 int estimateEntrySeconds(DailyEntry entry) {
-  final article = entry.article;
-  if (article != null && article.ends.isNotEmpty) {
-    return (article.ends.last / 1000).round().clamp(1, 3600);
-  }
-  final ms = entry.material?.durationMs;
-  if (ms != null && ms > 0) return (ms / 1000).round().clamp(1, 3600);
-  return 90;
+  final ends = entry.article?.ends;
+  final ms = entry.material?.durationMs ?? 0;
+  final last = ends == null || ends.isEmpty ? 0 : ends.last;
+  final length = ms > last ? ms : last;
+  return length > 0 ? (length / 1000).ceil() : 0;
 }
 
 int estimateQueueMinutes(List<DailyEntry> queue) {
   if (queue.isEmpty) return 0;
-  final totalSec = queue.fold<int>(0, (sum, e) => sum + estimateEntrySeconds(e));
+  final totalSec = queue.fold<int>(
+    0,
+    (sum, e) => sum + estimateEntrySeconds(e),
+  );
   return (totalSec / 60).ceil().clamp(1, 60);
 }
 
@@ -41,19 +42,7 @@ List<DailyEntry> buildDailyCommuterQueue(
   final playable = rows.where(_isPlayableEntry).toList();
   if (playable.isEmpty || maxItems <= 0) return const [];
 
-  if (!signedIn) {
-    final podcasts = playable.where((e) => e.podcast).toList()
-      ..sort((a, b) {
-        final syn =
-            (_isSyntheticPodcast(b) ? 1 : 0) - (_isSyntheticPodcast(a) ? 1 : 0);
-        if (syn != 0) return syn;
-        return (b.published?.millisecondsSinceEpoch ?? 0).compareTo(
-          a.published?.millisecondsSinceEpoch ?? 0,
-        );
-      });
-    return podcasts.take(2).toList(growable: false);
-  }
-
+  final targetSec = targetMinutes.clamp(1, 15) * 60;
   final news = playable.where((e) => !e.podcast).toList();
   final podcasts = playable.where((e) => e.podcast).toList()
     ..sort((a, b) {
@@ -80,26 +69,22 @@ List<DailyEntry> buildDailyCommuterQueue(
     });
   }
 
-  final targetSec = targetMinutes.clamp(5, 15) * 60;
+  // A full recording must fit, including the first. Never pad a news
+  // queue with an unrelated conversation. Linked clips live in the lesson.
   final queue = <DailyEntry>[];
-  var elapsed = 0;
+  var remaining = targetSec;
+  void fill(Iterable<DailyEntry> entries) {
+    for (final item in entries) {
+      if (queue.length >= maxItems) break;
+      final seconds = estimateEntrySeconds(item);
+      if (seconds <= 0 || seconds > remaining) continue;
+      queue.add(item);
+      remaining -= seconds;
+    }
+  }
 
-  // Lead with news reports matching the learner's pace, reserving a slot for
-  // the latest contextual Podcast when available.
-  final reservedPodcast = podcasts.firstOrNull;
-  final newsLimit = reservedPodcast != null && maxItems > 1
-      ? maxItems - 1
-      : maxItems;
-  for (final item in news) {
-    if (queue.length >= newsLimit) break;
-    final sec = estimateEntrySeconds(item);
-    if (queue.isNotEmpty && elapsed + sec > targetSec + 90) break;
-    queue.add(item);
-    elapsed += sec;
-  }
-  if (reservedPodcast != null && queue.length < maxItems) {
-    queue.add(reservedPodcast);
-  }
+  if (signedIn) fill(news);
+  if (queue.isEmpty) fill(podcasts);
   return List.unmodifiable(queue);
 }
 
@@ -108,15 +93,11 @@ class CommuterQueueState {
     this.items = const [],
     this.currentIndex = 0,
     this.active = false,
-    this.completedCount = 0,
-    this.lastCompletedSeconds = 0,
   });
 
   final List<DailyEntry> items;
   final int currentIndex;
   final bool active;
-  final int completedCount;
-  final int lastCompletedSeconds;
 
   DailyEntry? get current =>
       active && currentIndex >= 0 && currentIndex < items.length
@@ -167,14 +148,8 @@ class CommuterQueueNotifier extends Notifier<CommuterQueueState> {
   }
 
   DailyEntry? advance() {
-    final finished = state.current;
-    final finishedSec = finished == null ? 0 : estimateEntrySeconds(finished);
-    final nextCount = state.completedCount + (finished == null ? 0 : 1);
     if (!state.hasNext) {
-      state = CommuterQueueState(
-        completedCount: nextCount,
-        lastCompletedSeconds: finishedSec,
-      );
+      stop();
       return null;
     }
     final next = state.currentIndex + 1;
@@ -182,8 +157,6 @@ class CommuterQueueNotifier extends Notifier<CommuterQueueState> {
       items: state.items,
       currentIndex: next,
       active: true,
-      completedCount: nextCount,
-      lastCompletedSeconds: finishedSec,
     );
     return state.items[next];
   }

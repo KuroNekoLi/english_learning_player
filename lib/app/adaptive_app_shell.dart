@@ -13,6 +13,7 @@ import '../features/listening_edition/edition_widgets.dart';
 import '../features/library/widgets/cloud_material_feed_page.dart';
 import '../features/player/widgets/recent_playback_mini_player.dart';
 import '../features/review/widgets/daily_habit_card.dart';
+import '../features/review/review_providers.dart';
 import 'cloud_material_retrieval_route.dart';
 
 /// Presentation-only 4-tab shell. The existing root Navigator owns all detail and
@@ -112,6 +113,7 @@ class _ShellBodyState extends ConsumerState<_ShellBody> {
 
   @override
   Widget build(BuildContext context) {
+    if (widget.signedIn) ref.watch(listeningProgressProvider);
     final pages = [
       NewsPage(
         section: _section,

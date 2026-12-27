@@ -109,7 +109,7 @@ class _RatingPromptBannerState extends ConsumerState<RatingPromptBanner> {
               unawaited(_save(dismissed: true));
               unawaited(
                 launchUrl(
-                  Uri.https('elp.kuroneki.uk', '/welcome'),
+                  Uri.https('english-learning-player-auth.web.app', '/welcome'),
                   mode: LaunchMode.externalApplication,
                 ),
               );

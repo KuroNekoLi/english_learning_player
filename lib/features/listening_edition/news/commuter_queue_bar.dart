@@ -32,9 +32,8 @@ class _CommuterQueueBarState extends ConsumerState<CommuterQueueBar> {
       widget.onAdvance!(next);
       return;
     }
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('今日通勤日報聽完了！回「複習」看看剛收藏的片語。')),
-    );
+    ScaffoldMessenger.of(context)
+        .showSnackBar(const SnackBar(content: Text('連播結束，可以回到「複習」重聽收藏的句子。')));
   }
 
   @override
@@ -44,8 +43,10 @@ class _CommuterQueueBarState extends ConsumerState<CommuterQueueBar> {
 
     ref.listen<PlayerViewState>(playerViewModelProvider, (prev, next) {
       final matches =
-          next.material?.id == widget.article.issue?.materialId ||
-          next.material?.title == widget.article.story.title;
+          next.material != null &&
+          (widget.article.issue != null
+              ? next.material!.id == widget.article.issue!.materialId
+              : next.material!.title == widget.article.story.title);
       if (!matches) return;
       final state = next.playback?.processingState;
       final looping = next.learning?.playbackMode == CuePlaybackMode.repeatCue;
@@ -78,10 +79,7 @@ class _CommuterQueueBarState extends ConsumerState<CommuterQueueBar> {
             ),
           ),
           if (queue.hasNext)
-            TextButton(
-              onPressed: _advanceToNext,
-              child: const Text('下一篇'),
-            ),
+            TextButton(onPressed: _advanceToNext, child: const Text('下一篇')),
           IconButton(
             tooltip: '結束連播',
             visualDensity: VisualDensity.compact,

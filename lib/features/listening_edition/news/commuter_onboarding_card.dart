@@ -5,7 +5,17 @@ import '../../../core/analytics/analytics_service.dart';
 import '../edition_view_model.dart';
 import '../edition_widgets.dart';
 
-/// Non-blocking 15-second commuter preference card shown after first sign-in.
+Future<void> showCommuterPreferences(BuildContext context) =>
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (_) => const SafeArea(
+        child: SingleChildScrollView(child: CommuterOnboardingCard()),
+      ),
+    );
+
+/// Preferences are available on demand from Today and My Workspace.
 class CommuterOnboardingCard extends ConsumerStatefulWidget {
   const CommuterOnboardingCard({super.key});
 
@@ -41,16 +51,15 @@ class _CommuterOnboardingCardState
         children: [
           Row(
             children: [
-              const Expanded(child: Overline('15 秒設定　 /　 每日通勤偏好')),
+              const Expanded(child: Overline('通勤偏好')),
               TextButton(
-                onPressed: () =>
-                    ref.read(editionProvider.notifier).dismissOnboarding(),
-                child: const Text('稍後設定'),
+                onPressed: () => Navigator.pop(context),
+                child: const Text('取消'),
               ),
             ],
           ),
           const SizedBox(height: 6),
-          Text('你希望每天的日報怎麼安排？', style: context.serif(22)),
+          Text('今天想怎麼聽？', style: context.serif(22)),
           const SizedBox(height: 12),
           Text('聽力節奏', style: context.meta),
           const SizedBox(height: 6),
@@ -71,7 +80,7 @@ class _CommuterOnboardingCardState
             ],
           ),
           const SizedBox(height: 12),
-          Text('每日通勤時間', style: context.meta),
+          Text('每日聽力目標與連播上限', style: context.meta),
           const SizedBox(height: 6),
           Wrap(
             spacing: 8,
@@ -88,21 +97,18 @@ class _CommuterOnboardingCardState
           const SizedBox(height: 16),
           Align(
             alignment: Alignment.centerLeft,
-            child: ActionButton(
-              '套用我的通勤清單',
-              Icons.check_rounded,
-              () {
-                ref
-                    .read(analyticsServiceProvider)
-                    .record(AnalyticsEvent.onboardingComplete);
-                ref
-                    .read(editionProvider.notifier)
-                    .completeOnboarding(
-                      paceGoal: _pace,
-                      dailyMinutesGoal: _minutes,
-                    );
-              },
-            ),
+            child: ActionButton('套用設定', Icons.check_rounded, () {
+              ref
+                  .read(analyticsServiceProvider)
+                  .record(AnalyticsEvent.onboardingComplete);
+              ref
+                  .read(editionProvider.notifier)
+                  .completeOnboarding(
+                    paceGoal: _pace,
+                    dailyMinutesGoal: _minutes,
+                  );
+              Navigator.maybePop(context);
+            }),
           ),
         ],
       ),

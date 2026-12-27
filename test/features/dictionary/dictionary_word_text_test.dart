@@ -199,6 +199,7 @@ void main() {
             body: Center(
               child: DictionaryWordText(
                 text: 'A useful example.',
+                contextNotes: {'example': '例子', 'useful example': '實用範例'},
                 style: TextStyle(fontSize: 20),
               ),
             ),
@@ -216,6 +217,7 @@ void main() {
       Offset(textBox.left + prefix.width + 8, textBox.center.dy),
     );
     await tester.pumpAndSettle();
+    expect(find.text('本句用法　useful example　實用範例'), findsOneWidget);
 
     expect(find.text('英 /ɪɡˈzɑːmpəl/  ·  美 /ɪɡˈzæmpəl/'), findsOneWidget);
     expect(find.text('收錄 2 個詞義'), findsOneWidget);
@@ -231,6 +233,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(speech.spoken.last, (text: 'example', locale: 'en-GB'));
     expect(audio.snapshot.playing, isFalse);
+    await tester.ensureVisible(find.byTooltip('朗讀英文例句'));
+    await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('朗讀英文例句'));
     await tester.pumpAndSettle();
     expect(speech.spoken.last, (

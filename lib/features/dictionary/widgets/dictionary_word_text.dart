@@ -50,6 +50,7 @@ final class DictionaryWordText extends StatefulWidget {
     this.learningHighlights = const [],
     this.onLearningTap,
     this.onPlainTap,
+    this.contextNotes = const {},
     this.highlightPhrase = '',
     this.phraseStyle,
   });
@@ -64,6 +65,7 @@ final class DictionaryWordText extends StatefulWidget {
   final VoidCallback? onPlainTap;
   final String highlightPhrase;
   final TextStyle? phraseStyle;
+  final Map<String, String> contextNotes;
 
   @override
   State<DictionaryWordText> createState() => _DictionaryWordTextState();
@@ -167,6 +169,24 @@ final class _DictionaryWordTextState extends State<DictionaryWordText> {
       return;
     }
     _dismissTimer = Timer(const Duration(milliseconds: 300), _hide);
+  }
+
+  String? _meaningAt(int offset) {
+    final text = widget.text.toLowerCase();
+    String? meaning;
+    var longest = 0;
+    for (final entry in widget.contextNotes.entries) {
+      final term = entry.key.toLowerCase();
+      if (term.length <= longest || entry.value.trim().isEmpty) continue;
+      for (final match in RegExp(RegExp.escape(term)).allMatches(text)) {
+        if (offset >= match.start && offset < match.end) {
+          longest = term.length;
+          meaning = '${entry.key}　${entry.value}';
+          break;
+        }
+      }
+    }
+    return meaning;
   }
 
   void _show(_LookupTarget target, {bool pinned = false}) {
@@ -382,6 +402,7 @@ final class _DictionaryWordTextState extends State<DictionaryWordText> {
                       child: DictionaryLookupPanel(
                         key: ValueKey(target.word),
                         word: target.word,
+                        contextualMeaning: _meaningAt(target.start),
                         originalContext: widget.originalContext,
                         onClose: _hide,
                       ),
