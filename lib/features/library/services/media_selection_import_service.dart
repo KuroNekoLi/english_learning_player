@@ -5,8 +5,8 @@ import '../../subtitles/domain/subtitle_filename_matcher.dart';
 import '../../learning_content/services/learning_sidecar_importer.dart';
 import '../../subtitles/domain/subtitle_models.dart';
 import '../../subtitles/services/subtitle_import_service.dart';
-import '../domain/audio_import_source.dart';
-import '../material_repository.dart';
+import '../../../core/files/audio_import_source.dart';
+import '../domain/material_repository.dart';
 import 'audio_import_service.dart';
 
 final class MediaSelectionImportService {

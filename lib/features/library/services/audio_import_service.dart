@@ -2,8 +2,8 @@ import 'package:uuid/uuid.dart';
 
 import '../../../core/files/audio_file_type.dart';
 import '../../../core/files/media_store.dart';
-import '../domain/audio_import_source.dart';
-import '../material_repository.dart';
+import '../../../core/files/audio_import_source.dart';
+import '../domain/material_repository.dart';
 
 final class AudioImportService {
   AudioImportService({

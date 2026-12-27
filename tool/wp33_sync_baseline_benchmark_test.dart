@@ -4,7 +4,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:drift/native.dart';
-import 'package:english_learning_player/core/db/account_scope.dart';
+import 'package:english_learning_player/core/account/account_scope.dart';
 import 'package:english_learning_player/core/db/local_database.dart';
 import 'package:english_learning_player/core/firebase/firebase_endpoint.dart';
 import 'package:english_learning_player/core/files/media_store.dart';
@@ -12,7 +12,7 @@ import 'package:english_learning_player/core/sync/sync_contracts.dart';
 import 'package:english_learning_player/features/auth/data/firebase_identity_session.dart';
 import 'package:english_learning_player/features/library/data/sqlite_library_changes.dart';
 import 'package:english_learning_player/features/library/data/sqlite_material_repository.dart';
-import 'package:english_learning_player/features/library/domain/audio_import_source.dart';
+import 'package:english_learning_player/core/files/audio_import_source.dart';
 import 'package:english_learning_player/features/learning_content/data/sqlite_learning_content_repository.dart';
 import 'package:english_learning_player/features/progress/data/sqlite_progress_repository.dart';
 import 'package:english_learning_player/features/progress/services/progress_sync_coordinator.dart';

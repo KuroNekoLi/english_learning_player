@@ -1,4 +1,4 @@
-import 'package:english_learning_player/features/library/library_folder_repository.dart';
+import 'package:english_learning_player/features/library/domain/library_folder_repository.dart';
 
 final class FakeLibraryFolderRepository implements LibraryFolderRepository {
   final _folders = <String, String>{};

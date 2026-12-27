@@ -11,7 +11,7 @@ class HttpsError extends Error {
 const {
   createDeleteUserAccountHandler,
   REQUIRED_CONFIRM_PHRASE,
-} = require('../../firebase-functions/delete-user-account.cjs');
+} = require('../../firebase-functions/src/auth/delete-user-account.cjs');
 
 function makeDeps({ authError = null } = {}) {
   const deletedDocs = [];

@@ -3,12 +3,12 @@ import 'dart:math' as math;
 
 import 'package:crypto/crypto.dart';
 
+import '../../../core/firebase/firebase_http.dart';
 import '../../../core/sync/sync_contracts.dart';
 import '../domain/account_snapshot.dart';
 import '../domain/progress_snapshot.dart';
 import '../domain/sync_v3.dart';
 import 'firebase_documents.dart';
-import 'firebase_sync_v2_catalog_transport.dart';
 
 Object? _stable(Object? v) {
   if (v is Map<String, Object?>) {
@@ -374,11 +374,10 @@ final class FirebaseSyncV3Transport
       'events',
       syncV3EventId(s.generation, n),
     ].join('/');
-    final (decoded, response) = await FirebaseSyncV2CatalogTransport(documents)
-        .queryEventDocuments(
-          uid,
-          parent: path,
-          body: {
+    final (decoded, response) = await _queryV3Events(
+      uid,
+      parent: path,
+      body: {
             'structuredQuery': {
               'from': [
                 {'collectionId': 'events'},
@@ -442,5 +441,72 @@ final class FirebaseSyncV3Transport
     }
     response.trace?.documentCount(events.length);
     return List.unmodifiable(events);
+  }
+
+  Future<(List<dynamic>, FirebaseResponse)> _queryV3Events(
+    String uid, {
+    required List<String> parent,
+    required Map<String, Object?> body,
+  }) async {
+    final session = documents.session, caller = session.uid;
+    final isPlatform =
+        parent.length == 4 &&
+        parent[0] == 'platformCatalog' &&
+        parent[1] == 'v1' &&
+        parent[2] == 'syncV3' &&
+        parent[3] == 'catalogState';
+    final isOwner =
+        parent.length == 4 &&
+        parent[0] == 'users' &&
+        parent[1] == uid &&
+        parent[2] == 'syncV3' &&
+        const [
+          'catalogState',
+          'progressState',
+          'wordBankState',
+        ].contains(parent[3]);
+    if (uid.isEmpty ||
+        session.cloudUid != uid ||
+        caller == null ||
+        (!isPlatform && !isOwner)) {
+      throw const SyncFailure(
+        SyncFailureKind.unauthenticated,
+        'account_changed',
+      );
+    }
+    final query = body['structuredQuery'];
+    if (query is! Map ||
+        query['limit'] is! int ||
+        (query['limit'] as int) < 1 ||
+        (query['limit'] as int) > 100) {
+      invalidV3();
+    }
+    final root = documents.endpoint.firestore(const []);
+    final uri = root.replace(
+      pathSegments: [
+        ...root.pathSegments,
+        ...parent.take(parent.length - 1),
+        '${parent.last}:runQuery',
+      ],
+    );
+    final response = await documents.http.send(
+      'POST',
+      uri,
+      authorization: () async => 'Bearer ${await session.tokenFor(caller)}',
+      contentType: 'application/json',
+      bytes: FirebaseHttp.encode(body),
+    );
+    await documents.http.requireSuccess(response);
+    final decoded = jsonDecode(
+      await utf8.decoder.bind(documents.http.read(response)).join(),
+    );
+    if (decoded is! List) invalidV3();
+    if (session.uid != caller || session.cloudUid != uid) {
+      throw const SyncFailure(
+        SyncFailureKind.unauthenticated,
+        'account_changed',
+      );
+    }
+    return (decoded, response);
   }
 }

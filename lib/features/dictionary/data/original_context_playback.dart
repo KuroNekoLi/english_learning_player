@@ -1,10 +1,10 @@
 import 'dart:async';
 
 import '../../../core/audio/audio_engine.dart';
+import '../../../core/audio/player_preview_session_port.dart';
 import '../../../core/audio/speech_playback.dart';
-import '../../../core/db/account_scope.dart';
-import '../../library/material_repository.dart';
-import '../../player/player_view_model.dart';
+import '../../../core/account/account_scope.dart';
+import '../../library/domain/material_repository.dart';
 import '../../player/services/material_playback_loader.dart';
 import '../domain/original_word_context.dart';
 
@@ -32,8 +32,8 @@ final class OriginalContextPlayback {
   final MaterialPlaybackLoader _loader;
   final AccountScope _scope;
   final SpeechPlayback _speech;
-  final Future<PlayerPreviewResume?> Function() _suspendPlayer;
-  final Future<void> Function(PlayerPreviewResume?) _resumePlayer;
+  final SuspendPlayerCallback _suspendPlayer;
+  final ResumePlayerCallback _resumePlayer;
   final Object _speechOwner = Object();
   int _generation = 0;
   StreamSubscription<PlaybackSnapshot>? _subscription;
@@ -131,7 +131,7 @@ final class OriginalContextPlayback {
     bool current() => _current(generation) && (accessCurrent?.call() ?? true);
     await _stopActive();
     if (!current()) return false;
-    PlayerPreviewResume? resume;
+    PlayerSuspensionHandle? resume;
     MediaSource? source;
     var sourceLoaded = false;
     final done = Completer<void>();

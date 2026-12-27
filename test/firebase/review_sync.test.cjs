@@ -9,7 +9,7 @@ const {
   validateReviewCard,
   validateReviewLog,
   validateHabitDay,
-} = require('../../firebase-functions/sync-v3-review.cjs');
+} = require('../../firebase-functions/src/sync_v3/review.cjs');
 
 const UID = 'alice';
 const CARD_ID = 'a'.repeat(64);

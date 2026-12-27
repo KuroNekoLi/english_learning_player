@@ -1,6 +1,6 @@
 import '../../core/audio/audio_engine.dart';
 import '../learning/domain/learning_session.dart';
-import '../library/material_repository.dart';
+import '../library/domain/material_repository.dart';
 import '../subtitles/domain/subtitle_models.dart';
 import '../subtitles/domain/subtitle_timeline.dart';
 

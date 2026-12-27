@@ -1,5 +1,5 @@
 import 'package:english_learning_player/features/library/domain/publication_filter.dart';
-import 'package:english_learning_player/features/library/material_repository.dart';
+import 'package:english_learning_player/features/library/domain/material_repository.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 LearningMaterial item(String id, DateTime? date, String? channel) =>

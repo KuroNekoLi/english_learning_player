@@ -4,14 +4,14 @@ import 'package:drift/drift.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../../core/firebase/firebase_sync_log.dart';
-import '../../../core/db/account_scope.dart';
+import '../../../core/account/account_scope.dart';
 import '../../../core/db/local_database.dart';
 import '../../../core/sync/progress_policy.dart';
 import '../../../core/sync/sync_contracts.dart';
 import '../../sync/domain/progress_snapshot.dart';
 import '../../sync/domain/sync_v3.dart';
 import '../domain/progress_models.dart';
-import 'progress_repository.dart';
+import '../domain/progress_repository.dart';
 import 'progress_payload_codec.dart';
 import 'sqlite_progress_positions.dart';
 import 'sqlite_playback_resume_state.dart';

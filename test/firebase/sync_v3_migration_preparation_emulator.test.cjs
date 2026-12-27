@@ -2,8 +2,8 @@
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const {randomUUID}=require('node:crypto');
-const {makeMigrationPlan,stageMigration}=require('../../firebase-functions/sync-v3-migration-preparation.cjs');
-const {domainPaths}=require('../../firebase-functions/sync-v3-domain.cjs');
+const {makeMigrationPlan,stageMigration}=require('../../tool/migrations/sync_v3/sync-v3-migration-preparation.cjs');
+const {domainPaths}=require('../../firebase-functions/src/sync_v3/domain.cjs');
 test('migration first-cutover preview is read-only, resumable staging verifies bytes without activation',{skip:!process.env.FIRESTORE_EMULATOR_HOST,timeout:90000},async()=>{
   assert.match(process.env.FIRESTORE_EMULATOR_HOST,/^(127\.0\.0\.1|localhost):\d+$/);
   const {Firestore}=require('@google-cloud/firestore');

@@ -6,7 +6,7 @@ const functionsDir = require('node:path').resolve(__dirname, '../firebase-functi
 const { randomUUID } = require('node:crypto');
 const { initializeApp, deleteApp } = require(require.resolve('firebase-admin/app', { paths: [functionsDir] }));
 const { getFirestore, FieldValue } = require(require.resolve('firebase-admin/firestore', { paths: [functionsDir] }));
-const { createCatalogProjector } = require('../firebase-functions/catalog-projector.cjs');
+const { createCatalogProjector } = require('../firebase-functions/src/sync_v3/catalog-mutation.cjs');
 
 const arg = name => process.argv.find(v => v.startsWith('--' + name + '='))?.split('=').slice(1).join('=');
 const same = (a,b) => JSON.stringify(a) === JSON.stringify(b);

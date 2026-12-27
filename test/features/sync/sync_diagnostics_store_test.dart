@@ -1,5 +1,5 @@
 import 'package:drift/native.dart';
-import 'package:english_learning_player/core/db/account_scope.dart';
+import 'package:english_learning_player/core/account/account_scope.dart';
 import 'package:english_learning_player/core/db/local_database.dart';
 import 'package:english_learning_player/features/sync/data/sync_diagnostics.dart';
 import 'package:flutter_test/flutter_test.dart';

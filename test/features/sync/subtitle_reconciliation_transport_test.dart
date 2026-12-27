@@ -5,7 +5,7 @@ import 'package:english_learning_player/core/firebase/firebase_endpoint.dart';
 import 'package:english_learning_player/core/sync/sync_contracts.dart';
 import 'package:english_learning_player/features/auth/data/firebase_identity_session.dart';
 import 'package:english_learning_player/features/library/domain/reconciliation_sidecars.dart';
-import 'package:english_learning_player/features/library/material_repository.dart';
+import 'package:english_learning_player/features/library/domain/material_repository.dart';
 import 'package:english_learning_player/features/subtitles/domain/srt_parser.dart';
 import 'package:english_learning_player/features/subtitles/domain/subtitle_models.dart';
 import 'package:english_learning_player/features/sync/data/firebase_documents.dart';

@@ -14,7 +14,7 @@ const {
   isGoogleOwner,
   isReadOnlyLogin,
   readerEmail,
-} = require('../../firebase-functions/access.cjs');
+} = require('../../firebase-functions/src/auth/access.cjs');
 
 const projectId = 'demo-english-learning-player';
 const firestorePort = Number(process.env.ELP_FIREBASE_FIRESTORE_EMULATOR_PORT || 8080);

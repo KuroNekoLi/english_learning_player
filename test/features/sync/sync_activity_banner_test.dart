@@ -1,6 +1,5 @@
 import 'package:english_learning_player/core/design_system/editorial_theme.dart';
-import 'package:english_learning_player/core/db/account_database_providers.dart';
-import 'package:english_learning_player/core/db/account_scope.dart';
+import 'package:english_learning_player/core/account/account_scope_providers.dart';
 import 'package:english_learning_player/features/sync/firebase_sync_view_model.dart';
 import 'package:english_learning_player/features/sync/widgets/sync_activity_banner.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';

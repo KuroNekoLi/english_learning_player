@@ -2,7 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../entitlements/entitlement_provider.dart';
-import '../../listening_edition/edition_widgets.dart';
+import '../../listening_edition/presentation/widgets/edition_widgets.dart';
 import '../review_providers.dart';
 import 'fsrs_review_page.dart';
 import 'rating_prompt_banner.dart';

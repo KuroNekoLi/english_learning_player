@@ -3,8 +3,8 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { createHash } = require('node:crypto');
-const { createPublicShowcase } = require('../../firebase-functions/shared-newsroom.cjs');
-const { createPublicOgProxy, escapeHtml } = require('../../firebase-functions/public-og-proxy.cjs');
+const { createPublicShowcase } = require('../../firebase-functions/src/newsroom/shared-newsroom.cjs');
+const { createPublicOgProxy, escapeHtml } = require('../../firebase-functions/src/growth/public-og-proxy.cjs');
 
 const now = Date.parse('2026-12-26T04:00:00Z');
 const media = 'a'.repeat(64);

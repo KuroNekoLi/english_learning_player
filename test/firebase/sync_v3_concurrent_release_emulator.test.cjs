@@ -2,12 +2,12 @@
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const {randomUUID,createHash}=require('node:crypto');
-const {domainPaths}=require('../../firebase-functions/sync-v3-domain.cjs');
-const {buildV3Backfill}=require('../../firebase-functions/sync-v3-backfill.cjs');
-const {createV3CatalogProjector}=require('../../firebase-functions/sync-v3-catalog.cjs');
-const {createV3ProgressProjector}=require('../../firebase-functions/sync-v3-progress.cjs');
-const {createV3WordBankProjector}=require('../../firebase-functions/sync-v3-word-bank.cjs');
-const {partitionPath,combineCatalogPartitions}=require('../../firebase-functions/sync-v3-catalog-partitions.cjs');
+const {domainPaths}=require('../../firebase-functions/src/sync_v3/domain.cjs');
+const {buildV3Backfill}=require('../../tool/migrations/sync_v3/sync-v3-backfill.cjs');
+const {createV3CatalogProjector}=require('../../firebase-functions/src/sync_v3/catalog.cjs');
+const {createV3ProgressProjector}=require('../../firebase-functions/src/sync_v3/progress.cjs');
+const {createV3WordBankProjector}=require('../../firebase-functions/src/sync_v3/word-bank.cjs');
+const {partitionPath,combineCatalogPartitions}=require('../../firebase-functions/src/sync_v3/catalog-partitions.cjs');
 test('parallel domains, bounded same-domain work, replay and late deletion', {skip:!process.env.FIRESTORE_EMULATOR_HOST,timeout:120000},async()=>{
   assert.match(process.env.FIRESTORE_EMULATOR_HOST,/^(127\.0\.0\.1|localhost):\d+$/);
   const {Firestore,FieldValue}=require('@google-cloud/firestore');

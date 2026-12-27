@@ -178,7 +178,7 @@ test('Shared cloud catalog emulator: rules isolation, bootstrapUserSyncV3, V3 pl
       'materials/plat_new/learningDocuments/current',
     ];
     const inboxId = 'inbox_plat_1';
-    const { routePath, inboxPath } = require('../../firebase-functions/sync-v3-publication-inbox.cjs');
+    const { routePath, inboxPath } = require('../../firebase-functions/src/sync_v3/publication-inbox.cjs');
     const batch = db.batch();
     batch.set(db.doc('platformCatalog/v1/materials/plat_new'), {
       schemaVersion: 1,

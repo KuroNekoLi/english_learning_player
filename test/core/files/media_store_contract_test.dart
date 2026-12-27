@@ -1,4 +1,4 @@
-import 'package:english_learning_player/core/db/account_scope.dart';
+import 'package:english_learning_player/core/account/account_scope.dart';
 import 'package:english_learning_player/core/files/media_store.dart';
 import 'package:flutter_test/flutter_test.dart';
 

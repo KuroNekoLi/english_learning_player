@@ -3,7 +3,7 @@ import 'dart:io';
 
 import 'package:drift/native.dart';
 import 'package:english_learning_player/core/db/account_database_service.dart';
-import 'package:english_learning_player/core/db/account_scope.dart';
+import 'package:english_learning_player/core/account/account_scope.dart';
 import 'package:english_learning_player/core/db/local_database.dart';
 import 'package:english_learning_player/core/firebase/firebase_http.dart';
 import 'package:english_learning_player/features/dictionary/data/dictionary_api.dart';

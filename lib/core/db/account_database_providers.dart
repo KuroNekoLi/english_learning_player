@@ -2,14 +2,10 @@ import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../account/account_scope_providers.dart';
 import 'account_database_opener.dart';
 import 'account_database_manager.dart';
 import 'account_database_factory.dart';
-import 'account_scope.dart';
-
-final accountScopeProvider = Provider<AccountScope>(
-  (ref) => AccountScope('local-default'),
-);
 
 final accountDatabaseServiceProvider = FutureProvider<AccountDatabaseOpener>(
   (ref) => createAccountDatabaseOpener(),
@@ -39,15 +35,3 @@ final localDatabaseProvider = FutureProvider((ref) async {
   }
   return database;
 }, retry: (_, _) => null);
-
-/// Local reset is independent of account identity so it survives sign-out.
-final localResetGateProvider = NotifierProvider<LocalResetGate, bool>(
-  LocalResetGate.new,
-);
-
-final class LocalResetGate extends Notifier<bool> {
-  @override
-  bool build() => false;
-
-  void setBusy(bool busy) => state = busy;
-}

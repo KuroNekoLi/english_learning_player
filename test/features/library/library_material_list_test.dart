@@ -1,7 +1,7 @@
 import 'package:english_learning_player/features/library/widgets/library_prewarm_binding.dart';
 import 'package:english_learning_player/features/player/services/playback_prewarm_coordinator.dart';
 
-import 'package:english_learning_player/features/library/material_repository.dart';
+import 'package:english_learning_player/features/library/domain/material_repository.dart';
 import 'package:english_learning_player/features/library/widgets/library_material_list.dart';
 import 'package:english_learning_player/features/library/widgets/library_item_menu.dart';
 import 'package:english_learning_player/features/library/widgets/library_subtitle_grouping_menu.dart';

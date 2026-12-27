@@ -1,6 +1,6 @@
 import '../../dictionary/domain/original_word_context.dart';
 import '../domain/learning_document.dart';
-import '../learning_content_repository.dart';
+import 'learning_content_repository.dart';
 
 enum LearningNotesCategory { vocabulary, expression, grammar, sentenceAnalysis }
 

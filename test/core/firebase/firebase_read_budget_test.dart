@@ -124,7 +124,7 @@ void main() {
     'native HTTP blocks budget exhaustion before server receives request',
     () async {
       final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
-      final http = FirebaseHttp();
+      final http = createFirebaseHttp();
       addTearDown(() async {
         http.close();
         await server.close(force: true);

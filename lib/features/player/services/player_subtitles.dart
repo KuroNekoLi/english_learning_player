@@ -1,5 +1,5 @@
-import '../../library/domain/audio_import_source.dart';
-import '../../library/material_repository.dart';
+import '../../../core/files/audio_import_source.dart';
+import '../../library/domain/material_repository.dart';
 import '../../subtitles/domain/subtitle_models.dart';
 import '../../subtitles/services/subtitle_import_service.dart';
 

@@ -4,7 +4,7 @@ const path = require('node:path');
 const functionsDir = path.resolve(__dirname, '../firebase-functions');
 const { initializeApp } = require(require.resolve('firebase-admin/app', { paths: [functionsDir] }));
 const { getFirestore, FieldValue } = require(require.resolve('firebase-admin/firestore', { paths: [functionsDir] }));
-const { createAccountSnapshotBackfill } = require('../firebase-functions/account-snapshot-backfill.cjs');
+const { createAccountSnapshotBackfill } = require('../firebase-functions/src/sync_v3/schemas/progress-snapshot.cjs');
 
 function flag(name) { return process.argv.includes(`--${name}`); }
 function argument(name) {

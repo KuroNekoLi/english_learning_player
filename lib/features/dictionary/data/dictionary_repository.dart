@@ -3,14 +3,13 @@ import 'dart:convert';
 import 'package:drift/drift.dart';
 
 import '../../../core/db/local_database.dart';
+import '../domain/dictionary_repository.dart';
 import '../domain/word.dart';
 import 'dictionary_api.dart';
 import 'mapper/word_mapper.dart';
 import 'model/word_response_dto.dart';
 
-abstract interface class DictionaryRepository {
-  Future<Word> lookupWord(String word);
-}
+export '../domain/dictionary_repository.dart';
 
 final class SqliteDictionaryRepository implements DictionaryRepository {
   SqliteDictionaryRepository({required this.database, required this.api});
@@ -81,9 +80,4 @@ final class SqliteDictionaryRepository implements DictionaryRepository {
     );
     return response.toDomain();
   }
-}
-
-String normalizeDictionaryWord(String value) {
-  final word = value.trim().toLowerCase();
-  return RegExp(r"^[a-z]+(?:['’][a-z]+)*$").hasMatch(word) ? word : '';
 }

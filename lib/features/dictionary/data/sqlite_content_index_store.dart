@@ -4,7 +4,7 @@ import 'package:drift/drift.dart';
 
 import '../../../core/content/content_manifest.dart';
 import '../../../core/content/content_ref.dart';
-import '../../../core/db/account_scope.dart';
+import '../../../core/account/account_scope.dart';
 import '../../../core/db/local_database.dart';
 import '../domain/dictionary_word_normalizer.dart';
 import '../domain/word_occurrence.dart';

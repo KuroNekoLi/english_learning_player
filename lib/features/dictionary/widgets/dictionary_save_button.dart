@@ -1,7 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../data/dictionary_repository.dart';
+import '../domain/dictionary_repository.dart';
 import '../dictionary_dependencies.dart';
 import '../domain/word.dart';
 import '../domain/original_word_context.dart';

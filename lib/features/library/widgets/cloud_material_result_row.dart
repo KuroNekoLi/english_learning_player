@@ -4,7 +4,7 @@ import '../../../core/design_system/editorial_components.dart';
 import '../../../core/design_system/editorial_tokens.dart';
 import '../../../core/design_system/editorial_typography.dart';
 import '../../../core/sync/sync_contracts.dart';
-import '../material_repository.dart';
+import '../domain/material_repository.dart';
 import '../services/offline_material_verifier.dart';
 import 'cloud_material_retrieval_components.dart';
 

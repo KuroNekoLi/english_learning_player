@@ -3,8 +3,8 @@ import 'dart:io';
 import 'package:crypto/crypto.dart';
 import 'package:drift/drift.dart' show driftRuntimeOptions;
 import 'package:english_learning_player/core/db/account_database_service.dart';
-import 'package:english_learning_player/core/db/account_scope.dart';
-import 'package:english_learning_player/features/library/data/sqlite_material_repository.dart';
+import 'package:english_learning_player/core/account/account_scope.dart';
+import 'package:english_learning_player/features/subtitles/data/sqlite_standalone_subtitle_file_store.dart';
 import 'package:english_learning_player/features/subtitles/domain/standalone_subtitle_file.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -20,11 +20,11 @@ void main() {
       final scopeB = AccountScope('srt-owner-b');
       final dbA = await storage.open(scopeA);
       final dbB = await storage.open(scopeB);
-      final a = SqliteMaterialRepository(scope: scopeA, database: dbA);
-      final b = SqliteMaterialRepository(scope: scopeB, database: dbB);
+      final a = SqliteStandaloneSubtitleFileStore(scopeA, dbA);
+      final b = SqliteStandaloneSubtitleFileStore(scopeB, dbB);
       addTearDown(() async {
-        await a.close();
-        await b.close();
+        await dbA.close();
+        await dbB.close();
         await root.delete(recursive: true);
       });
 
@@ -82,12 +82,10 @@ void main() {
     final root = await Directory.systemTemp.createTemp('elp-source-srt-');
     final storage = AccountDatabaseService(supportDirectory: root);
     final scope = AccountScope('srt-owner');
-    final repository = SqliteMaterialRepository(
-      scope: scope,
-      database: await storage.open(scope),
-    );
+    final db = await storage.open(scope);
+    final repository = SqliteStandaloneSubtitleFileStore(scope, db);
     addTearDown(() async {
-      await repository.close();
+      await db.close();
       await root.delete(recursive: true);
     });
     final localBytes = [1, 2, 3];
@@ -132,10 +130,7 @@ void main() {
       final storage = AccountDatabaseService(supportDirectory: root);
       final scope = AccountScope('srt-v30-owner');
       var database = await storage.open(scope);
-      var repository = SqliteMaterialRepository(
-        scope: scope,
-        database: database,
-      );
+      var repository = SqliteStandaloneSubtitleFileStore(scope, database);
       final bytes = [1, 2, 3];
       final existing = await repository.importFolderSubtitle(
         bindingId: 'icloud-binding',
@@ -154,12 +149,12 @@ void main() {
         'ALTER TABLE standalone_subtitle_files DROP COLUMN is_source',
       );
       await database.customStatement('PRAGMA user_version = 30');
-      await repository.close();
+      await database.close();
 
       database = await storage.open(scope);
-      repository = SqliteMaterialRepository(scope: scope, database: database);
+      repository = SqliteStandaloneSubtitleFileStore(scope, database);
       addTearDown(() async {
-        await repository.close();
+        await database.close();
         await root.delete(recursive: true);
       });
       final migrated = await repository.getStandaloneSubtitleFile(existing.id);

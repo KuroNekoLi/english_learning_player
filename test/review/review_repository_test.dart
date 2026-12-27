@@ -1,17 +1,16 @@
 import 'dart:io';
 
 import 'package:drift/drift.dart' show driftRuntimeOptions;
-import 'package:english_learning_player/core/db/account_database_providers.dart';
+import 'package:english_learning_player/core/account/account_scope_providers.dart';
 import 'package:english_learning_player/core/db/account_database_service.dart';
-import 'package:english_learning_player/core/db/account_scope.dart';
 import 'package:english_learning_player/features/dictionary/dictionary_dependencies.dart';
 import 'package:english_learning_player/features/dictionary/domain/original_word_context.dart';
 import 'package:english_learning_player/features/dictionary/domain/saved_dictionary_word.dart';
 import 'package:english_learning_player/features/dictionary/domain/word.dart';
-import 'package:english_learning_player/features/listening_edition/edition_repository.dart';
-import 'package:english_learning_player/features/listening_edition/edition_view_model.dart';
-import 'package:english_learning_player/features/listening_edition/news/news_catalog.dart';
-import 'package:english_learning_player/features/listening_edition/news/news_view_model.dart';
+import 'package:english_learning_player/features/listening_edition/data/edition_repository.dart';
+import 'package:english_learning_player/features/listening_edition/providers/edition_view_model.dart';
+import 'package:english_learning_player/features/listening_edition/domain/news_catalog.dart';
+import 'package:english_learning_player/features/listening_edition/providers/news_view_model.dart';
 import 'package:english_learning_player/features/review/data/review_repository.dart';
 import 'package:english_learning_player/features/review/domain/fsrs_scheduler.dart';
 import 'package:english_learning_player/features/review/domain/review_models.dart';

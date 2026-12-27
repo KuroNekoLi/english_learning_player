@@ -1,9 +1,9 @@
 @TestOn('browser')
 library;
 
-import 'package:english_learning_player/core/db/account_scope.dart';
+import 'package:english_learning_player/core/account/account_scope.dart';
 import 'package:english_learning_player/core/files/web_media_store.dart';
-import 'package:english_learning_player/features/library/domain/audio_import_source.dart';
+import 'package:english_learning_player/core/files/audio_import_source.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {

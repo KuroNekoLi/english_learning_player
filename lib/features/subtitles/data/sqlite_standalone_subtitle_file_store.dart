@@ -4,11 +4,11 @@ import 'package:crypto/crypto.dart';
 import 'package:drift/drift.dart';
 import 'package:uuid/uuid.dart';
 
-import '../../../core/db/account_scope.dart';
+import '../../../core/account/account_scope.dart';
 import '../../../core/db/local_database.dart';
 import '../../../core/sync/sqlite_sync_outbox.dart';
 import '../domain/standalone_subtitle_file.dart';
-import '../standalone_subtitle_file_repository.dart';
+import '../domain/standalone_subtitle_file_repository.dart';
 
 final class SqliteStandaloneSubtitleFileStore
     implements StandaloneSubtitleFileRepository {

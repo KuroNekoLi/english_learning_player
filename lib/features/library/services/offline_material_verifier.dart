@@ -2,10 +2,10 @@ import 'package:crypto/crypto.dart';
 
 import '../../../core/files/media_store.dart';
 import '../../../core/sync/sync_contracts.dart';
-import '../../learning_content/learning_content_repository.dart';
+import '../../learning_content/domain/learning_content_repository.dart';
 import '../../subtitles/domain/subtitle_models.dart';
 import '../data/sqlite_material_repository.dart';
-import '../material_repository.dart';
+import '../domain/material_repository.dart';
 
 enum OfflineMaterialReadiness { ready, incomplete, unknown }
 

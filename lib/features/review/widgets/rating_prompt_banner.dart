@@ -6,8 +6,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 
-import '../../../core/db/account_database_providers.dart';
-import '../../listening_edition/edition_widgets.dart';
+import '../../../core/account/account_scope_providers.dart';
+import '../../listening_edition/presentation/widgets/edition_widgets.dart';
 import '../domain/rating_prompt_policy.dart';
 
 /// Calm inline banner inviting learners with a 5-day streak to leave a review.

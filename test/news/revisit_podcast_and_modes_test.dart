@@ -1,19 +1,18 @@
-import 'package:english_learning_player/features/listening_edition/news/daily_lesson.dart';
-import 'package:english_learning_player/core/db/account_database_providers.dart';
-import 'package:english_learning_player/core/db/account_scope.dart';
+import 'package:english_learning_player/features/listening_edition/domain/daily_lesson.dart';
+import 'package:english_learning_player/core/account/account_scope_providers.dart';
 import 'package:english_learning_player/features/dictionary/dictionary_dependencies.dart';
-import 'package:english_learning_player/features/listening_edition/edition_view_model.dart';
-import 'package:english_learning_player/features/listening_edition/news/daily_catalog.dart';
-import 'package:english_learning_player/features/listening_edition/news/front_view.dart';
-import 'package:english_learning_player/features/listening_edition/news/listening_picks.dart';
-import 'package:english_learning_player/features/listening_edition/news/news_catalog.dart';
-import 'package:english_learning_player/features/listening_edition/news/study_modes.dart';
-import 'package:english_learning_player/features/listening_edition/news/word_practice.dart';
-import 'package:english_learning_player/features/listening_edition/news/vocabulary.dart';
+import 'package:english_learning_player/features/listening_edition/providers/edition_view_model.dart';
+import 'package:english_learning_player/features/listening_edition/domain/daily_catalog.dart';
+import 'package:english_learning_player/features/listening_edition/presentation/today/front_view.dart';
+import 'package:english_learning_player/features/listening_edition/domain/listening_picks.dart';
+import 'package:english_learning_player/features/listening_edition/domain/news_catalog.dart';
+import 'package:english_learning_player/features/listening_edition/presentation/practice/study_modes.dart';
+import 'package:english_learning_player/features/listening_edition/presentation/practice/word_practice.dart';
+import 'package:english_learning_player/features/listening_edition/domain/vocabulary.dart';
 import 'package:english_learning_player/core/audio/audio_engine_provider.dart';
 
-import 'package:english_learning_player/features/listening_edition/practice_view_model.dart';
-import 'package:english_learning_player/features/listening_edition/news/listening_guide.dart';
+import 'package:english_learning_player/features/listening_edition/providers/practice_view_model.dart';
+import 'package:english_learning_player/features/listening_edition/presentation/reader/listening_guide.dart';
 
 import 'issue_test.dart' show example;
 import '../fakes/fake_audio_engine.dart' show FakeAudioEngine;

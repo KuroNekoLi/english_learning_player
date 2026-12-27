@@ -3,10 +3,10 @@ const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const {randomUUID}=require('node:crypto');
 const {setTimeout:delay}=require('node:timers/promises');
-const {buildV3Backfill}=require('../../firebase-functions/sync-v3-backfill.cjs');
-const {domainPaths}=require('../../firebase-functions/sync-v3-domain.cjs');
-const {inboxPath,routePath}=require('../../firebase-functions/sync-v3-publication-inbox.cjs');
-const {partitionPath,combineCatalogPartitions}=require('../../firebase-functions/sync-v3-catalog-partitions.cjs');
+const {buildV3Backfill}=require('../../tool/migrations/sync_v3/sync-v3-backfill.cjs');
+const {domainPaths}=require('../../firebase-functions/src/sync_v3/domain.cjs');
+const {inboxPath,routePath}=require('../../firebase-functions/src/sync_v3/publication-inbox.cjs');
+const {partitionPath,combineCatalogPartitions}=require('../../firebase-functions/src/sync_v3/catalog-partitions.cjs');
 test('actual Functions emulator delivers V3 inbox, source, progress and word events without V2 writes',
   {skip:process.env.ELP_RUN_V3_TRIGGER_TEST!=='1',timeout:90000},async()=>{
   assert.match(process.env.FIRESTORE_EMULATOR_HOST??'',/^(127\.0\.0\.1|localhost):\d+$/);

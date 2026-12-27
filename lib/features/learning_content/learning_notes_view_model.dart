@@ -2,9 +2,9 @@ import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import 'learning_content_repository.dart';
+import 'domain/learning_content_repository.dart';
 
-import '../../core/db/account_database_providers.dart';
+import '../../core/account/account_scope_providers.dart';
 import '../dictionary/domain/original_word_context.dart';
 import 'learning_content_dependencies.dart';
 import 'domain/learning_notes.dart';

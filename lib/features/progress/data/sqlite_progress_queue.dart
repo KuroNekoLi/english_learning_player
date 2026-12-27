@@ -2,11 +2,11 @@ import 'dart:convert';
 
 import 'package:drift/drift.dart';
 
-import '../../../core/db/account_scope.dart';
+import '../../../core/account/account_scope.dart';
 import '../../../core/db/local_database.dart';
 import '../domain/progress_models.dart';
 import 'progress_payload_codec.dart';
-import 'progress_repository.dart';
+import '../domain/progress_repository.dart';
 
 /// Owns lease, retry and auth transitions for progress outbox operations.
 final class SqliteProgressQueue {

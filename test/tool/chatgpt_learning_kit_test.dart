@@ -5,7 +5,7 @@ import 'package:drift/native.dart';
 import 'package:english_learning_player/core/db/local_database.dart';
 import 'package:english_learning_player/features/learning_content/data/sqlite_learning_content_repository.dart';
 import 'package:english_learning_player/features/learning_content/domain/learning_document.dart';
-import 'package:english_learning_player/features/learning_content/learning_content_repository.dart';
+import 'package:english_learning_player/features/learning_content/domain/learning_content_repository.dart';
 import 'package:english_learning_player/features/learning_content/domain/learning_notes.dart';
 import 'package:english_learning_player/features/learning_content/domain/learning_source.dart';
 import 'package:english_learning_player/features/learning_content/services/learning_sidecar_importer.dart';

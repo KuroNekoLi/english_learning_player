@@ -2,11 +2,11 @@ import 'dart:convert';
 
 import 'package:english_learning_player/core/audio/audio_engine.dart';
 import 'package:english_learning_player/core/audio/audio_engine_provider.dart';
-import 'package:english_learning_player/features/listening_edition/edition_repository.dart';
-import 'package:english_learning_player/features/listening_edition/news/library_reading.dart';
-import 'package:english_learning_player/features/listening_edition/news/news_catalog.dart';
-import 'package:english_learning_player/features/listening_edition/news/news_repository.dart';
-import 'package:english_learning_player/features/listening_edition/practice_view_model.dart';
+import 'package:english_learning_player/features/listening_edition/data/edition_repository.dart';
+import 'package:english_learning_player/features/listening_edition/providers/library_reading.dart';
+import 'package:english_learning_player/features/listening_edition/domain/news_catalog.dart';
+import 'package:english_learning_player/features/listening_edition/data/news_repository.dart';
+import 'package:english_learning_player/features/listening_edition/providers/practice_view_model.dart';
 import 'package:english_learning_player/features/subtitles/domain/subtitle_models.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';

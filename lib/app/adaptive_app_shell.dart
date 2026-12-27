@@ -2,19 +2,19 @@ import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../core/db/account_database_providers.dart';
+import '../core/account/account_scope_providers.dart';
 import '../core/routing/app_deep_link.dart';
-import '../features/listening_edition/news/news_page.dart';
-import '../features/listening_edition/news/news_view_model.dart';
+import '../features/listening_edition/presentation/today/news_page.dart';
+import '../features/listening_edition/providers/news_view_model.dart';
 import 'newsroom_header.dart';
 import 'my_workspace.dart';
 import 'shell_routes.dart';
-import '../features/listening_edition/edition_widgets.dart';
+import '../features/listening_edition/presentation/widgets/edition_widgets.dart';
 import '../features/library/widgets/cloud_material_feed_page.dart';
 import '../features/player/widgets/recent_playback_mini_player.dart';
 import '../features/review/widgets/daily_habit_card.dart';
 import '../features/review/review_providers.dart';
-import 'cloud_material_retrieval_route.dart';
+import '../features/library/presentation/pages/cloud_material_retrieval_route.dart';
 
 /// Presentation-only 4-tab shell. The existing root Navigator owns all detail and
 /// player routes, and SyncLanding remains the sole automatic sync scheduler.

@@ -13,7 +13,7 @@ void main() {
     apiKey: 'public-test-api-key',
   );
   final session = _IdentitySession(uid);
-  final http = FirebaseHttp();
+  final http = createFirebaseHttp();
   final objects = FirebaseStorageObjects(endpoint, session, http);
 
   tearDown(http.close);

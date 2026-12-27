@@ -2,9 +2,10 @@ import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
 
+import '../../../core/firebase/verified_stream_reader.dart';
 import '../../../core/sync/sync_contracts.dart';
 import '../../subtitles/domain/standalone_subtitle_file.dart';
-import '../../subtitles/standalone_subtitle_file_repository.dart';
+import '../../subtitles/domain/standalone_subtitle_file_repository.dart';
 import 'firebase_documents.dart';
 import 'firebase_storage_objects.dart';
 
@@ -148,19 +149,12 @@ final class FirebaseStandaloneSubtitleSync {
     String path,
     String digest,
     int byteLength,
-  ) async {
-    final builder = BytesBuilder(copy: false);
-    await for (final chunk in objects.readObject(uid, path)) {
-      if (builder.length + chunk.length > byteLength) _invalid();
-      builder.add(chunk);
-    }
-    final bytes = builder.takeBytes();
-    if (bytes.length != byteLength ||
-        sha256.convert(bytes).toString() != digest) {
-      _invalid();
-    }
-    return bytes;
-  }
+  ) => readVerifiedStream(
+    objects.readObject(uid, path),
+    expectedSha256: digest,
+    expectedByteLength: byteLength,
+    onInvalid: _invalid,
+  );
 
   _RemoteFile _decode(Map<String, Object> fields) {
     final id = fields['fileId'];

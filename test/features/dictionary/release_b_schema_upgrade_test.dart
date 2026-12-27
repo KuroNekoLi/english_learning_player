@@ -2,7 +2,7 @@ import 'dart:io';
 
 import 'package:drift/native.dart';
 import 'package:english_learning_player/core/db/local_database.dart';
-import 'package:english_learning_player/core/db/account_scope.dart';
+import 'package:english_learning_player/core/account/account_scope.dart';
 import 'package:english_learning_player/features/dictionary/data/word_bank_repository.dart';
 import 'package:english_learning_player/features/dictionary/data/sqlite_content_index_store.dart';
 import 'package:english_learning_player/core/content/content_ref.dart';

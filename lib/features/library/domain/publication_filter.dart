@@ -1,4 +1,4 @@
-import '../material_repository.dart';
+import 'material_repository.dart';
 
 enum PublicationSort { library, newest, oldest }
 

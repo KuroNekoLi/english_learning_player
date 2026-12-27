@@ -3,16 +3,16 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/db/account_database_providers.dart';
-import '../../core/db/account_scope.dart';
+import '../../core/account/account_scope_providers.dart';
 import '../../core/platform/folder_access_gateway.dart';
 import '../../core/platform/folder_access_gateway_provider.dart';
 import '../subtitles/services/subtitle_import_service.dart';
 import '../learning_content/services/learning_sidecar_importer.dart';
 import '../learning_content/data/sqlite_learning_content_repository.dart';
-import '../subtitles/standalone_subtitle_file_repository.dart';
+import '../subtitles/subtitle_dependencies.dart';
 import 'data/sqlite_folder_import_choices.dart';
 import 'domain/folder_import_choice.dart';
-import 'material_repository.dart';
+import 'domain/material_repository.dart';
 import 'services/folder_import_reconciler.dart';
 import 'services/media_selection_import_service.dart';
 import 'library_dependencies.dart';
@@ -78,7 +78,9 @@ final reconcileFolderInventoryProvider =
             materials: repository,
             audioImporter: await importer,
             subtitleImporter: SubtitleImportService(repository: repository),
-            standaloneSubtitles: repository as StandaloneSubtitleFileRepository,
+            standaloneSubtitles: await ref.read(
+              standaloneSubtitleFileRepositoryProvider.future,
+            ),
             learningImporter: learning,
             ownerId: scope.ownerId,
             bindingId: bindingId,

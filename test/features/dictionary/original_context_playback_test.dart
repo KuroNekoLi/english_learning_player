@@ -2,10 +2,10 @@ import 'dart:async';
 
 import 'package:english_learning_player/core/audio/audio_engine.dart';
 import 'package:english_learning_player/core/audio/speech_playback.dart';
-import 'package:english_learning_player/core/db/account_scope.dart';
+import 'package:english_learning_player/core/account/account_scope.dart';
 import 'package:english_learning_player/features/dictionary/data/original_context_playback.dart';
 import 'package:english_learning_player/features/dictionary/domain/original_word_context.dart';
-import 'package:english_learning_player/features/library/material_repository.dart';
+import 'package:english_learning_player/features/library/domain/material_repository.dart';
 import 'package:english_learning_player/features/player/services/material_playback_loader.dart';
 import 'package:flutter_test/flutter_test.dart';
 

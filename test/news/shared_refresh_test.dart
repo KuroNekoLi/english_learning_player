@@ -1,7 +1,6 @@
-import 'package:english_learning_player/core/db/account_database_providers.dart';
-import 'package:english_learning_player/core/db/account_scope.dart';
-import 'package:english_learning_player/features/listening_edition/news/news_view_model.dart';
-import 'package:english_learning_player/features/listening_edition/news/shared_newsroom_client.dart';
+import 'package:english_learning_player/core/account/account_scope_providers.dart';
+import 'package:english_learning_player/features/listening_edition/providers/news_view_model.dart';
+import 'package:english_learning_player/features/listening_edition/data/shared_newsroom_client.dart';
 import 'package:english_learning_player/features/sync/firebase_sync_view_model.dart';
 import 'package:english_learning_player/features/sync/widgets/sync_diagnostics_panel.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';

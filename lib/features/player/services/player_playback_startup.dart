@@ -3,7 +3,7 @@ import 'dart:async';
 import '../../../core/audio/audio_engine.dart';
 import '../../../core/diagnostics/playback_diagnostics.dart';
 import '../../../core/audio/audio_media_session_port.dart';
-import '../../progress/data/progress_repository.dart';
+import '../../progress/domain/progress_repository.dart';
 import 'material_playback_loader.dart';
 
 /// Prepares an audio source and its resume position for a playback session.

@@ -3,7 +3,7 @@ const path = require('node:path');
 const functionsDir = path.resolve(__dirname, '../firebase-functions');
 const { initializeApp, deleteApp } = require(require.resolve('firebase-admin/app', { paths: [functionsDir] }));
 const { getFirestore, FieldValue } = require(require.resolve('firebase-admin/firestore', { paths: [functionsDir] }));
-const { publishWordBankSnapshot } = require('../firebase-functions/word-bank-snapshot.cjs');
+const { publishWordBankSnapshot } = require('../firebase-functions/src/sync_v3/schemas/word-bank-snapshot.cjs');
 const argument = name => process.argv.find(value => value.startsWith('--' + name + '='))?.split('=').slice(1).join('=');
 async function main() {
   const uid = argument('uid'), projectId = argument('project');

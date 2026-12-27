@@ -5,8 +5,8 @@ const {initializeApp,deleteApp}=require('firebase-admin/app');
 const {getFirestore}=require('firebase-admin/firestore');
 const {initializeTestEnvironment,assertFails}=require('@firebase/rules-unit-testing');
 const {doc,setDoc,getDoc}=require('firebase/firestore');
-const {publishCandidate,removeCandidate}=require('../../firebase-functions/content-vnext.cjs');
-const {searchVocabulary,PAGE_BUDGET}=require('../../firebase-functions/vocabulary-query.cjs');
+const {publishCandidate,removeCandidate}=require('../../firebase-functions/src/content/content-vnext.cjs');
+const {searchVocabulary,PAGE_BUDGET}=require('../../firebase-functions/src/content/vocabulary-query.cjs');
 const projectId='demo-elp-content-vnext',host=process.env.FIRESTORE_EMULATOR_HOST;
 if(!host||!/^127\.0\.0\.1:\d+$/.test(host)||process.env.GCLOUD_PROJECT!==projectId)throw Error('DEMO_FIRESTORE_EMULATOR_REQUIRED');
 const fixture=JSON.parse(fs.readFileSync(path.join(__dirname,'../fixtures/content-vnext/publisher-candidate.json'),'utf8'));
@@ -74,7 +74,7 @@ test('platform grant, paginated candidates, stale and revoked releases, default-
 });
 
 test('segment resolves source bytes and rechecks permission after I/O',async()=>{
- const {resolveVocabularySegment}=require('../../firebase-functions/vocabulary-segment.cjs');
+ const {resolveVocabularySegment}=require('../../firebase-functions/src/content/vocabulary-segment.cjs');
  const bytes=Buffer.from("1\n00:00:01,000 --> 00:00:03,000\nInflation increases. Inflation.\n\u901a\u8ca8\u81a8\u8139\n\n2\n00:00:03,000 --> 00:00:05,000\nThe economy increased. Don't stop.\n\u7d93\u6fdf ABC\n");
  const r=ref(fixture),sha=hash(bytes);
  assert.equal(sha,JSON.parse(fixture.indexJson).transcriptSha256);

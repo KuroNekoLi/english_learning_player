@@ -10,7 +10,7 @@ import '../domain/original_context_matcher.dart';
 import '../domain/original_word_context.dart';
 import '../domain/saved_dictionary_word.dart';
 import '../domain/word.dart';
-import 'dictionary_repository.dart';
+import '../domain/dictionary_repository.dart';
 import 'mapper/word_mapper.dart';
 import 'model/word_response_dto.dart';
 import 'sqlite_word_context_projection.dart';

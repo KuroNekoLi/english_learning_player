@@ -1,19 +1,18 @@
-import 'package:english_learning_player/features/listening_edition/news/commuter_hero_card.dart';
+import 'package:english_learning_player/features/listening_edition/presentation/today/commuter_hero_card.dart';
 
 import 'dart:convert';
 
 import 'package:english_learning_player/app/adaptive_app_shell.dart';
-import 'package:english_learning_player/core/db/account_database_providers.dart';
-import 'package:english_learning_player/core/db/account_scope.dart';
-import 'package:english_learning_player/features/listening_edition/edition_repository.dart';
-import 'package:english_learning_player/features/listening_edition/edition_view_model.dart';
-import 'package:english_learning_player/features/listening_edition/news/commuter_onboarding_card.dart';
-import 'package:english_learning_player/features/listening_edition/news/commuter_playlist.dart';
-import 'package:english_learning_player/features/listening_edition/news/daily_catalog.dart';
-import 'package:english_learning_player/features/listening_edition/news/news_catalog.dart';
-import 'package:english_learning_player/features/listening_edition/news/news_view_model.dart';
-import 'package:english_learning_player/features/listening_edition/news/shared_newsroom_client.dart';
-import 'package:english_learning_player/features/listening_edition/news/unified_review_view.dart';
+import 'package:english_learning_player/core/account/account_scope_providers.dart';
+import 'package:english_learning_player/features/listening_edition/data/edition_repository.dart';
+import 'package:english_learning_player/features/listening_edition/providers/edition_view_model.dart';
+import 'package:english_learning_player/features/listening_edition/presentation/today/commuter_onboarding_card.dart';
+import 'package:english_learning_player/features/listening_edition/providers/commuter_playlist.dart';
+import 'package:english_learning_player/features/listening_edition/domain/daily_catalog.dart';
+import 'package:english_learning_player/features/listening_edition/domain/news_catalog.dart';
+import 'package:english_learning_player/features/listening_edition/providers/news_view_model.dart';
+import 'package:english_learning_player/features/listening_edition/data/shared_newsroom_client.dart';
+import 'package:english_learning_player/features/listening_edition/presentation/practice/unified_review_view.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';

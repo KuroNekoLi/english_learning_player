@@ -1,13 +1,12 @@
 import 'dart:convert';
 
 import 'package:crypto/crypto.dart';
+import 'package:drift/drift.dart';
 import 'package:uuid/uuid.dart';
-
-import '../db/local_database.dart';
 
 final class LearningOutboxEntry {
   static Future<void> enqueue({
-    required LocalDatabase db,
+    required DatabaseConnectionUser db,
     required String ownerId,
     required String materialId,
     required String documentId,

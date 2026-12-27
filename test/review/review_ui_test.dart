@@ -1,6 +1,6 @@
-import 'package:english_learning_player/features/listening_edition/news/news_catalog.dart';
-import 'package:english_learning_player/features/listening_edition/news/news_view_model.dart';
-import 'package:english_learning_player/features/listening_edition/news/vocabulary.dart';
+import 'package:english_learning_player/features/listening_edition/domain/news_catalog.dart';
+import 'package:english_learning_player/features/listening_edition/providers/news_view_model.dart';
+import 'package:english_learning_player/features/listening_edition/domain/vocabulary.dart';
 import 'package:english_learning_player/features/review/domain/fsrs_scheduler.dart';
 import 'package:english_learning_player/features/review/domain/review_models.dart';
 import 'package:english_learning_player/features/review/review_providers.dart';

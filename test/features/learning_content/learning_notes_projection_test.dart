@@ -2,14 +2,13 @@ import 'dart:convert';
 
 import 'package:drift/native.dart';
 import 'package:drift/drift.dart' show driftRuntimeOptions;
-import 'package:english_learning_player/core/db/account_scope.dart';
-import 'package:english_learning_player/core/db/account_database_providers.dart';
+import 'package:english_learning_player/core/account/account_scope_providers.dart';
 import 'package:english_learning_player/core/db/local_database.dart';
 import 'package:english_learning_player/features/learning_content/data/sqlite_learning_content_repository.dart';
 import 'package:english_learning_player/features/learning_content/domain/learning_notes.dart';
 import 'package:english_learning_player/features/learning_content/domain/learning_document.dart';
 import 'package:english_learning_player/features/learning_content/learning_content_dependencies.dart';
-import 'package:english_learning_player/features/learning_content/learning_content_repository.dart';
+import 'package:english_learning_player/features/learning_content/domain/learning_content_repository.dart';
 import 'package:english_learning_player/features/learning_content/learning_notes_view_model.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';

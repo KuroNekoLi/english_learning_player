@@ -1,7 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/content/content_ref.dart';
-import '../../../core/db/account_database_providers.dart';
+import '../../../core/account/account_scope_providers.dart';
 import '../../../core/firebase/firebase_endpoint.dart';
 import '../../sync/data/firebase_sync_session_native.dart'
     if (dart.library.js_interop) '../../sync/data/firebase_sync_session_web.dart'
@@ -39,7 +39,7 @@ final vocabularyRemoteProvider = FutureProvider.autoDispose<VocabularyRemote?>((
   final preference = ref.watch(syncPreferenceProvider(key).future);
   final store = ref.watch(syncPreferenceStoreProvider.future);
   if (await preference != SyncPreference.enabled || !ref.mounted) return null;
-  final http = FirebaseHttp();
+  final http = createFirebaseHttp();
   ref.onDispose(http.close);
   bool current() =>
       ref.mounted &&

@@ -1,7 +1,7 @@
 'use strict';
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs');
 const {createHash}=require('node:crypto');
-const {verifyBundle,publishCandidate,removeCandidate,lookupCandidate}=require('../../firebase-functions/content-vnext.cjs');
+const {verifyBundle,publishCandidate,removeCandidate,lookupCandidate}=require('../../firebase-functions/src/content/content-vnext.cjs');
 const original=JSON.parse(fs.readFileSync(require('node:path').join(__dirname,'../fixtures/content-vnext/publisher-candidate.json'),'utf8'));
 const hash=v=>createHash('sha256').update(v).digest('hex');
 function bundle(scope,ownerId,releaseId,postings){

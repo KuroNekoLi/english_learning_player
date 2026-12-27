@@ -1,12 +1,11 @@
 import 'package:english_learning_player/core/audio/audio_engine.dart';
-import 'package:english_learning_player/core/db/account_scope.dart';
-import 'package:english_learning_player/core/db/account_database_providers.dart';
+import 'package:english_learning_player/core/account/account_scope_providers.dart';
 import 'package:english_learning_player/features/player/player_page.dart';
 import 'package:english_learning_player/core/audio/audio_engine_provider.dart';
 import 'package:english_learning_player/core/audio/audio_media_session_provider.dart';
 import 'package:english_learning_player/features/bookmarks/bookmark_dependencies.dart';
 import 'package:english_learning_player/features/library/library_view_model.dart';
-import 'package:english_learning_player/features/library/material_repository.dart';
+import 'package:english_learning_player/features/library/domain/material_repository.dart';
 import 'package:english_learning_player/features/player/player_dependencies.dart';
 import 'package:english_learning_player/features/player/services/material_playback_loader.dart';
 import 'package:english_learning_player/features/player/widgets/recent_playback_mini_player.dart';

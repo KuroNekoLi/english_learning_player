@@ -3,7 +3,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { createHash } = require('node:crypto');
-const { createSharedNewsroom, createPublicShowcase } = require('../../firebase-functions/shared-newsroom.cjs');
+const { createSharedNewsroom, createPublicShowcase } = require('../../firebase-functions/src/newsroom/shared-newsroom.cjs');
 
 const now = Date.parse('2026-12-20T11:30:00Z');
 const media = 'a'.repeat(64), subtitle = 'b'.repeat(64);

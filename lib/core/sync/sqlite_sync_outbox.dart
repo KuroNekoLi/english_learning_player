@@ -4,7 +4,7 @@ import 'package:crypto/crypto.dart';
 import 'package:drift/drift.dart';
 import 'package:uuid/uuid.dart';
 
-import '../db/account_scope.dart';
+import '../account/account_scope.dart';
 import '../db/local_database.dart';
 import 'sync_contracts.dart';
 

@@ -6,8 +6,8 @@ import '../../../core/audio/audio_engine.dart';
 import '../../../core/sync/progress_policy.dart';
 import '../../../core/sync/progress_sync_policy.dart';
 import '../../learning/domain/learning_session.dart';
-import '../../library/material_repository.dart';
-import '../../progress/data/progress_repository.dart';
+import '../../library/domain/material_repository.dart';
+import '../../progress/domain/progress_repository.dart';
 import '../../progress/services/playback_progress_recorder.dart';
 
 /// Owns the subscriptions and progress recorder for an open material.

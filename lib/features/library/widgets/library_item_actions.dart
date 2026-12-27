@@ -1,14 +1,13 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../../core/db/account_database_providers.dart';
+import '../../../core/account/account_scope_providers.dart';
 import '../../subtitles/services/subtitle_import_service.dart';
 import '../../sync/firebase_sync_view_model.dart';
-import '../library_dependencies.dart';
-import '../library_folder_repository.dart';
+import '../domain/library_folder_repository.dart';
 import '../library_folder_view_model.dart';
 import '../library_view_model.dart';
-import '../material_repository.dart';
+import '../domain/material_repository.dart';
 import 'library_item_dialogs.dart';
 import 'library_item_menu.dart';
 
@@ -80,9 +79,9 @@ Future<void> handleMaterialLibraryAction(
         }
       }
     case LibraryItemAction.information:
-      final tracks = await ref
-          .read(materialRepositoryProvider.future)
-          .then((repository) => repository.listSubtitleTracks(material.id));
+      final tracks = await ref.read(
+        materialSubtitleTracksProvider(material.id).future,
+      );
       if (!context.mounted || !_isCurrent(ref, owner)) return;
       await showDialog<void>(
         context: context,

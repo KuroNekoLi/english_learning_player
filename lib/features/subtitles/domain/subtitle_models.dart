@@ -92,3 +92,12 @@ final class SubtitleAlignment {
   final List<String> targetCueIds;
   final Map<String, int> overlapMs;
 }
+
+/// Returns a new list sorted deterministically by startMs, endMs, then id.
+List<SubtitleCue> sortSubtitleCuesByStart(List<SubtitleCue> cues) =>
+    cues.toList()..sort((a, b) {
+      final byStart = a.startMs.compareTo(b.startMs);
+      if (byStart != 0) return byStart;
+      final byEnd = a.endMs.compareTo(b.endMs);
+      return byEnd != 0 ? byEnd : a.id.compareTo(b.id);
+    });

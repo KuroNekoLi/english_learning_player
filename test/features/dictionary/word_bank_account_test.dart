@@ -1,8 +1,7 @@
 import 'dart:async';
 
 import 'package:drift/native.dart';
-import 'package:english_learning_player/core/db/account_database_providers.dart';
-import 'package:english_learning_player/core/db/account_scope.dart';
+import 'package:english_learning_player/core/account/account_scope_providers.dart';
 import 'package:english_learning_player/core/db/local_database.dart';
 import 'package:english_learning_player/features/dictionary/data/word_bank_repository.dart';
 import 'package:english_learning_player/features/dictionary/dictionary_dependencies.dart';

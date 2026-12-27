@@ -1,6 +1,6 @@
-import 'package:english_learning_player/features/library/material_repository.dart';
-import 'package:english_learning_player/features/listening_edition/news/daily_catalog.dart';
-import 'package:english_learning_player/features/listening_edition/news/news_catalog.dart';
+import 'package:english_learning_player/features/library/domain/material_repository.dart';
+import 'package:english_learning_player/features/listening_edition/domain/daily_catalog.dart';
+import 'package:english_learning_player/features/listening_edition/domain/news_catalog.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../features/library/cloud_material_retrieval_test.dart' show item;

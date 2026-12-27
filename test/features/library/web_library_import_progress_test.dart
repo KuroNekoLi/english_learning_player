@@ -1,12 +1,12 @@
 import 'dart:async';
 
-import 'package:english_learning_player/app/web_library_page.dart';
-import 'package:english_learning_player/app/library_folder_page.dart';
+import 'package:english_learning_player/features/library/presentation/pages/library_page.dart';
+import 'package:english_learning_player/features/library/presentation/pages/library_folder_page.dart';
 import 'package:english_learning_player/features/library/library_folder_view_model.dart';
-import 'package:english_learning_player/features/library/library_folder_repository.dart';
+import 'package:english_learning_player/features/library/domain/library_folder_repository.dart';
 import 'package:english_learning_player/features/library/library_view_model.dart';
 import 'package:english_learning_player/features/library/services/media_selection_import_service.dart';
-import 'package:english_learning_player/features/library/material_repository.dart';
+import 'package:english_learning_player/features/library/domain/material_repository.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';

@@ -1,4 +1,4 @@
-import 'package:english_learning_player/features/bookmarks/bookmark_repository.dart';
+import 'package:english_learning_player/features/bookmarks/domain/bookmark_repository.dart';
 import 'package:english_learning_player/features/bookmarks/domain/bookmark.dart';
 
 final class FakeBookmarkRepository implements BookmarkRepository {

@@ -2,12 +2,12 @@
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const {randomUUID}=require('node:crypto');
-const {domainPaths}=require('../../firebase-functions/sync-v3-domain.cjs');
-const {buildV3Backfill}=require('../../firebase-functions/sync-v3-backfill.cjs');
-const {createV3WordBankProjector}=require('../../firebase-functions/sync-v3-word-bank.cjs');
-const {publishWordBankBaseline}=require('../../firebase-functions/sync-v3-word-bank-baseline.cjs');
-const {collectWordBaselines,markerPath,buildMarker,RETIRED_GRACE_MS,STAGING_GRACE_MS}=require('../../firebase-functions/sync-v3-baseline-gc.cjs');
-const {chunkId}=require('../../firebase-functions/word-bank-snapshot.cjs');
+const {domainPaths}=require('../../firebase-functions/src/sync_v3/domain.cjs');
+const {buildV3Backfill}=require('../../tool/migrations/sync_v3/sync-v3-backfill.cjs');
+const {createV3WordBankProjector}=require('../../firebase-functions/src/sync_v3/word-bank.cjs');
+const {publishWordBankBaseline}=require('../../firebase-functions/src/sync_v3/word-bank-baseline.cjs');
+const {collectWordBaselines,markerPath,buildMarker,RETIRED_GRACE_MS,STAGING_GRACE_MS}=require('../../firebase-functions/src/sync_v3/baseline-gc.cjs');
+const {chunkId}=require('../../firebase-functions/src/sync_v3/schemas/word-bank-snapshot.cjs');
 const enabled=!!process.env.FIRESTORE_EMULATOR_HOST;
 test('GC retires baseline, protects active and resumes bounded partial staging cleanup',{skip:!enabled,timeout:90000},async()=>{
   assert.match(process.env.FIRESTORE_EMULATOR_HOST,/^(localhost|127\.0\.0\.1):\d+$/);

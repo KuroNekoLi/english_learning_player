@@ -1,7 +1,7 @@
 import 'package:english_learning_player/core/analytics/analytics_service.dart';
-import 'package:english_learning_player/features/listening_edition/edition.dart';
-import 'package:english_learning_player/features/listening_edition/news/news_catalog.dart';
-import 'package:english_learning_player/features/listening_edition/news/share_card_sheet.dart';
+import 'package:english_learning_player/features/listening_edition/domain/edition.dart';
+import 'package:english_learning_player/features/listening_edition/domain/news_catalog.dart';
+import 'package:english_learning_player/features/listening_edition/presentation/widgets/share_card_sheet.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';

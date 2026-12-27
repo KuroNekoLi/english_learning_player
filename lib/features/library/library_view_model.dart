@@ -1,12 +1,14 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/db/account_database_providers.dart';
+import '../../core/account/account_scope_providers.dart';
 import '../subtitles/services/subtitle_import_service.dart';
 import '../learning_content/services/learning_sidecar_importer.dart';
 import '../learning_content/data/sqlite_learning_content_repository.dart';
+import '../subtitles/domain/subtitle_models.dart';
 import '../subtitles/subtitle_dependencies.dart';
 import 'library_dependencies.dart';
-import 'material_repository.dart';
+import 'domain/material_repository.dart';
 import 'services/media_selection_import_service.dart';
 
 final libraryViewModelProvider = FutureProvider<List<LearningMaterial>>((
@@ -15,6 +17,12 @@ final libraryViewModelProvider = FutureProvider<List<LearningMaterial>>((
   final repository = await ref.watch(materialRepositoryProvider.future);
   return repository.listMaterials();
 }, retry: (_, _) => null);
+
+final materialSubtitleTracksProvider = FutureProvider.autoDispose
+    .family<List<SubtitleTrack>, String>((ref, materialId) async {
+      final repository = await ref.watch(materialRepositoryProvider.future);
+      return repository.listSubtitleTracks(materialId);
+    }, retry: (_, _) => null);
 
 final librarySubtitleImportProvider =
     Provider<Future<int?> Function(LearningMaterial)>((ref) {

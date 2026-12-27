@@ -1,8 +1,8 @@
 import 'package:path/path.dart' as p;
 import 'package:uuid/uuid.dart';
 
-import '../../library/domain/audio_import_source.dart';
-import '../../library/material_repository.dart';
+import '../../../core/files/audio_import_source.dart';
+import '../../library/domain/material_repository.dart';
 import '../domain/bilingual_subtitle_splitter.dart';
 import '../domain/subtitle_language_detector.dart';
 import '../domain/srt_parser.dart';

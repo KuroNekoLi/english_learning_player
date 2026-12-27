@@ -1,7 +1,7 @@
 import 'dart:async';
 
 import '../../../core/media_cache/media_cache_playback_gateway.dart';
-import '../../library/material_repository.dart';
+import '../../library/domain/material_repository.dart';
 
 typedef PrewarmCandidate = Future<int> Function(
   LearningMaterial material,

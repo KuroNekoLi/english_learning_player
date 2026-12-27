@@ -1,12 +1,11 @@
 import 'package:english_learning_player/features/library/services/offline_material_verifier.dart';
-import 'package:english_learning_player/core/db/account_database_providers.dart';
-import 'package:english_learning_player/core/db/account_scope.dart';
+import 'package:english_learning_player/core/account/account_scope_providers.dart';
 import 'package:english_learning_player/core/design_system/editorial_theme.dart';
 import 'package:english_learning_player/core/sync/sync_contracts.dart';
 import 'package:english_learning_player/features/library/cloud_material_retrieval_view_model.dart';
 import 'package:english_learning_player/features/library/domain/cloud_material_criteria.dart';
 import 'package:english_learning_player/features/library/library_view_model.dart';
-import 'package:english_learning_player/features/library/material_repository.dart';
+import 'package:english_learning_player/features/library/domain/material_repository.dart';
 import 'package:english_learning_player/features/library/widgets/cloud_material_retrieval_page.dart';
 import 'package:english_learning_player/features/library/widgets/cloud_material_results_page.dart';
 import 'package:english_learning_player/features/player/playback_history_provider.dart';

@@ -1,28 +1,17 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../core/db/account_database_providers.dart';
-import '../features/listening_edition/news/commuter_onboarding_card.dart';
-import '../features/auth/data/firebase_identity_session.dart';
 import '../features/auth/delete_account_dialog.dart';
-import '../features/auth/firebase_session_controller.dart';
+import '../features/auth/providers/account_deletion_providers.dart';
 import '../features/digest/commuter_reminder_provider.dart';
 import '../features/digest/digest_preference_provider.dart';
 import '../features/entitlements/entitlement_provider.dart';
-import '../features/library/library_view_model.dart';
-import '../features/listening_edition/edition_widgets.dart';
-import '../features/listening_edition/edition_view_model.dart';
+import '../features/listening_edition/presentation/widgets/edition_widgets.dart';
+import '../features/listening_edition/presentation/today/commuter_onboarding_card.dart';
 import '../features/pwa/pwa_install_banner.dart';
-import '../features/sync/data/firebase_sync_session_native.dart'
-    if (dart.library.js_interop) '../features/sync/data/firebase_sync_session_web.dart'
-    as sync_platform;
-import '../features/sync/local_data_reset_controller.dart';
 import 'legal_pages.dart';
 import 'shell_routes.dart';
-
-final _workspaceSyncSessionProvider = Provider<FirebaseIdentitySession?>(
-  (ref) => sync_platform.watchSyncSession(ref),
-);
+import 'workspace_summary_provider.dart';
 
 class MyWorkspace extends ConsumerWidget {
   const MyWorkspace({
@@ -37,38 +26,12 @@ class MyWorkspace extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final scope = ref.watch(accountScopeProvider);
-    final items = ref.watch(libraryViewModelProvider).asData?.value;
-    final downloaded = items
-        ?.where(
-          (m) =>
-              m.ownerId == scope.ownerId && !m.isPlatform && m.hasOfflineAudio,
-        )
-        .length;
-    final journal = ref.watch(editionProvider);
+    final summary = ref.watch(workspaceSummaryProvider);
     final entitlement = ref.watch(userEntitlementProvider).asData?.value;
     final digest = ref.watch(digestPreferenceProvider).asData?.value;
     final reminder = ref.watch(commuterReminderProvider).asData?.value;
-    final session = ref.watch(_workspaceSyncSessionProvider);
-    final endpoint = ref.watch(sync_platform.firebaseMediaEndpointProvider);
     final canDeleteAccount =
-        signedIn &&
-        onSignOut != null &&
-        session?.uid != null &&
-        endpoint != null &&
-        scope.cloudUid == scope.ownerId;
-    final due = journal.saved
-        .where(
-          (key) =>
-              RegExp(r'^story-[-]?\d+-.+').hasMatch(key) &&
-              journal.due(key, DateTime.now()),
-        )
-        .length;
-    final paceLabel = switch (journal.paceGoal) {
-      'easy' => '輕鬆入門',
-      'challenge' => '原速挑戰',
-      _ => '日常新聞',
-    };
+        signedIn && onSignOut != null && ref.watch(canDeleteAccountProvider);
     final entries = [
       (ShellTab.library, Icons.library_books_outlined, '我的教材', '本機檔案、資料夾與播放紀錄'),
       (
@@ -133,9 +96,10 @@ class MyWorkspace extends ConsumerWidget {
                 children: [
                   Text(
                     [
-                      if (downloaded != null) '本機音訊 $downloaded 份',
-                      '通勤 $paceLabel · ${journal.dailyMinutesGoal} 分鐘',
-                      '完成挑戰 ${journal.done.length} 篇',
+                      if (summary.downloadedCount != null)
+                        '本機音訊 ${summary.downloadedCount} 份',
+                      '通勤 ${summary.paceLabel} · ${summary.dailyMinutesGoal} 分鐘',
+                      '完成挑戰 ${summary.completedCount} 篇',
                     ].join('　 /　 '),
                     style: context.meta.copyWith(fontSize: 15),
                   ),
@@ -150,7 +114,11 @@ class MyWorkspace extends ConsumerWidget {
                       TextButton.icon(
                         onPressed: () => select(ShellTab.review),
                         icon: const Icon(Icons.replay),
-                        label: Text(due == 0 ? '複習中心' : '複習 $due 句'),
+                        label: Text(
+                          summary.dueCount == 0
+                              ? '複習中心'
+                              : '複習 ${summary.dueCount} 句',
+                        ),
                       ),
                     ],
                   ),
@@ -248,18 +216,8 @@ class MyWorkspace extends ConsumerWidget {
                       ),
                       onPressed: () => showDeleteAccountDialog(
                         context,
-                        onConfirmedDelete: () async {
-                          final uid = session!.uid!;
-                          await executeAccountDeletion(
-                            endpoint: endpoint,
-                            http: ref.read(firebaseHttpProvider),
-                            session: session,
-                            uid: uid,
-                          );
-                          await ref
-                              .read(localDataResetControllerProvider.notifier)
-                              .reset(onSignOut!);
-                        },
+                        onConfirmedDelete: () =>
+                            ref.read(deleteAccountCommandProvider)(onSignOut!),
                       ),
                       child: const Text('刪除帳號與個人資料'),
                     ),

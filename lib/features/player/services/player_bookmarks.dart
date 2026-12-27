@@ -1,9 +1,9 @@
 import 'package:uuid/uuid.dart';
 
-import '../../bookmarks/bookmark_repository.dart';
+import '../../bookmarks/domain/bookmark_repository.dart';
 import '../../bookmarks/domain/bookmark.dart';
 import '../../bookmarks/domain/bookmark_resolver.dart';
-import '../../library/material_repository.dart';
+import '../../library/domain/material_repository.dart';
 import '../../subtitles/domain/subtitle_models.dart';
 import '../../subtitles/domain/subtitle_time.dart';
 

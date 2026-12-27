@@ -1,7 +1,7 @@
 import 'package:english_learning_player/core/design_system/editorial_theme.dart';
-import 'package:english_learning_player/features/library/library_folder_repository.dart';
+import 'package:english_learning_player/features/library/domain/library_folder_repository.dart';
 import 'package:english_learning_player/features/library/library_folder_view_model.dart';
-import 'package:english_learning_player/features/library/material_repository.dart';
+import 'package:english_learning_player/features/library/domain/material_repository.dart';
 import 'package:english_learning_player/features/library/widgets/library_item_actions.dart';
 import 'package:english_learning_player/features/library/widgets/library_item_menu.dart';
 import 'package:english_learning_player/features/library/widgets/library_material_list.dart';

@@ -1,11 +1,11 @@
 'use strict';
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
-const {domainPaths,initialDomainState,runDomainProjection}=require('../../firebase-functions/sync-v3-domain.cjs');
-const {splitCatalogSnapshot,combineCatalogPartitions,partitionPath,partitionIndex}=require('../../firebase-functions/sync-v3-catalog-partitions.cjs');
-const {createV3CatalogProjector,sourceTarget}=require('../../firebase-functions/sync-v3-catalog.cjs');
-const {createV3ProgressProjector}=require('../../firebase-functions/sync-v3-progress.cjs');
-const {createV3WordBankProjector}=require('../../firebase-functions/sync-v3-word-bank.cjs');
+const {domainPaths,initialDomainState,runDomainProjection}=require('../../firebase-functions/src/sync_v3/domain.cjs');
+const {splitCatalogSnapshot,combineCatalogPartitions,partitionPath,partitionIndex}=require('../../firebase-functions/src/sync_v3/catalog-partitions.cjs');
+const {createV3CatalogProjector,sourceTarget}=require('../../firebase-functions/src/sync_v3/catalog.cjs');
+const {createV3ProgressProjector}=require('../../firebase-functions/src/sync_v3/progress.cjs');
+const {createV3WordBankProjector}=require('../../firebase-functions/src/sync_v3/word-bank.cjs');
 const uid='fixture-owner',root='users/'+uid+'/',logger={info(){}},DELETED='__fixture_delete__',FieldValue={serverTimestamp:()=>123,delete:()=>DELETED};
 const c=domainPaths(uid,'catalog'),p=domainPaths(uid,'progress'),w=domainPaths(uid,'wordBank');
 const empty=(g=1)=>({schemaVersion:1,epoch:g,revision:0,highWater:0,materials:[],folders:[],standaloneSubtitles:[],tombstones:[]});
@@ -119,13 +119,13 @@ test('partition roundtrip rejects missing, duplicate and misrouted partitions',(
 });
 
 
-const {createPublicationInboxWorker,dispatchCatalogSource,inboxPath,routePath}=require('../../firebase-functions/sync-v3-publication-inbox.cjs');
-const {createSourceRecovery}=require('../../firebase-functions/sync-v3-source-recovery.cjs');
-const {buildV3Backfill}=require('../../firebase-functions/sync-v3-backfill.cjs');
-const {buildBaseline,readEntries,publishWordBankBaseline}=require('../../firebase-functions/sync-v3-word-bank-baseline.cjs');
-const {retainDomain}=require('../../firebase-functions/sync-v3-retention.cjs');
-const {readExplorerCatalogV3,commitExplorerCatalogV3}=require('../../firebase-functions/sync-v3-explorer.cjs');
-const {chunkId}=require('../../firebase-functions/word-bank-snapshot.cjs');
+const {createPublicationInboxWorker,dispatchCatalogSource,inboxPath,routePath}=require('../../firebase-functions/src/sync_v3/publication-inbox.cjs');
+const {createSourceRecovery}=require('../../firebase-functions/src/sync_v3/source-recovery.cjs');
+const {buildV3Backfill}=require('../../tool/migrations/sync_v3/sync-v3-backfill.cjs');
+const {buildBaseline,readEntries,publishWordBankBaseline}=require('../../firebase-functions/src/sync_v3/word-bank-baseline.cjs');
+const {retainDomain}=require('../../firebase-functions/src/sync_v3/retention.cjs');
+const {readExplorerCatalogV3,commitExplorerCatalogV3}=require('../../firebase-functions/src/sync_v3/explorer.cjs');
+const {chunkId}=require('../../firebase-functions/src/sync_v3/schemas/word-bank-snapshot.cjs');
 const word={schemaVersion:1,ownerId:uid,word:'example',payload:'{}',revision:1,savedAtMs:1,opId:'a'.repeat(32)};
 const change=(field,id,value,revision=1)=>({ownerId:uid,schemaVersion:1,field,entityId:id,value,revision,opId:'op-'+revision});
 const inbox={protocolVersion:3,ownerId:uid,inboxId:'inbox1',materialId:'lesson',publicationId:'pub1',

@@ -1,5 +1,5 @@
 import '../db/account_database_opener.dart';
-import '../db/account_scope.dart';
+import '../account/account_scope.dart';
 import 'media_store.dart';
 import 'web_media_store.dart';
 

@@ -4,7 +4,7 @@ import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../core/db/account_database_providers.dart';
+import '../../core/account/account_scope_providers.dart';
 import '../../core/diagnostics/playback_diagnostics.dart';
 import '../../core/media_cache/media_cache_playback_gateway.dart';
 import '../sync/firebase_sync_dependencies.dart';

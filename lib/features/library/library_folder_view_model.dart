@@ -1,10 +1,11 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/db/account_database_providers.dart';
+import '../../core/account/account_scope_providers.dart';
 import 'data/sqlite_library_folder_repository.dart';
-import 'library_folder_repository.dart';
+import 'domain/library_folder_repository.dart';
 import 'library_view_model.dart';
-import 'material_repository.dart';
+import 'domain/material_repository.dart';
 
 final libraryFolderRepositoryProvider =
     FutureProvider.autoDispose<LibraryFolderRepository>((ref) async {

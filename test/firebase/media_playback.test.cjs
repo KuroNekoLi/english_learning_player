@@ -1,7 +1,7 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
 const { createMediaPlaybackHandler, verifiedMediaPath } = require(
-  '../../firebase-functions/media-playback.cjs',
+  '../../firebase-functions/src/media/media-playback.cjs',
 );
 
 const version = 'a'.repeat(64);

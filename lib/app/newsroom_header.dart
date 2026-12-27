@@ -2,7 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../core/design_system/theme_preference.dart';
-import '../features/listening_edition/edition_widgets.dart';
+import '../features/listening_edition/presentation/widgets/edition_widgets.dart';
 import 'shell_routes.dart';
 
 const destinations = [

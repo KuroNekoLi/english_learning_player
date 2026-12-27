@@ -1,22 +1,9 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../../../core/db/account_database_providers.dart';
-import '../data/word_bank_repository.dart';
+import '../../../core/account/account_scope_providers.dart';
 import '../dictionary_dependencies.dart';
-
-final wordBankConflictsProvider =
-    FutureProvider.autoDispose<List<WordBankConflict>>((ref) async {
-      if (!ref.watch(canEditWordBankProvider) ||
-          ref.watch(localResetGateProvider)) {
-        return [];
-      }
-      // Re-read after the canonical word bank changes, including sync acceptance.
-      await ref.watch(savedDictionaryWordsProvider.future);
-      final bank = await ref.watch(wordBankRepositoryProvider.future);
-      if (!ref.mounted) return [];
-      return bank.conflicts.list();
-    }, retry: (_, _) => null);
+import '../domain/word_bank_conflict.dart';
 
 final class WordBankConflictBanner extends ConsumerStatefulWidget {
   const WordBankConflictBanner({super.key});

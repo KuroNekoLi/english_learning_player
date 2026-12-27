@@ -1,6 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
-import '../library_folder_repository.dart';
+import '../domain/library_folder_repository.dart';
 
 Future<({String? id})?> pickLibraryDestination(
   BuildContext context,

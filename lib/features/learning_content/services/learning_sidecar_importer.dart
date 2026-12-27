@@ -1,7 +1,7 @@
 import 'dart:typed_data';
 
 import '../domain/learning_document.dart';
-import '../learning_content_repository.dart';
+import '../domain/learning_content_repository.dart';
 
 typedef LearningSidecarTarget = ({String materialId, String mediaPath});
 

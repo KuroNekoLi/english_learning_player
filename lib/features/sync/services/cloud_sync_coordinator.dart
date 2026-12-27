@@ -3,9 +3,9 @@ import 'dart:math';
 
 import 'package:crypto/crypto.dart';
 
-import '../../library/material_repository.dart';
+import '../../library/domain/material_repository.dart';
 import '../../../core/files/media_store.dart';
-import '../../../core/db/account_scope.dart';
+import '../../../core/account/account_scope.dart';
 import '../../../core/sync/sqlite_sync_outbox.dart';
 import '../../../core/sync/subtitle_outbox_entry.dart';
 import '../../../core/sync/sync_contracts.dart';

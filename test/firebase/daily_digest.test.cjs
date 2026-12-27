@@ -2,7 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { composeDailyDigest } = require('../../firebase-functions/daily-digest-preview.cjs');
+const { composeDailyDigest } = require('../../firebase-functions/src/growth/daily-digest-preview.cjs');
 
 test('composeDailyDigest escapes HTML, uses ref=digest links, and never leaks news transcripts', () => {
   const result = composeDailyDigest({
