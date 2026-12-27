@@ -5,7 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../../core/db/account_database_providers.dart';
+import '../../../core/account/account_scope_providers.dart';
 import '../firebase_sync_dependencies.dart';
 import '../firebase_sync_view_model.dart';
 import '../sync_preference.dart';

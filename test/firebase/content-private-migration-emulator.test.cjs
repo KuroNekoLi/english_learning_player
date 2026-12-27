@@ -5,11 +5,11 @@ const {pathToFileURL}=require('node:url');
 const {initializeApp,deleteApp}=require('firebase-admin/app');
 const {getFirestore}=require('firebase-admin/firestore');
 const {getStorage}=require('firebase-admin/storage');
-const {preparePrivateMigration,stagePrivateMigration}=require('../../firebase-functions/content-private-migration.cjs');
-const {installFence}=require('../../firebase-functions/content-publication-fence.cjs');
-const {searchVocabulary}=require('../../firebase-functions/vocabulary-query.cjs');
-const {resolveVocabularySegment}=require('../../firebase-functions/vocabulary-segment.cjs');
-const {createContentStorage}=require('../../firebase-functions/content-storage.cjs');
+const {preparePrivateMigration,stagePrivateMigration}=require('../../firebase-functions/src/content/content-private-migration.cjs');
+const {installFence}=require('../../firebase-functions/src/content/content-publication-fence.cjs');
+const {searchVocabulary}=require('../../firebase-functions/src/content/vocabulary-query.cjs');
+const {resolveVocabularySegment}=require('../../firebase-functions/src/content/vocabulary-segment.cjs');
+const {createContentStorage}=require('../../firebase-functions/src/content/content-storage.cjs');
 const projectId='demo-elp-content-vnext',uid='legacy-alice',materialId='legacy-lesson',root='users/'+uid+'/',materialPath=root+'materials/'+materialId;
 for(const k of ['FIRESTORE_EMULATOR_HOST','FIREBASE_STORAGE_EMULATOR_HOST']){
  if(!/^127\.0\.0\.1:\d+$/.test(process.env[k]||'')||process.env.GCLOUD_PROJECT!==projectId)throw Error('DEMO_EMULATOR_REQUIRED');
@@ -93,7 +93,7 @@ test('legacy private migration uses deterministic release, preserves source reco
  assert.equal(result.matches[0].content.releaseId,ready.ref.releaseId);
  const q=result.matches[0],segment=await resolveVocabularySegment(db,{uid},{content:q.content,transcriptSha256:q.transcriptSha256,segmentId:q.postings[0].segmentId},createContentStorage(bucket).read);
  assert.equal(segment.english,'Inflation increases. Inflation.');
- const {resolveVocabularyAudio}=require('../../firebase-functions/vocabulary-segment.cjs');
+ const {resolveVocabularyAudio}=require('../../firebase-functions/src/content/vocabulary-segment.cjs');
  const headRef=db.doc(root+'privateMaterials/'+materialId);
  const head=(await headRef.get()).data(),receipt=head.verifiedArtifacts.find(x=>x.slot==='audio');
  const audioPath=root+'contentArtifacts/'+materialId+'/'+hash(audio);
@@ -136,7 +136,7 @@ test('legacy private migration uses deterministic release, preserves source reco
 });
 
 test('Coordinator private projection verifies legacy readback, revokes fence, and refuses deleted source',async()=>{
- const {createPrivateProjection}=require('../../firebase-functions/content-private-projection.cjs');
+ const {createPrivateProjection}=require('../../firebase-functions/src/content/content-private-projection.cjs');
  const nextUid='projection-alice',nextMaterial='projection-lesson';
  const mapped=sourceRows().map(([p,v])=>[p.replaceAll(uid,nextUid).replaceAll(materialId,nextMaterial),
   JSON.parse(JSON.stringify(v).replaceAll(uid,nextUid).replaceAll(materialId,nextMaterial))]);

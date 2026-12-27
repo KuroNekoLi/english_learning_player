@@ -1,7 +1,7 @@
 import 'dart:async';
 
-import '../db/account_scope.dart';
-import '../../features/library/domain/audio_import_source.dart';
+import '../account/account_scope.dart';
+import 'audio_import_source.dart';
 
 abstract interface class MediaStore {
   Future<ImportedAudio> copyAndHash(

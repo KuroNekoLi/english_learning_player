@@ -2,7 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../../../core/db/account_database_providers.dart';
+import '../../../core/account/account_scope_providers.dart';
 import '../local_data_reset_controller.dart';
 
 final class LocalDataResetTile extends ConsumerWidget {

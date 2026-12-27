@@ -5,7 +5,7 @@ import 'package:path/path.dart' as p;
 import 'package:unorm_dart/unorm_dart.dart' as unorm;
 
 import '../domain/folder_import_choice.dart';
-import '../library_folder_repository.dart';
+import '../domain/library_folder_repository.dart';
 
 String folderImportName(String name) => unorm.nfc(name.trim()).toLowerCase();
 

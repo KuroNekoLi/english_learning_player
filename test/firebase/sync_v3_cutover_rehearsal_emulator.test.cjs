@@ -5,9 +5,9 @@ const {randomUUID}=require('node:crypto');
 const {mkdtemp,writeFile,readFile,rm}=require('node:fs/promises');
 const {tmpdir}=require('node:os');
 const {join}=require('node:path');
-const {makeMigrationPlan,stageMigration}=require('../../firebase-functions/sync-v3-migration-preparation.cjs');
-const {captureRehearsalBackup,beginRehearsal,activateRehearsal,finishRehearsal}=require('../../firebase-functions/sync-v3-cutover-rehearsal.cjs');
-const {domainPaths}=require('../../firebase-functions/sync-v3-domain.cjs');
+const {makeMigrationPlan,stageMigration}=require('../../tool/migrations/sync_v3/sync-v3-migration-preparation.cjs');
+const {captureRehearsalBackup,beginRehearsal,activateRehearsal,finishRehearsal}=require('../../tool/migrations/sync_v3/sync-v3-cutover-rehearsal.cjs');
+const {domainPaths}=require('../../firebase-functions/src/sync_v3/domain.cjs');
 const enabled=!!process.env.FIRESTORE_EMULATOR_HOST;
 async function fixture(){
   assert.match(process.env.FIRESTORE_EMULATOR_HOST,/^(127\.0\.0\.1|localhost):\d+$/);

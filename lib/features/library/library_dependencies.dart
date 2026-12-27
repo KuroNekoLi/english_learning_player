@@ -1,10 +1,11 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/db/account_database_providers.dart';
+import '../../core/account/account_scope_providers.dart';
 import '../../core/files/media_store.dart';
 import '../../core/files/media_store_factory.dart';
 import 'data/sqlite_material_repository.dart';
-import 'material_repository.dart';
+import 'domain/material_repository.dart';
 import 'services/audio_file_picker.dart';
 import 'services/audio_file_picker_factory.dart';
 import 'services/audio_import_service.dart';

@@ -1,6 +1,6 @@
 'use strict';
 const test=require('node:test'),assert=require('node:assert/strict');
-const {validatePublisherIdentity,createPublisherProjection}=require('../../firebase-functions/content-publisher-projection-runtime.cjs');
+const {validatePublisherIdentity,createPublisherProjection}=require('../../firebase-functions/src/content/content-publisher-projection-runtime.cjs');
 const project='demo-publisher-identity';
 test('only the pre-existing project-bound Publisher identity is accepted',()=>{
  const valid={projectId:project,clientEmail:'bbc-workflow-publisher@'+project+'.iam.gserviceaccount.com'};

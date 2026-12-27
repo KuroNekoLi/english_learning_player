@@ -5,7 +5,7 @@ import 'package:drift/native.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
-import 'account_scope.dart';
+import '../account/account_scope.dart';
 import 'account_database_opener.dart';
 import 'local_database.dart';
 

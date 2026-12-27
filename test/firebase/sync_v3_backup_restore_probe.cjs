@@ -2,16 +2,16 @@
 // Run only against an isolated, imported local Firestore emulator.
 // Report aggregate counts, not document values, account IDs or private content.
 const assert=require('node:assert/strict');
-const {makeMigrationPlan,stageMigration,captureSource,stable}=require('../../firebase-functions/sync-v3-migration-preparation.cjs');
-const {combineCatalogPartitions}=require('../../firebase-functions/sync-v3-catalog-partitions.cjs');
+const {makeMigrationPlan,stageMigration,captureSource,stable}=require('../../tool/migrations/sync_v3/sync-v3-migration-preparation.cjs');
+const {combineCatalogPartitions}=require('../../firebase-functions/src/sync_v3/catalog-partitions.cjs');
 const {isDeepStrictEqual}=require('node:util');
 const equal=(a,b)=>isDeepStrictEqual(stable(a),stable(b));
-const {sourceTarget,authoritativeRecord}=require('../../firebase-functions/sync-v3-catalog.cjs');
-const {previewPlacementRepair}=require('../../firebase-functions/sync-v3-placement-repair.cjs');
-const {previewCanonicalReconciliation,applyCanonicalReconciliation}=require('../../firebase-functions/sync-v3-canonical-reconciliation.cjs');
-const {previewAtomicMigration,activateAtomicMigrationFixture}=require('../../firebase-functions/sync-v3-atomic-migration.cjs');
-const {domainPaths}=require('../../firebase-functions/sync-v3-domain.cjs');
-const {captureRehearsalBackup,beginRehearsal,activateRehearsal,finishRehearsal}=require('../../firebase-functions/sync-v3-cutover-rehearsal.cjs');
+const {sourceTarget,authoritativeRecord}=require('../../firebase-functions/src/sync_v3/catalog.cjs');
+const {previewPlacementRepair}=require('../../tool/migrations/sync_v3/sync-v3-placement-repair.cjs');
+const {previewCanonicalReconciliation,applyCanonicalReconciliation}=require('../../tool/migrations/sync_v3/sync-v3-canonical-reconciliation.cjs');
+const {previewAtomicMigration,activateAtomicMigrationFixture}=require('../../tool/migrations/sync_v3/sync-v3-atomic-migration.cjs');
+const {domainPaths}=require('../../firebase-functions/src/sync_v3/domain.cjs');
+const {captureRehearsalBackup,beginRehearsal,activateRehearsal,finishRehearsal}=require('../../tool/migrations/sync_v3/sync-v3-cutover-rehearsal.cjs');
 async function auditPlacement(db,uid,generation,v2){
   const captured=await captureSource({db,uid}),source=new Map(captured.rows.map(r=>[r.path,r.fields]));
   const targets=new Map();

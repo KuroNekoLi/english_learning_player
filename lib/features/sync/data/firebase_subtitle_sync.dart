@@ -4,8 +4,9 @@ import 'dart:typed_data';
 import 'package:crypto/crypto.dart';
 import 'package:uuid/uuid.dart';
 
+import '../../../core/firebase/verified_stream_reader.dart';
 import '../../../core/sync/sync_contracts.dart';
-import '../../library/material_repository.dart';
+import '../../library/domain/material_repository.dart';
 import '../../library/domain/reconciliation_sidecars.dart';
 import '../../subtitles/domain/bilingual_subtitle_splitter.dart';
 import '../../subtitles/domain/srt_parser.dart';
@@ -592,28 +593,24 @@ final class FirebaseSubtitleSync {
       sha256: digest,
       scope: 'platform',
     );
-    if (bytes.length != size || sha256.convert(bytes).toString() != digest) {
-      _invalid();
-    }
-    return bytes;
+    return verifyBytesDigest(
+      bytes,
+      expectedSha256: digest,
+      expectedByteLength: size,
+      onInvalid: _invalid,
+    );
   }
 
   Future<Uint8List> _verifiedRead(
     String object,
     String digest,
     int size,
-  ) async {
-    final builder = BytesBuilder(copy: false);
-    await for (final chunk in objects.readObject(uid, object)) {
-      if (builder.length + chunk.length > size) _invalid();
-      builder.add(chunk);
-    }
-    final bytes = builder.takeBytes();
-    if (bytes.length != size || sha256.convert(bytes).toString() != digest) {
-      _invalid();
-    }
-    return bytes;
-  }
+  ) => readVerifiedStream(
+    objects.readObject(uid, object),
+    expectedSha256: digest,
+    expectedByteLength: size,
+    onInvalid: _invalid,
+  );
 
   Future<void> _checkConsent() async {
     if (!await consent.isCloudSyncEnabled(uid)) {

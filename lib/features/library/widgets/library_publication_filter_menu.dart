@@ -1,7 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../domain/publication_filter.dart';
-import '../material_repository.dart';
+import '../domain/material_repository.dart';
 
 final class LibraryPublicationFilterMenu extends StatelessWidget {
   const LibraryPublicationFilterMenu({

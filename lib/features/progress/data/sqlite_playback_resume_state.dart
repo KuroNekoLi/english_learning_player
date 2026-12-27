@@ -1,6 +1,6 @@
 import 'package:drift/drift.dart';
 
-import '../../../core/db/account_scope.dart';
+import '../../../core/account/account_scope.dart';
 import '../../../core/db/local_database.dart';
 import '../../../core/sync/progress_policy.dart';
 import '../domain/progress_models.dart';

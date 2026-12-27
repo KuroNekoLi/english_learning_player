@@ -1,8 +1,8 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { buildWordBankSnapshot, publishWordBankSnapshot, chunkId } = require('../../firebase-functions/word-bank-snapshot.cjs');
-const { SNAPSHOT_SAFE_BYTES, firestoreDocumentSizeBytes } = require('../../firebase-functions/account-snapshot.cjs');
+const { buildWordBankSnapshot, publishWordBankSnapshot, chunkId } = require('../../firebase-functions/src/sync_v3/schemas/word-bank-snapshot.cjs');
+const { SNAPSHOT_SAFE_BYTES, firestoreDocumentSizeBytes } = require('../../firebase-functions/src/sync_v3/schemas/account-snapshot.cjs');
 const generation = 'a'.repeat(32);
 const uid = 'owner';
 const word = (id, payload = '') => ({ id, fields: { schemaVersion: 1, ownerId: uid, word: id, payload, revision: 1, savedAtMs: 10, opId: 'b'.repeat(32) } });

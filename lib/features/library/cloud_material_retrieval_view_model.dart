@@ -1,7 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../core/db/account_database_providers.dart';
-import '../../core/db/account_scope.dart';
+import '../../core/account/account_scope_providers.dart';
 import '../../core/sync/sync_contracts.dart';
 import '../sync/firebase_sync_view_model.dart';
 import '../learning_content/learning_content_dependencies.dart';
@@ -9,7 +8,7 @@ import 'library_dependencies.dart';
 import 'services/offline_material_verifier.dart';
 import 'domain/cloud_material_criteria.dart';
 import 'library_view_model.dart';
-import 'material_repository.dart';
+import 'domain/material_repository.dart';
 
 typedef RetrievalQuery = ({
   String ownerId,

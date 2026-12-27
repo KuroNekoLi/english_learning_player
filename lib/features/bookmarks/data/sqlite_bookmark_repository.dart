@@ -1,8 +1,8 @@
 import 'package:drift/drift.dart';
 
-import '../../../core/db/account_scope.dart';
+import '../../../core/account/account_scope.dart';
 import '../../../core/db/local_database.dart';
-import '../bookmark_repository.dart';
+import '../domain/bookmark_repository.dart';
 import '../domain/bookmark.dart';
 
 final class SqliteBookmarkRepository implements BookmarkRepository {

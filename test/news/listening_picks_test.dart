@@ -1,7 +1,7 @@
-import 'package:english_learning_player/features/listening_edition/edition_view_model.dart';
-import 'package:english_learning_player/features/listening_edition/news/listening_picks.dart';
-import 'package:english_learning_player/features/listening_edition/news/news_catalog.dart';
-import 'package:english_learning_player/features/listening_edition/news/vocabulary.dart';
+import 'package:english_learning_player/features/listening_edition/providers/edition_view_model.dart';
+import 'package:english_learning_player/features/listening_edition/domain/listening_picks.dart';
+import 'package:english_learning_player/features/listening_edition/domain/news_catalog.dart';
+import 'package:english_learning_player/features/listening_edition/domain/vocabulary.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'issue_test.dart' show example;

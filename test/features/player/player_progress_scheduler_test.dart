@@ -1,6 +1,6 @@
 import 'package:english_learning_player/core/audio/audio_engine.dart';
 import 'package:english_learning_player/core/sync/progress_policy.dart';
-import 'package:english_learning_player/features/library/material_repository.dart';
+import 'package:english_learning_player/features/library/domain/material_repository.dart';
 import 'package:english_learning_player/features/player/services/player_session_resources.dart';
 import 'package:flutter_test/flutter_test.dart';
 

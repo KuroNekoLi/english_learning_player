@@ -311,3 +311,34 @@ Evidence: temporary /tmp/elp-enforcement.kI5PO7 (positive.json, negative.json, h
 ### Windows staged-tree verification
 
 Git paths are compared as resolved native paths; scanner identities and source digests use POSIX repository-relative paths on all platforms. Python scanner processes use explicit UTF-8 and remain isolated. The reviewed scanner pin is now `a4ad6f494e9ce9e8bf49cf2be4cae8db40b63b12`; each scanner blob is checked against its SHA-256. Shallow clones must fetch the exact pinned commit if absent. On Windows run the staged-tree verifier with `python -I -X utf8 -B tool/architecture_commit_gate.py` and the existing required arguments. The Windows owner-private installer checks native NTFS ownership and DACL; a compatible CodePilot Gateway validates the same private policy and runner before automatic enforcement. Install via the owner-reviewed create-only installer with the registered project ID, real Python and Dart paths, and current package configuration. Do not weaken or silently skip those checks. A standalone staged-tree receipt is separate from a Gateway governance receipt. Existing owner installations must review and reapprove the updated runner and pins before replacement.
+
+## 13. v2.0 — Clean Architecture V2（2026-12-27）
+
+分支 `refactor/clean-architecture-v2` 保留上述 Phase 7 SHA-256 鎖定腳本與歷史 `baseline.json` 不變，新增快照 [baseline-v2.json](baseline-v2.json) 與非侵入式稽核工具 `tool/architecture_strict_audit.py`（同時涵蓋 Flutter 客戶端與 `firebase-functions/`）。
+
+| 指標 | 重構前快照 | v2.0 (`baseline-v2.json`) |
+|---|---:|---:|
+| Dart 檔案／實體行數 | 392 / 75,185 | 426 / 74,590 |
+| SCC 循環群組 | 5 | **0** |
+| 分層候選總數 | 82 | **7**（4 處 `main_*` 組合根 + 3 處 Clipboard） |
+| `core_to_feature` | 3 | **0** |
+| `domain_outward_layer` | 4 | **0** |
+| `repository_dependency_cross_feature` | 1 | **0** |
+| `repository_dependency_same_feature` | 8 | **0** |
+| `view_infrastructure_import` | 63 | **4**（僅 `main_native.dart` / `main_web.dart`） |
+| 精確重複配對 / 結構相似群組 | 30 / 1 | **25 / 0** |
+| `LocalDatabase` span | 1,299 | 125 |
+| `FirebaseSyncRuntime` span / max_cx | 1,560 / 28 | 271 / 10 |
+| `PlayerViewModel` span / max_cx | 1,542 / 102 | 710 / 23 |
+| `SqliteMaterialRepository` span / max_cx | 1,990 / 33 | 895 / 14 |
+| `FolderImportReconciler` max_cx | 94 | 15 |
+| `_PlayerPageState` span / max_cx | 1,137 / 70 | 613 / 36 |
+| `_LearningNotesPageState` span / max_cx | 1,465 / 113 | 1,110 / 46 |
+| `_LearningNoteTileState` span / max_cx | 981 / 84 | 496 / 27 |
+| `firebase-functions/index.cjs` 行數 | 608 | 149 |
+
+重現指令：
+```sh
+python -B tool/architecture_strict_audit.py --snapshot docs/agent/architecture-health/baseline-v2.json
+PYTHONDONTWRITEBYTECODE=1 python -m unittest discover -s tool -p "test_architecture*.py" -v
+```

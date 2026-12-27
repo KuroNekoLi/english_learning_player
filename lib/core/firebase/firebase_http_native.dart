@@ -3,7 +3,7 @@ import 'dart:io';
 
 import 'firebase_sync_log.dart';
 import '../sync/sync_contracts.dart';
-import 'firebase_http.dart';
+import 'firebase_http_contract.dart';
 
 FirebaseHttp createFirebaseHttp() => NativeFirebaseHttp();
 

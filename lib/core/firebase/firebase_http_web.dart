@@ -8,7 +8,7 @@ import 'package:web/web.dart' as web;
 
 import '../files/media_store.dart';
 import '../sync/sync_contracts.dart';
-import 'firebase_http.dart';
+import 'firebase_http_contract.dart';
 
 FirebaseHttp createFirebaseHttp() => BrowserFirebaseHttp();
 

@@ -1,12 +1,11 @@
 import 'package:drift/native.dart';
 import 'package:drift/drift.dart' show driftRuntimeOptions;
-import 'package:english_learning_player/core/db/account_scope.dart';
-import 'package:english_learning_player/core/db/account_database_providers.dart';
+import 'package:english_learning_player/core/account/account_scope_providers.dart';
 import 'package:english_learning_player/core/db/local_database.dart';
 import 'package:english_learning_player/features/learning_content/data/sqlite_learning_content_repository.dart';
 import 'package:english_learning_player/features/learning_content/domain/learning_playback_index.dart';
 import 'package:english_learning_player/features/learning_content/learning_content_dependencies.dart';
-import 'package:english_learning_player/features/learning_content/learning_content_repository.dart';
+import 'package:english_learning_player/features/learning_content/domain/learning_content_repository.dart';
 import 'package:english_learning_player/features/learning_content/learning_playback_dependencies.dart';
 import 'package:english_learning_player/features/library/data/sqlite_subtitle_track_store.dart';
 import 'package:english_learning_player/features/subtitles/domain/subtitle_models.dart';

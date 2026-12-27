@@ -6,8 +6,8 @@ import 'package:crypto/crypto.dart';
 import 'package:web/web.dart' as web;
 import 'package:uuid/uuid.dart';
 
-import '../db/account_scope.dart';
-import '../../features/library/domain/audio_import_source.dart';
+import '../account/account_scope.dart';
+import 'audio_import_source.dart';
 import 'audio_file_type.dart';
 import 'media_store.dart';
 

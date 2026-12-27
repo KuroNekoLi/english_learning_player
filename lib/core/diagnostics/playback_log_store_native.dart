@@ -2,7 +2,7 @@ import 'dart:io';
 
 import 'package:path_provider/path_provider.dart';
 
-import 'playback_log_store.dart';
+import 'playback_log_store_contract.dart';
 
 PlaybackLogStore createStore() => _NativeStore();
 

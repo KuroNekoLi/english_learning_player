@@ -1,6 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:english_learning_player/features/listening_edition/news/news_catalog.dart';
-import 'package:english_learning_player/features/listening_edition/news/daily_page.dart';
+import 'package:english_learning_player/features/listening_edition/domain/news_catalog.dart';
+import 'package:english_learning_player/features/listening_edition/presentation/today/daily_page.dart';
 
 Map<String, dynamic> example(int id) => {
   'id': id,

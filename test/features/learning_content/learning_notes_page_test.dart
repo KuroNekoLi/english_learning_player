@@ -4,15 +4,14 @@ import 'package:english_learning_player/features/learning_content/personal_learn
 import 'dart:async';
 
 import 'package:english_learning_player/core/audio/speech_playback.dart';
-import 'package:english_learning_player/core/db/account_database_providers.dart';
-import 'package:english_learning_player/core/db/account_scope.dart';
+import 'package:english_learning_player/core/account/account_scope_providers.dart';
 import 'package:english_learning_player/core/design_system/editorial_theme.dart';
 import 'package:english_learning_player/features/dictionary/data/dictionary_repository.dart';
 import 'package:english_learning_player/features/dictionary/dictionary_dependencies.dart';
 import 'package:english_learning_player/features/dictionary/domain/original_word_context.dart';
 import 'package:english_learning_player/features/dictionary/domain/word.dart';
 import 'package:english_learning_player/features/learning_content/domain/learning_notes.dart';
-import 'package:english_learning_player/features/learning_content/learning_content_repository.dart';
+import 'package:english_learning_player/features/learning_content/domain/learning_content_repository.dart';
 import 'package:english_learning_player/features/learning_content/learning_notes_view_model.dart';
 import 'package:english_learning_player/features/learning_content/widgets/learning_notes_page.dart';
 import 'package:flutter/services.dart';

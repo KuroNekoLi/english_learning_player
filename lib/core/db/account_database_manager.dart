@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'account_scope.dart';
+import '../account/account_scope.dart';
 import 'local_database.dart';
 
 /// Owns the active profile's DB for the lifetime of a provider container.

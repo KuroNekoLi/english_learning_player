@@ -11,7 +11,7 @@ final firebaseEndpointProvider = Provider<FirebaseEndpoint?>(
 );
 
 final firebaseHttpProvider = Provider<FirebaseHttp>((ref) {
-  final client = FirebaseHttp();
+  final client = createFirebaseHttp();
   ref.onDispose(client.close);
   return client;
 });

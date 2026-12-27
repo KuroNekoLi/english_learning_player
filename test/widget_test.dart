@@ -6,7 +6,7 @@ import 'package:english_learning_player/core/platform/folder_access_gateway_prov
 import 'package:english_learning_player/core/platform/folder_access_gateway.dart';
 import 'package:english_learning_player/features/library/folder_source_view_model.dart';
 import 'package:english_learning_player/features/library/library_folder_view_model.dart';
-import 'package:english_learning_player/features/library/material_repository.dart';
+import 'package:english_learning_player/features/library/domain/material_repository.dart';
 import 'package:english_learning_player/features/subtitles/domain/subtitle_models.dart';
 import 'package:english_learning_player/main_native.dart';
 import 'package:material_ui/material_ui.dart';

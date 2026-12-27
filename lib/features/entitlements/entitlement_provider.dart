@@ -1,6 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../core/db/account_database_providers.dart';
+import '../../core/account/account_scope_providers.dart';
 import '../../core/entitlements/entitlement.dart';
 import '../auth/data/firebase_identity_session.dart';
 import '../auth/firebase_session_controller.dart';

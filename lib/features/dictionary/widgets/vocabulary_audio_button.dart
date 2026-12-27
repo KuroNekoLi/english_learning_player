@@ -3,7 +3,7 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../../../core/db/account_database_providers.dart';
+import '../../../core/account/account_scope_providers.dart';
 import '../dictionary_dependencies.dart';
 import '../services/vocabulary_query_providers.dart';
 

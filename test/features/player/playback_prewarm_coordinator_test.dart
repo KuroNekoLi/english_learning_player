@@ -2,7 +2,7 @@ import 'dart:async';
 
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:english_learning_player/core/media_cache/media_cache_playback_gateway.dart';
-import 'package:english_learning_player/features/library/material_repository.dart';
+import 'package:english_learning_player/features/library/domain/material_repository.dart';
 import 'package:english_learning_player/features/player/playback_prewarm_provider.dart';
 import 'package:english_learning_player/features/player/services/playback_prewarm_coordinator.dart';
 import 'package:flutter_test/flutter_test.dart';

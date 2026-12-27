@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/db/account_database_providers.dart';
+import '../../core/account/account_scope_providers.dart';
 import 'data/sqlite_personal_learning_repository.dart';
 import 'domain/personal_learning.dart';
 import 'learning_notes_view_model.dart';

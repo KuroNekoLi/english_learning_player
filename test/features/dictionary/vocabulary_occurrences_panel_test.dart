@@ -1,6 +1,5 @@
 import 'package:english_learning_player/core/content/content_ref.dart';
-import 'package:english_learning_player/core/db/account_database_providers.dart';
-import 'package:english_learning_player/core/db/account_scope.dart';
+import 'package:english_learning_player/core/account/account_scope_providers.dart';
 import 'package:english_learning_player/features/dictionary/domain/word_occurrence.dart';
 import 'package:english_learning_player/features/dictionary/services/vocabulary_query_providers.dart';
 import 'package:english_learning_player/features/dictionary/widgets/vocabulary_occurrences_panel.dart';

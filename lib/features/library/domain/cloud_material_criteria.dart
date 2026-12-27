@@ -1,4 +1,4 @@
-import '../material_repository.dart';
+import 'material_repository.dart';
 import 'publication_filter.dart';
 
 enum CloudMaterialPeriod { today, yesterday, threeDays, sevenDays, custom }

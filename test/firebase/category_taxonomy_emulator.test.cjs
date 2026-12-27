@@ -7,7 +7,7 @@ const {doc,setDoc,getDoc}=require("firebase/firestore");
 const adminRequire=require("node:module").createRequire(join(__dirname,"../../firebase-functions/package.json"));
 const {initializeApp,deleteApp}=adminRequire("firebase-admin/app");
 const {getFirestore}=adminRequire("firebase-admin/firestore");
-const {bootstrapCategorySnapshotFixture,buildSnapshot,createCategoryChangeHandler,readSnapshot,pathFor}=require("../../firebase-functions/category-taxonomy.cjs");
+const {bootstrapCategorySnapshotFixture,buildSnapshot,createCategoryChangeHandler,readSnapshot,pathFor}=require("../../firebase-functions/src/explorer/category-taxonomy.cjs");
 
 test(process.env.ELP_PUBLISHER_TEST_MODULE?"atomic taxonomy with real Publisher REST transaction":"atomic taxonomy activation fences old clients and maintains source through callable",{skip:!process.env.FIRESTORE_EMULATOR_HOST},async()=>{
   const [host,port]=process.env.FIRESTORE_EMULATOR_HOST.split(":");

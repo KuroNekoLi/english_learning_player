@@ -2,15 +2,15 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:english_learning_player/core/db/account_database_service.dart';
-import 'package:english_learning_player/core/db/account_scope.dart';
 import 'package:english_learning_player/core/files/app_media_store.dart';
 import 'package:english_learning_player/features/library/data/sqlite_material_repository.dart';
-import 'package:english_learning_player/features/library/domain/audio_import_source.dart';
+import 'package:english_learning_player/core/files/audio_import_source.dart';
 import 'package:english_learning_player/features/library/services/audio_import_service.dart';
 import 'package:english_learning_player/features/player/services/material_playback_loader.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:english_learning_player/core/db/account_database_providers.dart';
+import 'package:english_learning_player/core/account/account_scope_providers.dart';
 import 'package:english_learning_player/features/library/library_dependencies.dart';
 import 'package:english_learning_player/features/player/player_dependencies.dart';
 

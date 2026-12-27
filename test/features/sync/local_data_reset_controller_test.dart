@@ -1,13 +1,13 @@
 import 'dart:async';
 
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:english_learning_player/features/listening_edition/edition_repository.dart';
-import 'package:english_learning_player/features/listening_edition/news/news_repository.dart';
+import 'package:english_learning_player/features/listening_edition/data/edition_repository.dart';
+import 'package:english_learning_player/features/listening_edition/data/news_repository.dart';
 
 import 'package:drift/native.dart';
 import 'package:english_learning_player/core/db/account_database_opener.dart';
 import 'package:english_learning_player/core/db/account_database_providers.dart';
-import 'package:english_learning_player/core/db/account_scope.dart';
+import 'package:english_learning_player/core/account/account_scope_providers.dart';
 import 'package:english_learning_player/core/db/local_database.dart';
 import 'package:english_learning_player/features/sync/firebase_sync_dependencies.dart';
 import 'package:english_learning_player/features/sync/local_data_reset_controller.dart';

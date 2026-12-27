@@ -2,8 +2,9 @@
 // Explicit operator command. No deployment, freeze, backup or attestation is
 // performed implicitly. check/preview are read-only; activate is gated.
 const {readFileSync}=require("node:fs"),{resolve}=require("node:path");
-const {PROJECT,verifyProductionGate}=require("../firebase-functions/sync-v3-production-gate.cjs");
-const {previewCategoryBootstrap,activateProductionCategorySnapshot}=require("../firebase-functions/category-taxonomy.cjs");
+const {PROJECT,verifyProductionGate}=require("./migrations/sync_v3/sync-v3-production-gate.cjs");
+const {previewCategoryBootstrap}=require("../firebase-functions/src/explorer/category-taxonomy.cjs");
+const {activateProductionCategorySnapshot}=require("./migrations/sync_v3/category-taxonomy-activation.cjs");
 async function main(){
   const [mode,...rest]=process.argv.slice(2),args={};
   if(!["check","preview","activate"].includes(mode)||rest.length%2)throw new Error("Invalid category cutover command.");

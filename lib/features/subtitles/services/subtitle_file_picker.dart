@@ -4,7 +4,7 @@ import 'package:crypto/crypto.dart';
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/foundation.dart';
 
-import '../../library/domain/audio_import_source.dart';
+import '../../../core/files/audio_import_source.dart';
 
 final class SubtitleFilePicker {
   static const _srtFiles = XTypeGroup(

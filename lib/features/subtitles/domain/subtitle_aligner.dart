@@ -15,13 +15,7 @@ final class SubtitleAligner {
     int sourceOffsetMs = 0,
     int targetOffsetMs = 0,
   }) {
-    final sortedTargets = targetCues.toList()
-      ..sort((a, b) {
-        final byStart = a.startMs.compareTo(b.startMs);
-        if (byStart != 0) return byStart;
-        final byEnd = a.endMs.compareTo(b.endMs);
-        return byEnd != 0 ? byEnd : a.id.compareTo(b.id);
-      });
+    final sortedTargets = sortSubtitleCuesByStart(targetCues);
     final prefixMaximumEnd = <int>[];
     var maximumEnd = -1;
     for (final cue in sortedTargets) {

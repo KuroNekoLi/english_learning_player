@@ -1,7 +1,8 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/db/account_database_providers.dart';
-import 'data/progress_repository.dart';
+import '../../core/account/account_scope_providers.dart';
+import 'domain/progress_repository.dart';
 import 'data/sqlite_progress_repository.dart';
 
 final progressRepositoryProvider = FutureProvider<ProgressRepository>((

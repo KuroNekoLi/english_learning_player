@@ -2,12 +2,12 @@
 library;
 
 import 'package:crypto/crypto.dart';
-import 'package:english_learning_player/core/db/account_scope.dart';
+import 'package:english_learning_player/core/account/account_scope.dart';
 import 'package:english_learning_player/core/files/web_media_store.dart';
 import 'package:english_learning_player/core/firebase/firebase_endpoint.dart';
 import 'package:english_learning_player/core/sync/sync_contracts.dart';
 import 'package:english_learning_player/features/auth/data/firebase_account_session.dart';
-import 'package:english_learning_player/features/library/domain/audio_import_source.dart';
+import 'package:english_learning_player/core/files/audio_import_source.dart';
 import 'package:english_learning_player/features/sync/data/firebase_material_transport.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -19,7 +19,7 @@ void main() {
       apiKey: 'demo-key',
       emulatorHost: '127.0.0.1',
     );
-    final http = FirebaseHttp();
+    final http = createFirebaseHttp();
     addTearDown(http.close);
     const password = 'emulator-fixture-only';
     final stamp = DateTime.now().microsecondsSinceEpoch;

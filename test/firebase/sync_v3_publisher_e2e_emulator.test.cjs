@@ -8,10 +8,10 @@ const {setTimeout:delay}=require('node:timers/promises');
 const {join}=require('node:path');
 const {tmpdir}=require('node:os');
 const {pathToFileURL}=require('node:url');
-const {buildV3Backfill}=require('../../firebase-functions/sync-v3-backfill.cjs');
-const {domainPaths}=require('../../firebase-functions/sync-v3-domain.cjs');
-const {routePath}=require('../../firebase-functions/sync-v3-publication-inbox.cjs');
-const {partitionIndex,partitionPath}=require('../../firebase-functions/sync-v3-catalog-partitions.cjs');
+const {buildV3Backfill}=require('../../tool/migrations/sync_v3/sync-v3-backfill.cjs');
+const {domainPaths}=require('../../firebase-functions/src/sync_v3/domain.cjs');
+const {routePath}=require('../../firebase-functions/src/sync_v3/publication-inbox.cjs');
+const {partitionIndex,partitionPath}=require('../../firebase-functions/src/sync_v3/catalog-partitions.cjs');
 const digest=bytes=>createHash('sha256').update(bytes).digest('hex');
 for(const lane of ['manual','scheduled'])test(lane+' CodePilot publisher uses real Storage, Firestore commit, Functions inbox and V3 readback',
  {skip:process.env.ELP_RUN_V3_PUBLISHER_E2E!=='1',timeout:160000},async()=>{
@@ -64,7 +64,7 @@ for(const lane of ['manual','scheduled'])test(lane+' CodePilot publisher uses re
       const {p41Scope}=await importCodePilot('coordinator/staging-scope.js');
       const {commandDigest,dayWindow,taipeiBusinessDate}=await importCodePilot('coordinator/schedule-policy.js');
       const {prepareContentCandidate}=await importCodePilot('publisher/content-candidate.js');
-      const {createPrivateProjection}=require('../../firebase-functions/content-private-projection.cjs');
+      const {createPrivateProjection}=require('../../firebase-functions/src/content/content-private-projection.cjs');
       app=initializeApp({projectId:target.project,storageBucket:target.bucket},uid);
       bucket=getStorage(app).bucket();
       const api=new FirebaseOwnerClient(target,'owner');
@@ -202,8 +202,8 @@ for(const lane of ['manual','scheduled'])test(lane+' CodePilot publisher uses re
           }
           seenAfter=true;
           if(process.env.ELP_RUN_V3_DIRECT_INBOX==='1'){
-            const {createPublicationInboxWorker}=require('../../firebase-functions/sync-v3-publication-inbox.cjs');
-            const {createV3CatalogProjector}=require('../../firebase-functions/sync-v3-catalog.cjs');
+            const {createPublicationInboxWorker}=require('../../firebase-functions/src/sync_v3/publication-inbox.cjs');
+            const {createV3CatalogProjector}=require('../../firebase-functions/src/sync_v3/catalog.cjs');
             const projectCatalog=createV3CatalogProjector({db,FieldValue});
             const inbox=createPublicationInboxWorker({db,FieldValue,projectCatalog});
             assert.equal((await inbox.process(uid,page.docs[0].id)).status,'COMPLETED');
@@ -252,12 +252,12 @@ for(const lane of ['manual','scheduled'])test(lane+' CodePilot publisher uses re
       const {assertFails}=require('@firebase/rules-unit-testing');
       const {doc,getDoc}=require('firebase/firestore');
       const {ref,getBytes}=require('firebase/storage');
-      const {createMaterialTextReader}=require('../../firebase-functions/material-text-reader.cjs');
-      const {createMediaPlaybackHandler,verifiedMediaPath}=require('../../firebase-functions/media-playback.cjs');
-      const {searchVocabulary}=require('../../firebase-functions/vocabulary-query.cjs');
-      const {resolveVocabularyAudio,resolveVocabularySegment}=require('../../firebase-functions/vocabulary-segment.cjs');
-      const {removeCandidate}=require('../../firebase-functions/content-vnext.cjs');
-      const {createContentStorage}=require('../../firebase-functions/content-storage.cjs');
+      const {createMaterialTextReader}=require('../../firebase-functions/src/media/material-text-reader.cjs');
+      const {createMediaPlaybackHandler,verifiedMediaPath}=require('../../firebase-functions/src/media/media-playback.cjs');
+      const {searchVocabulary}=require('../../firebase-functions/src/content/vocabulary-query.cjs');
+      const {resolveVocabularyAudio,resolveVocabularySegment}=require('../../firebase-functions/src/content/vocabulary-segment.cjs');
+      const {removeCandidate}=require('../../firebase-functions/src/content/content-vnext.cjs');
+      const {createContentStorage}=require('../../firebase-functions/src/content/content-storage.cjs');
       const head=await db.doc(root+'privateMaterials/'+materialId).get();
       assert.equal(head.data().scheduledDecisionId,decision.pointer.decisionId);
       const owner=readerEnvironment.authenticatedContext(uid);

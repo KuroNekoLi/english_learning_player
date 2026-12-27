@@ -1,6 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../../core/db/account_scope.dart';
+import '../../../core/account/account_scope.dart';
 import '../../../core/sync/sync_contracts.dart';
 import '../data/firebase_identity_session.dart';
 import 'web_firebase_auth_port.dart';

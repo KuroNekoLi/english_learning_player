@@ -3,20 +3,9 @@ import 'dart:convert';
 import 'package:drift/drift.dart';
 
 import '../../../core/db/local_database.dart';
+import '../domain/word_bank_conflict.dart';
 
-typedef WordBankChange = ({
-  String word,
-  String payload,
-  int savedAtMs,
-  int revision,
-  String opId,
-});
-
-typedef WordBankConflict = ({
-  WordBankChange local,
-  WordBankChange remote,
-  int recordedAtMs,
-});
+export '../domain/word_bank_conflict.dart';
 
 /// Account-local journal. Conflict and canonical update are atomic. A retry
 /// is a new explicit user intent against the observed canonical revision.

@@ -1,10 +1,10 @@
 import 'package:drift/drift.dart';
 
-import '../../../core/db/account_scope.dart';
+import '../../../core/account/account_scope.dart';
 import '../../../core/db/local_database.dart';
 import '../domain/learning_notes.dart';
 import '../domain/personal_learning.dart';
-import 'sqlite_learning_content_repository.dart';
+import 'learning_revision_validator_store.dart';
 
 /// Local, account-scoped learner state, independent of immutable revisions.
 final class SqlitePersonalLearningRepository {
@@ -113,12 +113,10 @@ final class SqlitePersonalLearningRepository {
     bool? saved,
   }) => _transaction(() async {
     if (status == null && saved == null) throw ArgumentError('No change');
-    final content = SqliteLearningContentRepository(
-      scope: _scope,
-      database: _db,
-      isCurrent: _isCurrent,
-    );
-    final snapshot = await content.current(materialId);
+    final snapshot = await LearningRevisionValidatorStore(
+      _scope,
+      _db,
+    ).current(materialId);
     if (snapshot?.canLocate != true ||
         snapshot!.revision.documentId != documentId) {
       throw StateError('The selected learning revision has changed.');

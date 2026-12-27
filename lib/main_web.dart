@@ -5,29 +5,25 @@ import 'package:material_ui/material_ui.dart';
 import 'package:web/web.dart' as web;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import 'app/web_library_page.dart';
-import 'app/adaptive_app_shell.dart';
-import 'app/legal_pages.dart';
-import 'core/routing/app_deep_link.dart';
-import 'features/listening_edition/edition_repository.dart';
-import 'features/listening_edition/edition_view_model.dart';
+import 'app/english_learning_app.dart';
+import 'features/library/presentation/pages/library_page.dart';
+import 'features/listening_edition/data/edition_repository.dart';
+import 'features/listening_edition/providers/edition_view_model.dart';
+import 'features/listening_edition/presentation/reader/article_player_route.dart';
+import 'features/listening_edition/providers/news_navigation_coordinator.dart';
 import 'core/analytics/analytics_service.dart';
 import 'core/analytics/firebase_analytics_service.dart';
 import 'core/audio/audio_engine_provider.dart';
-import 'core/design_system/editorial_theme.dart';
 import 'core/design_system/editorial_font_licenses.dart';
-import 'core/design_system/theme_preference.dart';
 import 'core/audio/audio_media_session_port.dart';
 import 'core/audio/audio_media_session_provider.dart';
 import 'core/audio/just_audio_adapter.dart';
-import 'core/db/account_database_providers.dart';
+import 'core/account/account_scope_providers.dart';
 import 'features/auth/web/web_firebase_auth_adapter.dart';
 import 'features/auth/web/web_firebase_session_controller.dart';
 import 'features/player/player_view_model.dart';
 import 'features/sync/sync_preference.dart';
 import 'features/auth/web/web_account_page.dart';
-import 'features/sync/widgets/sync_landing.dart';
-import 'features/sync/widgets/local_data_reset_tile.dart';
 
 const _appName = kReleaseMode ? 'ELP 英文日報' : 'ELP Debug';
 
@@ -60,6 +56,7 @@ Future<void> main() async {
   runApp(
     ProviderScope(
       overrides: [
+        openArticleCallbackProvider.overrideWithValue(openArticlePlayer),
         editionRepositoryProvider.overrideWith(
           (ref) =>
               journal.forProfile(ref.watch(accountScopeProvider).storageKey),
@@ -108,45 +105,14 @@ final class EnglishLearningWebApp extends ConsumerWidget {
     final uid = ref.watch(
       webFirebaseSessionProvider.select((state) => state.uid),
     );
-    return MaterialApp(
-      key: ValueKey(uid),
-      debugShowCheckedModeBanner: false,
+    return EnglishLearningApp(
       title: _appName,
-      builder: (context, child) => LocalDataResetOverlay(child: child!),
-      theme: EditorialTheme.light,
-      darkTheme: EditorialTheme.dark,
-      themeMode:
-          ref.watch(themePreferenceProvider).asData?.value ?? ThemeMode.system,
-      onGenerateRoute: (settings) {
-        final link = AppDeepLink.parseRouteName(settings.name);
-        if (link.kind == AppDeepLinkKind.privacy) {
-          return MaterialPageRoute<void>(
-            settings: settings,
-            builder: (_) => const PrivacyPolicyPage(),
-          );
-        }
-        if (link.kind == AppDeepLinkKind.terms) {
-          return MaterialPageRoute<void>(
-            settings: settings,
-            builder: (_) => const TermsOfServicePage(),
-          );
-        }
-        return MaterialPageRoute<void>(
-          settings: settings,
-          builder: (_) => SyncLanding(
-            uid: uid,
-            library: AdaptiveAppShell(
-              library: const WebLibraryPage(embedded: true),
-              settings: const WebAccountPage(),
-              signedIn: uid != null,
-              initialLink: link,
-              onSignOut: () =>
-                  ref.read(webFirebaseSessionProvider.notifier).signOut(),
-            ),
-            accountPage: const WebAccountPage(),
-          ),
-        );
-      },
+      uid: uid,
+      signedIn: uid != null,
+      library: const WebLibraryPage(embedded: true),
+      settings: const WebAccountPage(),
+      accountPage: const WebAccountPage(),
+      onSignOut: () => ref.read(webFirebaseSessionProvider.notifier).signOut(),
     );
   }
 }

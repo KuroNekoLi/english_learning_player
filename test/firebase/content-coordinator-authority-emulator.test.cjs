@@ -2,8 +2,8 @@
 const test=require('node:test'),assert=require('node:assert/strict');
 const {initializeApp,deleteApp}=require('firebase-admin/app');
 const {getFirestore}=require('firebase-admin/firestore');
-const {issueCoordinatorFence,revokeCoordinatorFence}=require('../../firebase-functions/content-coordinator-authority.cjs');
-const {assertFence}=require('../../firebase-functions/content-publication-fence.cjs');
+const {issueCoordinatorFence,revokeCoordinatorFence}=require('../../firebase-functions/src/content/content-coordinator-authority.cjs');
+const {assertFence}=require('../../firebase-functions/src/content/content-publication-fence.cjs');
 const projectId='demo-elp-content-vnext',host=process.env.FIRESTORE_EMULATOR_HOST;
 if(!/^127\.0\.0\.1:\d+$/.test(host||'')||process.env.GCLOUD_PROJECT!==projectId)throw Error('DEMO_EMULATOR_REQUIRED');
 const ref={scope:'private',ownerId:'authority-alice',materialId:'authority-fixture',releaseId:'r1'};

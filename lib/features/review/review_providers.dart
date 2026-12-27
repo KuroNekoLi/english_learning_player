@@ -4,13 +4,14 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/analytics/analytics_service.dart';
 import '../../core/db/account_database_providers.dart';
+import '../../core/account/account_scope_providers.dart';
 import '../auth/data/firebase_identity_session.dart';
 import '../auth/firebase_session_controller.dart';
 import '../dictionary/dictionary_dependencies.dart';
-import '../listening_edition/edition_view_model.dart';
+import '../listening_edition/providers/edition_view_model.dart';
 import '../../core/audio/audio_engine_provider.dart';
 import 'domain/listening_meter.dart';
-import '../listening_edition/news/news_view_model.dart';
+import '../listening_edition/providers/news_view_model.dart';
 import '../sync/data/firebase_sync_session_native.dart'
     if (dart.library.js_interop) '../sync/data/firebase_sync_session_web.dart'
     as platform;

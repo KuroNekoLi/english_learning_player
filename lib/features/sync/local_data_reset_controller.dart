@@ -2,8 +2,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/db/account_database_opener.dart';
 import '../../core/db/account_database_providers.dart';
+import '../../core/account/account_scope_providers.dart';
 import '../../core/media_cache/media_cache_playback_gateway.dart';
-import '../listening_edition/news/news_repository.dart';
+import '../listening_edition/data/news_repository.dart';
 import 'data/background_download_port.dart';
 import 'firebase_sync_dependencies.dart';
 import 'firebase_sync_view_model.dart';

@@ -11,11 +11,11 @@ const { initializeApp, applicationDefault } = fnRequire('firebase-admin/app');
 const { getFirestore, FieldValue } = fnRequire('firebase-admin/firestore');
 const { getStorage } = fnRequire('firebase-admin/storage');
 
-const { applyCatalogMutation } = require('../firebase-functions/catalog-projector.cjs');
-const { validateAccountCatalogSnapshot } = require('../firebase-functions/account-snapshot.cjs');
-const { splitCatalogSnapshot, partitionPath } = require('../firebase-functions/sync-v3-catalog-partitions.cjs');
-const { domainPaths, PLATFORM_OWNER } = require('../firebase-functions/sync-v3-domain.cjs');
-const { buildSnapshot: buildTaxonomySnapshot } = require('../firebase-functions/category-taxonomy.cjs');
+const { applyCatalogMutation } = require('../firebase-functions/src/sync_v3/catalog-mutation.cjs');
+const { validateAccountCatalogSnapshot } = require('../firebase-functions/src/sync_v3/schemas/account-snapshot.cjs');
+const { splitCatalogSnapshot, partitionPath } = require('../firebase-functions/src/sync_v3/catalog-partitions.cjs');
+const { domainPaths, PLATFORM_OWNER } = require('../firebase-functions/src/sync_v3/domain.cjs');
+const { buildSnapshot: buildTaxonomySnapshot } = require('../firebase-functions/src/explorer/category-taxonomy.cjs');
 
 const PROJECT_ID = 'english-learning-player-auth';
 const BUCKET_NAME = 'english-learning-player-auth.firebasestorage.app';

@@ -1,7 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../../core/db/account_database_providers.dart';
+import '../../../core/account/account_scope_providers.dart';
+import '../../../core/audio/playback_duration_format.dart';
 import '../../../core/design_system/editorial_components.dart';
 import '../../../core/design_system/editorial_typography.dart';
 import '../playback_history_provider.dart';
@@ -222,17 +223,6 @@ final class PlaybackHistoryList extends StatelessWidget {
         '${value.minute.toString().padLeft(2, '0')}';
   }
 
-  static String _time(int milliseconds) {
-    final seconds = milliseconds ~/ 1000;
-    final hours = seconds ~/ 3600;
-    final minutes = (seconds % 3600) ~/ 60;
-    final remainder = seconds % 60;
-    if (hours > 0) {
-      return '${hours.toString().padLeft(2, '0')}:'
-          '${minutes.toString().padLeft(2, '0')}:'
-          '${remainder.toString().padLeft(2, '0')}';
-    }
-    return '${minutes.toString().padLeft(2, '0')}:'
-        '${remainder.toString().padLeft(2, '0')}';
-  }
+  static String _time(int milliseconds) =>
+      formatPlaybackDuration(milliseconds, padHours: true);
 }

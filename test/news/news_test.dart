@@ -1,10 +1,10 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:english_learning_player/features/listening_edition/news/news_catalog.dart';
-import 'package:english_learning_player/features/listening_edition/news/news_view_model.dart';
-import 'package:english_learning_player/features/listening_edition/news/gap_page.dart';
-import 'package:english_learning_player/features/listening_edition/edition_view_model.dart';
-import 'package:english_learning_player/features/listening_edition/edition_repository.dart';
-import 'package:english_learning_player/features/listening_edition/practice_view_model.dart';
+import 'package:english_learning_player/features/listening_edition/domain/news_catalog.dart';
+import 'package:english_learning_player/features/listening_edition/providers/news_view_model.dart';
+import 'package:english_learning_player/features/listening_edition/presentation/practice/gap_page.dart';
+import 'package:english_learning_player/features/listening_edition/providers/edition_view_model.dart';
+import 'package:english_learning_player/features/listening_edition/data/edition_repository.dart';
+import 'package:english_learning_player/features/listening_edition/providers/practice_view_model.dart';
 import 'package:english_learning_player/core/audio/audio_engine_provider.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';

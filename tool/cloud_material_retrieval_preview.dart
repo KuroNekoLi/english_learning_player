@@ -5,7 +5,7 @@ import 'package:english_learning_player/core/design_system/editorial_theme.dart'
 import 'package:english_learning_player/core/design_system/editorial_tokens.dart';
 import 'package:english_learning_player/core/design_system/editorial_typography.dart';
 import 'package:english_learning_player/features/library/domain/publication_filter.dart';
-import 'package:english_learning_player/features/library/material_repository.dart';
+import 'package:english_learning_player/features/library/domain/material_repository.dart';
 
 void main() => runApp(const RetrievalPreviewApp());
 

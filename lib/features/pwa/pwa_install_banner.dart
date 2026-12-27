@@ -2,7 +2,7 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 
-import '../listening_edition/edition_widgets.dart';
+import '../listening_edition/presentation/widgets/edition_widgets.dart';
 import 'pwa_install_stub.dart'
     if (dart.library.js_interop) 'pwa_install_web.dart'
     as pwa;

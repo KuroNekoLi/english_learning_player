@@ -1,6 +1,6 @@
 import '../../../core/sync/progress_policy.dart';
 import '../../../core/sync/progress_sync_policy.dart';
-import '../data/progress_repository.dart';
+import '../domain/progress_repository.dart';
 
 /// Converts playback events into durable local checkpoints. Remote sync is
 /// deliberately outside this recorder so remote data can never seek a player.

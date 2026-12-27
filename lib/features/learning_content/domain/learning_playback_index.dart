@@ -1,7 +1,7 @@
 import 'dart:collection';
 
 import '../../subtitles/domain/subtitle_models.dart';
-import '../learning_content_repository.dart';
+import 'learning_content_repository.dart';
 import 'learning_document.dart';
 import 'learning_source.dart';
 

@@ -11,28 +11,23 @@ import 'package:english_learning_player/features/dictionary/domain/word.dart';
 import 'package:english_learning_player/features/dictionary/domain/original_word_context.dart';
 import 'package:english_learning_player/features/library/data/sqlite_library_folder_repository.dart';
 import 'package:english_learning_player/features/library/data/sqlite_library_changes.dart';
-import 'package:english_learning_player/features/library/material_repository.dart';
+import 'package:english_learning_player/features/library/domain/material_repository.dart';
 import 'package:english_learning_player/features/sync/data/firebase_documents.dart';
-import 'package:english_learning_player/features/sync/data/firebase_account_snapshot_transport.dart';
-import 'package:english_learning_player/features/sync/data/firebase_sync_state_transport.dart';
-import 'package:english_learning_player/features/sync/data/firebase_sync_v2_catalog_transport.dart';
-import 'package:english_learning_player/features/sync/data/firebase_progress_snapshot_transport.dart';
-import 'package:english_learning_player/features/sync/data/sqlite_sync_v2_store.dart';
 import 'package:english_learning_player/features/sync/data/firebase_library_sync.dart';
 import 'package:english_learning_player/core/db/account_database_service.dart';
-import 'package:english_learning_player/core/db/account_scope.dart';
 import 'package:english_learning_player/core/files/app_media_store.dart';
 import 'package:english_learning_player/core/sync/sqlite_sync_outbox.dart';
 import 'package:english_learning_player/core/sync/progress_policy.dart';
 import 'package:english_learning_player/core/sync/sync_contracts.dart';
 import 'package:english_learning_player/features/auth/social_sign_in.dart';
 import 'package:english_learning_player/features/library/data/sqlite_material_repository.dart';
-import 'package:english_learning_player/features/library/domain/audio_import_source.dart';
+import 'package:english_learning_player/core/files/audio_import_source.dart';
 import 'package:english_learning_player/features/library/services/audio_import_service.dart';
 import 'package:english_learning_player/features/progress/data/sqlite_progress_repository.dart';
 import 'package:english_learning_player/features/progress/services/progress_sync_coordinator.dart';
 import 'package:english_learning_player/features/sync/data/firebase_progress_transport.dart';
 import 'package:english_learning_player/features/sync/data/firebase_subtitle_sync.dart';
+import 'package:english_learning_player/features/subtitles/data/sqlite_standalone_subtitle_file_store.dart';
 import 'package:english_learning_player/features/sync/data/firebase_standalone_subtitle_sync.dart';
 import 'package:english_learning_player/features/subtitles/services/subtitle_import_service.dart';
 import 'package:english_learning_player/features/auth/data/firebase_account_session.dart';
@@ -40,7 +35,7 @@ import 'package:english_learning_player/core/firebase/firebase_endpoint.dart';
 import 'package:english_learning_player/features/sync/data/firebase_material_transport.dart';
 import 'package:english_learning_player/features/sync/services/cloud_material_download_service.dart';
 import 'package:english_learning_player/features/sync/services/cloud_sync_coordinator.dart';
-import 'package:english_learning_player/core/db/account_database_providers.dart';
+import 'package:english_learning_player/core/account/account_scope_providers.dart';
 import 'package:english_learning_player/features/sync/firebase_sync_dependencies.dart';
 import 'package:english_learning_player/features/sync/firebase_sync_view_model.dart';
 import 'package:english_learning_player/features/sync/data/sync_diagnostics.dart';
@@ -50,121 +45,6 @@ import 'package:flutter_test/flutter_test.dart';
 import '../../fakes/fake_cloud_sync.dart';
 
 void main() {
-  test('Firebase Emulator Runtime: missing snapshot is one GET and never falls back to full catalog reads', () async {
-    final endpoint = FirebaseEndpoint(
-      project: 'demo-english-learning-player',
-      bucket: 'demo-english-learning-player.appspot.com',
-      apiKey: 'fake-api-key',
-      emulatorHost: '127.0.0.1',
-    );
-    final http = _RecordingFirebaseHttp();
-    addTearDown(http.close);
-    final session = FirebaseAccountSession(endpoint, http);
-    final credential = ProviderIdToken(
-      jsonEncode({
-        'sub': 'snapshot-not-ready-${DateTime.now().microsecondsSinceEpoch}',
-        'email': 'snapshot-not-ready@example.test',
-        'email_verified': true,
-      }),
-    );
-    final uid = (await session.signInWithProvider(
-      SocialProvider.google,
-      () async => credential,
-    ))!;
-    final scope = AccountScope(uid);
-    final database = LocalDatabase(NativeDatabase.memory());
-    addTearDown(database.close);
-    final repository = SqliteMaterialRepository(
-      scope: scope,
-      database: database,
-    );
-    final consent = FakeSyncConsentProvider();
-    final transport = FirebaseMaterialTransport(endpoint, session, http);
-    final supportDirectory = await Directory.systemTemp.createTemp(
-      'elp-snapshot-runtime-',
-    );
-    final files = AccountDatabaseService(supportDirectory: supportDirectory);
-    addTearDown(() => supportDirectory.delete(recursive: true));
-    final progress = SqliteProgressRepository(scope: scope, db: database);
-    final runtime = FirebaseSyncRuntime(
-      uid: uid,
-      scopeId: uid,
-      isReadOnly: true,
-      hasDueMedia: (_) async => false,
-      transport: transport,
-      downloader: CloudMaterialDownloadService(
-        scope: scope,
-        identityProvider: session,
-        consentProvider: consent,
-        transport: transport,
-        repository: repository,
-        mediaStore: AppMediaStore(storage: files, scope: scope),
-      ),
-      consent: consent,
-      repository: repository,
-      subtitles: FirebaseSubtitleSync(
-        uid: uid,
-        localOwnerUid: uid,
-        documents: transport.documents,
-        objects: transport.objects,
-        repository: repository,
-        consent: consent,
-      ),
-      progress: progress,
-      progressTransport: null,
-      progressCoordinator: null,
-      accountSnapshotTransport: FirestoreAccountSnapshotTransport(
-        documents: transport.documents,
-        session: session,
-      ),
-      syncStateTransport: FirebaseSyncStateTransport(transport.documents),
-      syncV2Store: SqliteSyncV2Store(
-        database: database,
-        scope: scope,
-        projectId: endpoint.project,
-      ),
-      syncV2CatalogTransport: FirebaseSyncV2CatalogTransport(
-        transport.documents,
-      ),
-      progressSnapshotTransport: FirebaseProgressSnapshotTransport(
-        documents: transport.documents,
-        session: session,
-      ),
-    );
-
-    http.reset();
-    await expectLater(
-      runtime.refresh(triggerSource: 'startup'),
-      throwsA(
-        isA<SyncFailure>().having(
-          (error) => error.code,
-          'code',
-          'account_snapshot_not_ready',
-        ),
-      ),
-    );
-    expect(http.requests, hasLength(1));
-    expect(http.requests.single.$1, 'GET');
-    expect(
-      http.requests.single.$2.path,
-      endsWith('/users/$uid/snapshots/catalog'),
-    );
-    expect(
-      http.requests.any((request) => request.$2.path.endsWith(':runQuery')),
-      isFalse,
-    );
-    expect(
-      http.requests.any(
-        (request) => request.$2.host == 'firebasestorage.googleapis.com',
-      ),
-      isFalse,
-    );
-    final cursor = await database
-        .customSelect('SELECT * FROM sync_v2_account_state')
-        .get();
-    expect(cursor, isEmpty);
-  }, skip: Platform.environment['ELP_RUN_FIREBASE_TEST'] != '1');
-
   test('Firebase emulator: word bank converges across devices and preserves a removal', () async {
     final endpoint = FirebaseEndpoint(
       project: 'demo-english-learning-player',
@@ -172,7 +52,7 @@ void main() {
       apiKey: 'fake-api-key',
       emulatorHost: '127.0.0.1',
     );
-    final http = FirebaseHttp();
+    final http = createFirebaseHttp();
     addTearDown(http.close);
     final first = FirebaseAccountSession(endpoint, http);
     final second = FirebaseAccountSession(endpoint, http);
@@ -277,7 +157,7 @@ void main() {
   }, skip: Platform.environment['ELP_RUN_FIREBASE_TEST'] != '1');
 
   test('Firebase emulator: Google and Apple exchange mock credentials for isolated UIDs', () async {
-    final http = FirebaseHttp();
+    final http = createFirebaseHttp();
     addTearDown(http.close);
     final endpoint = FirebaseEndpoint(
       project: 'demo-english-learning-player',
@@ -317,7 +197,7 @@ void main() {
       driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
       final root = await Directory.systemTemp.createTemp('elp-firebase-');
       addTearDown(() => root.delete(recursive: true));
-      final http = FirebaseHttp();
+      final http = createFirebaseHttp();
       addTearDown(http.close);
       final endpoint = FirebaseEndpoint(
         project: 'demo-english-learning-player',
@@ -407,7 +287,7 @@ void main() {
         localOwnerUid: scope.ownerId,
         documents: sending.documents,
         objects: sending.objects,
-        repository: senderRepository,
+        repository: SqliteStandaloneSubtitleFileStore(scope, senderDb),
         consent: consent,
       );
       final senderOutbox = SqliteSyncOutbox(scope: scope, db: senderDb);
@@ -579,7 +459,10 @@ void main() {
       final orphanBytes = utf8.encode(
         '1\n00:00:00,000 --> 00:00:01,000\nStandalone source subtitle\n',
       );
-      final orphan = await senderRepository.importFolderSubtitle(
+      final orphan = await SqliteStandaloneSubtitleFileStore(
+        scope,
+        senderDb,
+      ).importFolderSubtitle(
         bindingId: 'icloud-library',
         relativePath: 'lectures/extra/orphan.srt',
         bytes: orphanBytes,
@@ -683,12 +566,14 @@ void main() {
         localOwnerUid: scope.ownerId,
         documents: receiving.documents,
         objects: receiving.objects,
-        repository: receiverRepository,
+        repository: SqliteStandaloneSubtitleFileStore(scope, receiverDb),
         consent: consent,
       );
       await receivedStandalone.downloadAll();
-      final downloadedOrphan = await receiverRepository
-          .getStandaloneSubtitleFile(orphan.id);
+      final downloadedOrphan = await SqliteStandaloneSubtitleFileStore(
+        scope,
+        receiverDb,
+      ).getStandaloneSubtitleFile(orphan.id);
       expect(downloadedOrphan?.relativePath, 'lectures/extra/orphan.srt');
       expect(downloadedOrphan?.originalBytes, orphanBytes);
       expect(
@@ -1060,7 +945,7 @@ void main() {
       apiKey: 'fake-api-key',
       emulatorHost: '127.0.0.1',
     );
-    final http = FirebaseHttp();
+    final http = createFirebaseHttp();
     addTearDown(http.close);
     final first = FirebaseAccountSession(endpoint, http);
     final second = FirebaseAccountSession(endpoint, http);
@@ -1265,40 +1150,4 @@ Future<void> _insertBackfillSubtitleFixture(LocalDatabase db) async {
       [owner, cue.track, cue.id, index, index, cue.start, cue.end, cue.text],
     );
   }
-}
-
-final class _RecordingFirebaseHttp extends FirebaseHttp {
-  _RecordingFirebaseHttp() : super.platform();
-
-  final FirebaseHttp _inner = FirebaseHttp();
-  final requests = <(String, Uri)>[];
-
-  void reset() => requests.clear();
-
-  @override
-  Future<FirebaseResponse> send(
-    String method,
-    Uri uri, {
-    Future<String> Function()? authorization,
-    String? contentType,
-    Map<String, String> headers = const {},
-    List<int>? bytes,
-    Stream<List<int>>? body,
-    int? length,
-  }) async {
-    requests.add((method, uri));
-    return _inner.send(
-      method,
-      uri,
-      authorization: authorization,
-      contentType: contentType,
-      headers: headers,
-      bytes: bytes,
-      body: body,
-      length: length,
-    );
-  }
-
-  @override
-  void close() => _inner.close();
 }

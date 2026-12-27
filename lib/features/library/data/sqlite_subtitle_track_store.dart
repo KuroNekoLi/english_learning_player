@@ -1,7 +1,6 @@
 import 'package:drift/drift.dart';
 
-import '../../../core/db/account_scope.dart';
-import '../../../core/db/local_database.dart';
+import '../../../core/account/account_scope.dart';
 import '../../../core/sync/subtitle_outbox_entry.dart';
 import '../../subtitles/domain/subtitle_models.dart';
 
@@ -9,7 +8,7 @@ final class SqliteSubtitleTrackStore {
   const SqliteSubtitleTrackStore(this._scope, this._database);
 
   final AccountScope _scope;
-  final LocalDatabase _database;
+  final DatabaseConnectionUser _database;
 
   Future<SubtitleTrack> replaceDownloadedTrack(SubtitleTrack track) async {
     if (!track.isDownloadedReplica) {

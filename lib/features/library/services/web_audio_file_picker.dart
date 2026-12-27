@@ -3,7 +3,7 @@ import 'dart:convert';
 import 'package:crypto/crypto.dart';
 import 'package:file_selector/file_selector.dart';
 
-import '../domain/audio_import_source.dart';
+import '../../../core/files/audio_import_source.dart';
 import 'audio_file_picker.dart';
 
 final class WebAudioFilePicker implements AudioFilePicker {

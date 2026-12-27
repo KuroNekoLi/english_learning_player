@@ -2,8 +2,8 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:drift/native.dart';
-import 'package:english_learning_player/core/db/account_scope.dart';
 import 'package:english_learning_player/core/db/account_database_providers.dart';
+import 'package:english_learning_player/core/account/account_scope_providers.dart';
 import 'package:english_learning_player/core/db/local_database.dart';
 import 'package:english_learning_player/features/learning_content/data/sqlite_learning_content_repository.dart';
 import 'package:english_learning_player/features/learning_content/data/sqlite_personal_learning_repository.dart';
@@ -366,12 +366,13 @@ void main() {
     await db.customStatement('PRAGMA user_version=20');
     await db.close();
     db = LocalDatabase(NativeDatabase(file));
+    addTearDown(db.close);
     var repo = SqlitePersonalLearningRepository(scope: owner, database: db);
     expect(
       (await db.customSelect('PRAGMA user_version').getSingle()).read<int>(
         'user_version',
       ),
-      31,
+      db.schemaVersion,
     );
     expect(await count(db, 'materials'), 1);
     expect(await count(db, 'learning_documents'), 1);
@@ -454,7 +455,7 @@ void main() {
           (await db.customSelect('PRAGMA user_version').getSingle()).read<int>(
             'user_version',
           ),
-          31,
+          db.schemaVersion,
         );
         expect(await count(db, 'materials'), 1);
         for (final table in [

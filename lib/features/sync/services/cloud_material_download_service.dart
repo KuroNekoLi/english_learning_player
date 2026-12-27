@@ -1,10 +1,10 @@
-import '../../../core/db/account_scope.dart';
+import '../../../core/account/account_scope.dart';
 import '../../../core/firebase/firebase_sync_log.dart';
 import '../../../core/files/media_store.dart';
 import '../../../core/sync/sync_contracts.dart';
 import '../data/background_download_contracts.dart';
-import '../../library/domain/audio_import_source.dart';
-import '../../library/material_repository.dart';
+import '../../../core/files/audio_import_source.dart';
+import '../../library/domain/material_repository.dart';
 import '../../library/services/offline_material_verifier.dart'
     show hasCurrentOfflineAudio;
 

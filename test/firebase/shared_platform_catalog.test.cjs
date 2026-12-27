@@ -3,12 +3,12 @@ const assert = require('node:assert/strict');
 const { createHash } = require('node:crypto');
 const { test } = require('node:test');
 
-const { PLATFORM_OWNER, domainPaths, runDomainProjection } = require('../../firebase-functions/sync-v3-domain.cjs');
-const { ensureUserSyncV3Bootstrap } = require('../../firebase-functions/sync-v3-user-bootstrap.cjs');
-const { createV3CatalogProjector, sourceTarget } = require('../../firebase-functions/sync-v3-catalog.cjs');
-const { splitCatalogSnapshot, partitionPath } = require('../../firebase-functions/sync-v3-catalog-partitions.cjs');
-const { createMediaPlaybackHandler, verifiedMediaPath, verifiedPlatformMediaPath } = require('../../firebase-functions/media-playback.cjs');
-const { createMaterialTextReader } = require('../../firebase-functions/material-text-reader.cjs');
+const { PLATFORM_OWNER, domainPaths, runDomainProjection } = require('../../firebase-functions/src/sync_v3/domain.cjs');
+const { ensureUserSyncV3Bootstrap } = require('../../firebase-functions/src/sync_v3/user-bootstrap.cjs');
+const { createV3CatalogProjector, sourceTarget } = require('../../firebase-functions/src/sync_v3/catalog.cjs');
+const { splitCatalogSnapshot, partitionPath } = require('../../firebase-functions/src/sync_v3/catalog-partitions.cjs');
+const { createMediaPlaybackHandler, verifiedMediaPath, verifiedPlatformMediaPath } = require('../../firebase-functions/src/media/media-playback.cjs');
+const { createMaterialTextReader } = require('../../firebase-functions/src/media/material-text-reader.cjs');
 
 const FieldValue = {
   serverTimestamp: () => '__TS__',

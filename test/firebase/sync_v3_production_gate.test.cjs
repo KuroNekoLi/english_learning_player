@@ -1,8 +1,8 @@
 'use strict';
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
-const {checkProductionStatus,PROJECT}=require('../../firebase-functions/sync-v3-production-gate.cjs');
-const {activateProductionAtomicMigration}=require('../../firebase-functions/sync-v3-atomic-migration.cjs');
+const {checkProductionStatus,PROJECT}=require('../../tool/migrations/sync_v3/sync-v3-production-gate.cjs');
+const {activateProductionAtomicMigration}=require('../../tool/migrations/sync_v3/sync-v3-atomic-migration.cjs');
 const now=Date.now(),stamp=ms=>new Date(ms).toISOString();
 const callables=['syncProgress','manageExplorerLibrary','manageExplorerFile','manageExplorerStorage','scheduledCatalogRetention'];
 const projectors=['projectCatalogMaterialChange','projectCatalogLibraryChange','projectCatalogSubtitleChange','projectCatalogStandaloneSubtitleChange','projectCatalogLearningChange','projectProgressSparseSnapshot','journalWordBankChange','journalWordContextChange','projectV3PublicationInbox','recoverV3PublicationInbox'];

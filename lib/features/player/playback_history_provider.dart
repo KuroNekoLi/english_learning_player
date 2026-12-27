@@ -1,9 +1,8 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../core/db/account_database_providers.dart';
-import '../../core/db/account_scope.dart';
+import '../../core/account/account_scope_providers.dart';
 import '../library/library_view_model.dart';
-import '../library/material_repository.dart';
+import '../library/domain/material_repository.dart';
 import '../progress/domain/progress_models.dart';
 import '../progress/progress_dependencies.dart';
 import 'recent_playback_provider.dart';

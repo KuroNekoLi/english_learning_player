@@ -1,12 +1,12 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/design_system/editorial_typography.dart';
-import '../../../core/db/account_database_providers.dart';
+import '../../../core/account/account_scope_providers.dart';
 import '../../../core/design_system/editorial_tokens.dart';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../library/material_repository.dart';
+import '../../library/domain/material_repository.dart';
 import '../player_page.dart';
 import '../player_view_model.dart';
 import '../recent_playback_provider.dart';

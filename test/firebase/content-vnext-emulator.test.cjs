@@ -5,7 +5,7 @@ const {initializeApp,deleteApp}=require('firebase-admin/app');
 const {getFirestore}=require('firebase-admin/firestore');
 const {initializeTestEnvironment,assertFails}=require('@firebase/rules-unit-testing');
 const {getDoc,doc,setDoc}=require('firebase/firestore');
-const {publishCandidate,lookupCandidate,removeCandidate}=require('../../firebase-functions/content-vnext.cjs');
+const {publishCandidate,lookupCandidate,removeCandidate}=require('../../firebase-functions/src/content/content-vnext.cjs');
 const projectId='demo-elp-content-vnext';
 const host=process.env.FIRESTORE_EMULATOR_HOST;
 if(!host||!/^127\.0\.0\.1:\d+$/.test(host)||process.env.GCLOUD_PROJECT!==projectId)throw Error('DEMO_FIRESTORE_EMULATOR_REQUIRED');

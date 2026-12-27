@@ -1,7 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../library/library_dependencies.dart';
-import '../library/material_repository.dart';
+import '../library/domain/material_repository.dart';
 import '../subtitles/domain/subtitle_models.dart';
 import 'bookmark_dependencies.dart';
 import 'domain/bookmark.dart';

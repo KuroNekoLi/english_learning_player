@@ -1,5 +1,5 @@
 import '../db/account_database_opener.dart';
-import '../db/account_scope.dart';
+import '../account/account_scope.dart';
 import 'media_store.dart';
 import 'media_store_factory_native.dart'
     if (dart.library.js_interop) 'media_store_factory_web.dart'

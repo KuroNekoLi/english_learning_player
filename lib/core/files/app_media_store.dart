@@ -3,9 +3,9 @@ import 'dart:io';
 import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
 
-import '../db/account_scope.dart';
+import '../account/account_scope.dart';
 import '../db/account_database_service.dart';
-import '../../features/library/domain/audio_import_source.dart';
+import 'audio_import_source.dart';
 import 'audio_file_type.dart';
 import 'media_store.dart';
 

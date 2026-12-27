@@ -6,7 +6,7 @@ import 'package:english_learning_player/core/design_system/editorial_tokens.dart
 import 'package:english_learning_player/core/design_system/editorial_typography.dart';
 import 'package:english_learning_player/core/design_system/editorial_components.dart';
 import 'package:english_learning_player/features/library/domain/cloud_material_criteria.dart';
-import 'package:english_learning_player/features/library/material_repository.dart';
+import 'package:english_learning_player/features/library/domain/material_repository.dart';
 
 void main() => runApp(const AdaptivePreviewApp());
 

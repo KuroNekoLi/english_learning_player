@@ -3,8 +3,8 @@
 // and a successful final export, plus explicit owner drain/restore attestation.
 const {readFileSync}=require('node:fs');
 const {resolve}=require('node:path');
-const {PROJECT,verifyProductionGate}=require('../firebase-functions/sync-v3-production-gate.cjs');
-const {previewAtomicMigration,activateProductionAtomicMigration}=require('../firebase-functions/sync-v3-atomic-migration.cjs');
+const {PROJECT,verifyProductionGate}=require('./migrations/sync_v3/sync-v3-production-gate.cjs');
+const {previewAtomicMigration,activateProductionAtomicMigration}=require('./migrations/sync_v3/sync-v3-atomic-migration.cjs');
 async function main(){
   const [mode,...rest]=process.argv.slice(2),args={};
   if(!['check','preview','activate'].includes(mode)||rest.length%2)throw new Error('Invalid cutover command.');

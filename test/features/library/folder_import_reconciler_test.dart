@@ -4,7 +4,6 @@ import 'dart:io';
 
 import 'package:drift/drift.dart' show Variable, driftRuntimeOptions;
 import 'package:english_learning_player/core/db/account_database_service.dart';
-import 'package:english_learning_player/core/db/account_scope.dart';
 import 'package:english_learning_player/core/db/local_database.dart';
 import 'package:english_learning_player/features/learning_content/data/sqlite_learning_content_repository.dart';
 import 'package:english_learning_player/features/learning_content/services/learning_sidecar_importer.dart';
@@ -12,10 +11,11 @@ import 'package:english_learning_player/core/platform/folder_access_gateway.dart
 import 'package:english_learning_player/core/files/app_media_store.dart';
 import 'package:english_learning_player/features/bookmarks/data/sqlite_bookmark_repository.dart';
 import 'package:english_learning_player/features/bookmarks/domain/bookmark.dart';
+import 'package:english_learning_player/features/subtitles/data/sqlite_standalone_subtitle_file_store.dart';
 import 'package:english_learning_player/features/library/data/sqlite_material_repository.dart';
 import 'package:english_learning_player/features/library/data/sqlite_folder_import_choices.dart';
 import 'package:english_learning_player/features/library/data/sqlite_library_folder_repository.dart';
-import 'package:english_learning_player/features/library/domain/audio_import_source.dart';
+import 'package:english_learning_player/core/files/audio_import_source.dart';
 import 'package:english_learning_player/features/library/domain/folder_import_choice.dart';
 import 'package:english_learning_player/features/library/services/audio_import_service.dart';
 import 'package:english_learning_player/features/library/services/folder_import_reconciler.dart';
@@ -25,6 +25,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:english_learning_player/core/platform/folder_access_gateway_provider.dart';
 import 'package:english_learning_player/features/library/folder_source_view_model.dart';
 import 'package:english_learning_player/core/db/account_database_providers.dart';
+import 'package:english_learning_player/core/account/account_scope_providers.dart';
 
 void main() {
   driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
@@ -64,7 +65,7 @@ void main() {
         materials: materials,
         audioImporter: importer(),
         subtitleImporter: SubtitleImportService(repository: materials),
-        standaloneSubtitles: materials,
+        standaloneSubtitles: SqliteStandaloneSubtitleFileStore(scope, database),
         ownerId: scope.ownerId,
         libraryFolders: merge
             ? SqliteLibraryFolderRepository(scope, database)
@@ -109,7 +110,7 @@ void main() {
         materials: materials,
         audioImporter: importer(),
         subtitleImporter: SubtitleImportService(repository: materials),
-        standaloneSubtitles: materials,
+        standaloneSubtitles: SqliteStandaloneSubtitleFileStore(scope, database),
         ownerId: scope.ownerId,
         learningImporter: LearningSidecarImporter(learning),
       );
@@ -404,7 +405,7 @@ void main() {
       expect(late.importedAudio, 0);
       expect(late.importedSubtitles, 2);
       expect(await materials.listSubtitleTracks(materialId), hasLength(2));
-      expect(await materials.listStandaloneSubtitleFiles(), hasLength(2));
+      expect(await SqliteStandaloneSubtitleFileStore(scope, database).listStandaloneSubtitleFiles(), hasLength(2));
       final rescan = await reconciler().reconcile();
       // Reconcile should be idempotent even for content-detected SRT files.
       expect(rescan.importedSubtitles, 0);
@@ -415,7 +416,7 @@ void main() {
         database: database = await storage.open(scope),
       );
       expect(await materials.listSubtitleTracks(materialId), hasLength(2));
-      expect(await materials.listStandaloneSubtitleFiles(), hasLength(2));
+      expect(await SqliteStandaloneSubtitleFileStore(scope, database).listStandaloneSubtitleFiles(), hasLength(2));
     },
   );
 
@@ -427,7 +428,7 @@ void main() {
       gateway.put('Talks/Week 2/orphan.srt', malformed);
 
       final result = await reconciler().reconcile();
-      final files = await materials.listStandaloneSubtitleFiles();
+      final files = await SqliteStandaloneSubtitleFileStore(scope, database).listStandaloneSubtitleFiles();
 
       expect(result.importedAudio, 1);
       expect(files, hasLength(1));
@@ -444,7 +445,7 @@ void main() {
       );
 
       await reconciler().reconcile();
-      expect(await materials.listStandaloneSubtitleFiles(), hasLength(1));
+      expect(await SqliteStandaloneSubtitleFileStore(scope, database).listStandaloneSubtitleFiles(), hasLength(1));
       expect(
         await database
             .customSelect(

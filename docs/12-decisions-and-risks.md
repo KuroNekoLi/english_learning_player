@@ -373,3 +373,20 @@ WP-32 與 WP-30/31 主線整合：schema v23，依實際表/欄位存在性補�
 WP-32.3.1（使用者核准，取代 WP-32.3 遠端 immutable policy）：current 固定路徑，Owner 覆寫/刪除，Reader 唯讀。本機歷史保留，v24 觀察表支援刪除偵測；Storage/Firestore 無跨服務交易，驗 hash + conditional commit + retry，仍可能因競爭或永久中斷需要權威來源重發。舊遠端 hash path 不 fallback，舊 App 需升級。詳見 [交棒](agent/wp-32.3.1-mutable-learning-sync-handoff.md)。
 
 WP-32.8.1 v1.1：生成 chunk 軟性預算，不因符合 Schema 的長句而拒絕整份 SRT；保留真正 schema/resource 安全限制。不確定長句避免整段文法解析。35 組 parity、503 regression PASS；詳見 WP-32.8.1 handoff。
+
+### ADR-033：Clean Architecture V2 全堆疊重構（refactor/clean-architecture-v2）
+狀態：ACCEPTED（已於分支 `refactor/clean-architecture-v2` 實作並驗證，待人工審查後合併/部署）
+背景/限制：歷經 WP-16～WP-38 快速迭代後，出現 5 組循環依賴 SCC、82 處分層候選、`core/` 反向依賴 `features/`、V1/V2/V3 同步並存、`firebase-functions/` 根目錄混雜測試與 608 行 `index.cjs`，以及 `PlayerViewModel`／`SqliteMaterialRepository`／`FolderImportReconciler`／`LearningNotesPage`／`PlayerPage` 等大型類別。
+已核准決策（7 項）：
+1. 全堆疊範圍：涵蓋 Flutter 客戶端 `lib/`、Node 22 `firebase-functions/` 與 `test/`。
+2. Sync V3 單軌收斂：移除 10 支未上線 V1/V2 客戶端檔案與 7 支 V1/V2 Cloud Functions 執行檔；保留 SQLite v36、作用中 `contentVNext`（`ELP_CONTENT_VNEXT_ENABLED`）與 V3 觸發器（`journalWordBankChange`、`journalWordContextChange`）。
+3. Feature-First Clean MVVM（零 codegen）：維持 `--no-pub` 建置，不引入 `freezed`／`build_runner`／`riverpod_generator`。
+4. 雙工作區並存並分層：`listening_edition` 拆為 `{domain, data, providers, presentation/{today,reader,practice,catalog,widgets}}`，保留 `ReaderPage` 與 `PlayerPage` 各自體驗與既有 `SharedPreferences` keys 相容。
+5. Cloud Functions 零編譯分層：`firebase-functions/src/{auth,sync_v3,progress,newsroom,growth,media,explorer,content,shared}/`，測試移至 `test/firebase/`，一次性遷移腳本移至 `tool/migrations/sync_v3/`，`index.cjs` 精簡為 `<= 150` 行宣告式註冊表，零跨根路徑 `require`。
+6. SOLID 拆分與雙層品質閘門：`SCC = 0`，拆分巨型類別與 View；保留 Phase 7 SHA-256 鎖定腳本與歷史 `baseline.json` 不變，新增非侵入式 `tool/architecture_strict_audit.py` 與 `docs/agent/architecture-health/baseline-v2.json`。
+7. 安全節奏：獨立分支執行 6 Wave，未執行 `git push`、`firebase deploy` 或變更正式雲端資源。
+已知既有差異與待人工驗證項目：
+- Windows 環境下既有 macOS 基準 Golden 像素差異：`test/features/sync/sync_diagnostics_panel_test.dart`（3 項）、`test/features/learning_content/learning_notes_page_test.dart`（4 項）；未盲目覆寫 Golden 基準。
+- `test/features/library/adaptive_app_shell_test.dart` 在 `main` 分支即因 Phase 2 調整 `MyWorkspace` 移除「單字庫」項目而過時，本次維持原狀並誠實揭露。
+- Firebase Emulator 測試、macOS/iOS/Android 實機 QA 與正式雲端部署留待授權與環境備妥後執行。
+決策者及日期：使用者批准／2026-12-27。

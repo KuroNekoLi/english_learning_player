@@ -1,6 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
-import '../material_repository.dart';
+import '../domain/material_repository.dart';
 
 Future<LearningMaterial?> pickLibraryMaterial(
   BuildContext context, {

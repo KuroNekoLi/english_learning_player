@@ -2,7 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../library/library_view_model.dart';
 import '../progress/progress_dependencies.dart';
-import '../library/material_repository.dart';
+import '../library/domain/material_repository.dart';
 
 final recentPlaybackProvider = FutureProvider.autoDispose<RecentPlayback?>((
   ref,

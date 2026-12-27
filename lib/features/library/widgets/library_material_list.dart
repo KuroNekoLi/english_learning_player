@@ -4,11 +4,12 @@ import '../../player/services/playback_prewarm_coordinator.dart';
 
 import 'package:material_ui/material_ui.dart';
 
+import '../../../core/audio/playback_duration_format.dart';
 import '../../../core/design_system/editorial_components.dart';
 import '../../../core/design_system/editorial_tokens.dart';
 import '../../../core/sync/sync_contracts.dart';
-import '../library_folder_repository.dart';
-import '../material_repository.dart';
+import '../domain/library_folder_repository.dart';
+import '../domain/material_repository.dart';
 import '../services/media_selection_import_service.dart';
 import 'audio_transfer_tile.dart';
 import 'importing_audio_tile.dart';
@@ -600,18 +601,7 @@ String _formatBytes(int bytes) {
   return '${(bytes / 1024).toStringAsFixed(0)} KB';
 }
 
-String _formatDuration(int durationMs) {
-  final seconds = durationMs ~/ 1000;
-  final hours = seconds ~/ 3600;
-  final minutes = (seconds % 3600) ~/ 60;
-  final remainder = seconds % 60;
-  if (hours > 0) {
-    return '$hours:${minutes.toString().padLeft(2, '0')}:'
-        '${remainder.toString().padLeft(2, '0')}';
-  }
-  return '${minutes.toString().padLeft(2, '0')}:'
-      '${remainder.toString().padLeft(2, '0')}';
-}
+String _formatDuration(int durationMs) => formatPlaybackDuration(durationMs);
 
 String _audioStatus(CloudDownloadProgress progress) {
   final fraction = progress.fraction;

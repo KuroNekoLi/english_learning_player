@@ -1,5 +1,5 @@
 import 'package:english_learning_player/core/sync/progress_policy.dart';
-import 'package:english_learning_player/features/progress/data/progress_repository.dart';
+import 'package:english_learning_player/features/progress/domain/progress_repository.dart';
 import 'package:english_learning_player/features/progress/domain/progress_models.dart';
 
 final class FakeProgressRepository implements ProgressRepository {

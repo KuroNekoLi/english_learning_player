@@ -5,11 +5,11 @@ import 'domain/learning_document.dart';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../core/db/account_database_providers.dart';
+import '../../core/account/account_scope_providers.dart';
 import '../subtitles/domain/subtitle_models.dart';
 import 'domain/learning_playback_index.dart';
 import 'learning_content_dependencies.dart';
-import 'learning_content_repository.dart';
+import 'domain/learning_content_repository.dart';
 
 typedef LearningPlaybackRequest = ({
   String ownerId,

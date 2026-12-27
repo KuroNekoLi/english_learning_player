@@ -2,6 +2,7 @@ import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
 
+import '../../../core/firebase/verified_stream_reader.dart';
 import '../../../core/sync/sync_contracts.dart';
 import '../../learning_content/data/sqlite_learning_content_repository.dart';
 import '../../learning_content/domain/learning_document.dart';
@@ -436,24 +437,21 @@ final class FirebaseLearningSync {
       sha256: digest,
       scope: 'platform',
     );
-    if (bytes.length != size || sha256.convert(bytes).toString() != digest) {
-      _conflict();
-    }
-    return bytes;
+    return verifyBytesDigest(
+      bytes,
+      expectedSha256: digest,
+      expectedByteLength: size,
+      onInvalid: _conflict,
+    );
   }
 
-  Future<Uint8List> _verifiedRead(String path, String digest, int size) async {
-    final buffer = BytesBuilder(copy: false);
-    await for (final chunk in objects.readObject(uid, path)) {
-      if (buffer.length + chunk.length > size) _conflict();
-      buffer.add(chunk);
-    }
-    final bytes = buffer.takeBytes();
-    if (bytes.length != size || sha256.convert(bytes).toString() != digest) {
-      _conflict();
-    }
-    return bytes;
-  }
+  Future<Uint8List> _verifiedRead(String path, String digest, int size) =>
+      readVerifiedStream(
+        objects.readObject(uid, path),
+        expectedSha256: digest,
+        expectedByteLength: size,
+        onInvalid: _conflict,
+      );
 
   bool _same(Map<String, Object> a, Map<String, Object> b) =>
       a.length == b.length && a.entries.every((e) => b[e.key] == e.value);

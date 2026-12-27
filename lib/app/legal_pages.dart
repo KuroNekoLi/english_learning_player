@@ -1,6 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
-import '../features/listening_edition/edition_widgets.dart';
+import '../features/listening_edition/presentation/widgets/edition_widgets.dart';
 
 /// Editorial-styled privacy policy page accessible at `/privacy` and from `我的`.
 class PrivacyPolicyPage extends StatelessWidget {

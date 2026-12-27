@@ -6,7 +6,7 @@ import 'package:drift/wasm.dart';
 import 'package:web/web.dart' as web;
 
 import 'account_database_opener.dart';
-import 'account_scope.dart';
+import '../account/account_scope.dart';
 import 'local_database.dart';
 import 'web_storage_policy.dart';
 

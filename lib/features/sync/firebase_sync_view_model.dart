@@ -3,7 +3,7 @@ import 'dart:math';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/analytics/analytics_service.dart';
-import '../../core/db/account_database_providers.dart';
+import '../../core/account/account_scope_providers.dart';
 import '../../core/firebase/firebase_sync_log.dart';
 import '../../core/firebase/firebase_read_budget.dart';
 import '../../core/sync/sync_contracts.dart';
@@ -16,6 +16,8 @@ import '../player/recent_playback_provider.dart';
 import 'firebase_sync_dependencies.dart';
 import 'data/sync_diagnostics.dart';
 import 'services/cloud_sync_coordinator.dart';
+import 'services/sync_download_coordinator.dart';
+import 'services/sync_status_formatter.dart';
 import 'sync_preference.dart';
 
 final firebaseSyncViewModelProvider =
@@ -131,13 +133,13 @@ final class FirebaseSyncViewModel extends Notifier<FirebaseSyncViewState> {
   int _automaticRetryCount = 0;
   final Random _retryJitter = Random.secure();
   Object? _activePass;
-  final Set<String> _activeDownloads = {};
+  final _downloads = SyncDownloadCoordinator();
 
   bool get canResetLocalData =>
       !state.busy &&
       !state.isDownloading &&
       _activePass == null &&
-      _activeDownloads.isEmpty;
+      !_downloads.hasActiveDownloads;
 
   void notifyNetworkAvailable() {
     _retryAfter = null;
@@ -241,27 +243,8 @@ final class FirebaseSyncViewModel extends Notifier<FirebaseSyncViewState> {
       // Quiet background polls need not block the account screen. The actual
       // stage is still visible in the diagnostics panel while the pass runs.
       _phase(owner, pass, SyncPhase.wordBank);
-      final refreshWordBank =
-          refreshCatalog &&
-          current.wordBank != null &&
-          await current.requiresWordBankFullRefresh();
-      final wordBankHighWater = refreshWordBank
-          ? await current.captureWordBankHighWater()
-          : null;
-      final wordBankIssue = await _syncWordBank(
-        current,
-        refresh: refreshWordBank,
-      );
+      final wordBankIssue = await _syncWordBank(current, refresh: false);
       if (!await _canPresent(current) || !_currentPass(owner, pass)) return;
-      if (refreshWordBank && wordBankIssue == null) {
-        await current.markWordBankFullRefreshSuccessful(
-          highWater: wordBankHighWater!,
-        );
-      } else if (refreshWordBank) {
-        await current.markWordBankFullRefreshFailed(
-          highWater: wordBankHighWater!,
-        );
-      }
       if (wordBankIssue != null && !state.busy) {
         state = state.copyWith(
           status: wordBankIssue,
@@ -633,26 +616,8 @@ final class FirebaseSyncViewModel extends Notifier<FirebaseSyncViewState> {
           await _observeQueue(current, owner, pass);
           if (!await _canPresent(current) || !_currentPass(owner, pass)) return;
           _phase(owner, pass, SyncPhase.wordBank);
-          final refreshWordBank =
-              current.wordBank != null &&
-              await current.requiresWordBankFullRefresh();
-          final wordBankHighWater = refreshWordBank
-              ? await current.captureWordBankHighWater()
-              : null;
-          final wordBankIssue = await _syncWordBank(
-            current,
-            refresh: refreshWordBank,
-          );
+          final wordBankIssue = await _syncWordBank(current, refresh: false);
           if (!await _canPresent(current) || !_currentPass(owner, pass)) return;
-          if (wordBankIssue == null && refreshWordBank) {
-            await current.markWordBankFullRefreshSuccessful(
-              highWater: wordBankHighWater!,
-            );
-          } else if (refreshWordBank) {
-            await current.markWordBankFullRefreshFailed(
-              highWater: wordBankHighWater!,
-            );
-          }
           // Pull the current catalog before processing due local publications.
           // Idle manual sync keeps the existing single refresh path.
           if (await current.hasDueMedia(DateTime.now()) ||
@@ -798,14 +763,8 @@ final class FirebaseSyncViewModel extends Notifier<FirebaseSyncViewState> {
     ref.invalidate(recentPlaybackProvider);
   }
 
-  String _message(SyncRunResult result, SyncPhase phase) => switch (result) {
-    SyncRunResult.uploaded => '${phase.label}：已完成一批操作。',
-    SyncRunResult.idle => '${phase.label}：本輪沒有可立即送出的操作。',
-    SyncRunResult.retryScheduled => '${phase.label}暫時失敗，操作已留在佇列。',
-    SyncRunResult.needsAttention => '${phase.label}有操作需要檢查。',
-    SyncRunResult.waitingForAuthentication => '請重新登入以繼續同步。',
-    SyncRunResult.waitingForConsent => '請先允許同步。',
-  };
+  String _message(SyncRunResult result, SyncPhase phase) =>
+      formatSyncRunMessage(result, phase);
 
   Future<void> downloadOffline(String materialId) async {
     if (ref.read(localResetGateProvider)) return;
@@ -823,28 +782,18 @@ final class FirebaseSyncViewModel extends Notifier<FirebaseSyncViewState> {
           runtime.uid != scope.cloudUid) {
         return;
       }
-      if (!await _canPresent(runtime) || !sameAccount()) {
-        throw const SyncFailure(
-          SyncFailureKind.permissionDenied,
-          'consent_required',
-        );
-      }
-      final metadata = await runtime.repository.readCloudMaterial(materialId);
-      if (!sameAccount()) return;
-      if (metadata == null) {
-        throw const SyncFailure(
-          SyncFailureKind.invalidData,
-          'missing_catalog_item',
-        );
-      }
-      if (!await _canPresent(runtime)) {
-        throw const SyncFailure(
-          SyncFailureKind.permissionDenied,
-          'consent_required',
-        );
-      }
-      if (!sameAccount()) return;
-      await _downloadOne(runtime, metadata, requestedNow: true);
+      await _downloads.downloadRequested(
+        runtime: runtime,
+        materialId: materialId,
+        sameAccount: sameAccount,
+        canPresent: _canPresent,
+        canUpdateProgress: _canUpdateDownloadProgress,
+        onPublishProgress: (progress) =>
+            _publishDownloadProgress(runtime.scopeId, progress),
+        onRemoveProgress: (id) => _removeDownloadProgress(runtime.scopeId, id),
+        onRefreshLibrary: _refreshLibrary,
+        onInvalidateLibrary: () => ref.invalidate(libraryViewModelProvider),
+      );
     } finally {
       keepAlive.close();
     }
@@ -854,115 +803,21 @@ final class FirebaseSyncViewModel extends Notifier<FirebaseSyncViewState> {
     FirebaseSyncRuntime runtime,
     CloudMaterialMetadata metadata, {
     bool requestedNow = false,
-  }) async {
-    if (await runtime.isMaterialDeleted(metadata.materialId) ||
-        !await _canPresent(runtime)) {
-      return;
-    }
-    final scopeId = runtime.scopeId;
-    final key = _downloadKey(scopeId, metadata.materialId);
-    if (!_activeDownloads.add(key)) return;
-    var phase = CloudDownloadPhase.queued;
-    var bytesDownloaded = 0;
-    _publishDownloadProgress(
-      scopeId,
-      CloudDownloadProgress(
-        materialId: metadata.materialId,
-        title: metadata.title,
-        phase: phase,
-        bytesDownloaded: 0,
-        totalBytes: metadata.byteLength,
-      ),
-    );
-    try {
-      if (requestedNow) {
-        await runtime.repository.requestOfflineDownload(metadata);
-      }
-      await runtime.download(
-        metadata,
-        onProgress: (received, total) {
-          phase = CloudDownloadPhase.audio;
-          bytesDownloaded = received;
-          _publishDownloadProgress(
-            scopeId,
-            CloudDownloadProgress(
-              materialId: metadata.materialId,
-              title: metadata.title,
-              phase: phase,
-              bytesDownloaded: received,
-              totalBytes: total,
-            ),
-          );
-        },
-        onAudioCached: () {
-          if (ref.mounted &&
-              ref.read(accountScopeProvider).ownerId == scopeId) {
-            _refreshLibrary();
-          }
-        },
-        onPhaseChanged: (nextPhase) {
-          phase = nextPhase;
-          _publishDownloadProgress(
-            scopeId,
-            CloudDownloadProgress(
-              materialId: metadata.materialId,
-              title: metadata.title,
-              phase: phase,
-              bytesDownloaded: bytesDownloaded,
-              totalBytes: metadata.byteLength,
-              audioCached: phase == CloudDownloadPhase.subtitles,
-            ),
-          );
-        },
-      );
-      if (!await _canPresent(runtime)) {
-        _removeDownloadProgress(scopeId, metadata.materialId);
-        return;
-      }
-      ref.invalidate(libraryViewModelProvider);
-      _removeDownloadProgress(scopeId, metadata.materialId);
-    } catch (error) {
-      if (!ref.mounted || ref.read(accountScopeProvider).ownerId != scopeId) {
-        return;
-      }
-      if (error is SyncFailure && error.code == 'consent_required') {
-        _removeDownloadProgress(scopeId, metadata.materialId);
-        return;
-      }
-      var cached = false;
-      try {
-        final asset = await runtime.repository.audioAssetForMaterial(
-          metadata.materialId,
-        );
-        cached =
-            asset != null &&
-            asset.relativePath.isNotEmpty &&
-            asset.sha256 == metadata.sha256;
-      } catch (_) {
-        // Keep the visible failure state if the local cache query also fails.
-      }
-      if (cached) ref.invalidate(libraryViewModelProvider);
-      _publishDownloadProgress(
-        scopeId,
-        CloudDownloadProgress(
-          materialId: metadata.materialId,
-          title: metadata.title,
-          phase: CloudDownloadPhase.failed,
-          bytesDownloaded: bytesDownloaded,
-          totalBytes: metadata.byteLength,
-          audioCached: cached || phase == CloudDownloadPhase.subtitles,
-        ),
-      );
-    } finally {
-      try {
-        if (ref.mounted && ref.read(accountScopeProvider).ownerId == scopeId) {
-          await runtime.repository.finishOfflineDownload(metadata);
-        }
-      } finally {
-        _activeDownloads.remove(key);
-      }
-    }
-  }
+  }) => _downloads.downloadOne(
+    runtime: runtime,
+    metadata: metadata,
+    requestedNow: requestedNow,
+    sameAccount: () =>
+        ref.mounted &&
+        ref.read(accountScopeProvider).ownerId == runtime.scopeId,
+    canPresent: _canPresent,
+    canUpdateProgress: _canUpdateDownloadProgress,
+    onPublishProgress: (progress) =>
+        _publishDownloadProgress(runtime.scopeId, progress),
+    onRemoveProgress: (id) => _removeDownloadProgress(runtime.scopeId, id),
+    onRefreshLibrary: _refreshLibrary,
+    onInvalidateLibrary: () => ref.invalidate(libraryViewModelProvider),
+  );
 
   void _publishDownloadProgress(String uid, CloudDownloadProgress progress) {
     if (!_canUpdateDownloadProgress(uid)) return;
@@ -993,8 +848,6 @@ final class FirebaseSyncViewModel extends Notifier<FirebaseSyncViewState> {
         SyncPreference.enabled;
   }
 
-  String _downloadKey(String uid, String materialId) => '$uid::$materialId';
-
   Future<void> resolve(ProgressCandidate candidate, bool useCandidate) =>
       _run(() async {
         final runtime = await _runtime();
@@ -1016,23 +869,7 @@ final class FirebaseSyncViewModel extends Notifier<FirebaseSyncViewState> {
     return runtime;
   }
 
-  String _failureMessage(SyncFailure error) => switch (error.code) {
-    'sync_v3_sequence_gap' => '雲端同步版本落差或索引尚未就緒，請稍後重試。',
-    'sync_v3_not_active' || 'sync_v3_domain_not_ready' => '雲端同步索引正在初始化中，請稍後再試。',
-    'personal_sync_not_initialized' ||
-    'personal_sync_bootstrap_failed' => '個人同步索引尚未建立完成，已先保留共用教材存取。',
-    'platform_catalog_not_ready' => '平台共用教材索引暫時尚未就緒，請稍後重試。',
-    'invalid_sync_v3_record' => '雲端同步索引格式驗證未通過，請確認應用程式已更新至最新版本。',
-    _ => switch (error.kind) {
-      SyncFailureKind.unauthenticated =>
-        error.code == 'sign_in_account_link_required'
-            ? '這個帳號已有其他登入方式，請使用原本的登入方式。'
-            : '登入失敗或已過期，請重新登入。',
-      SyncFailureKind.permissionDenied => '沒有這項同步權限。',
-      SyncFailureKind.transient => 'Firebase 暫時無法連線，請稍後重試。',
-      SyncFailureKind.invalidData => '同步資料未通過驗證。',
-    },
-  };
+  String _failureMessage(SyncFailure error) => formatSyncFailureMessage(error);
 
   Future<void> _run(
     Future<void> Function() action, {

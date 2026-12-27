@@ -1,6 +1,6 @@
 import 'package:drift/drift.dart' show Variable;
 import 'package:drift/native.dart';
-import 'package:english_learning_player/core/db/account_scope.dart';
+import 'package:english_learning_player/core/account/account_scope.dart';
 import 'package:english_learning_player/core/db/local_database.dart';
 import 'package:english_learning_player/core/sync/sync_contracts.dart';
 import 'package:english_learning_player/features/sync/data/sqlite_sync_v3_store.dart';

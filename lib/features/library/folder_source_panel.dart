@@ -2,7 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../core/platform/folder_access_gateway.dart';
+import '../../core/files/folder_grant.dart';
 import 'domain/folder_import_choice.dart';
 import 'folder_source_view_model.dart';
 

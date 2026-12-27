@@ -9,7 +9,7 @@ const {
   MAX_FIRESTORE_DOCUMENT_BYTES,
   firestoreDocumentSizeBytes,
   validateAccountCatalogSnapshot,
-} = require('../../firebase-functions/account-snapshot.cjs');
+} = require('../../firebase-functions/src/sync_v3/schemas/account-snapshot.cjs');
 
 const OWNER = 'synthetic-owner';
 const SNAPSHOT_PATH = ['users', OWNER, 'snapshots', 'catalog'];

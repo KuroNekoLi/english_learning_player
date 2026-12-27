@@ -1,6 +1,6 @@
 import 'package:shared_preferences/shared_preferences.dart';
 
-import 'playback_log_store.dart';
+import 'playback_log_store_contract.dart';
 
 PlaybackLogStore createStore() => _WebStore();
 

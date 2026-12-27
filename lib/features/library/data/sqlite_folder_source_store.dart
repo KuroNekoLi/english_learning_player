@@ -1,8 +1,8 @@
 import 'package:drift/drift.dart';
 
-import '../../../core/db/account_scope.dart';
+import '../../../core/account/account_scope.dart';
 import '../../../core/db/local_database.dart';
-import '../material_repository.dart';
+import '../domain/material_repository.dart';
 
 final class SqliteFolderSourceStore implements FolderReconciliationRepository {
   const SqliteFolderSourceStore(this._scope, this._database);

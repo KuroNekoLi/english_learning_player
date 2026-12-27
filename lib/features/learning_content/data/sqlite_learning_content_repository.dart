@@ -2,17 +2,16 @@ import 'dart:convert';
 
 import 'package:drift/drift.dart';
 
-import '../../../core/db/account_scope.dart';
+import '../../../core/account/account_scope.dart';
 import '../../../core/db/local_database.dart';
 import '../../../core/sync/learning_outbox_entry.dart';
 import '../../../core/sync/sync_contracts.dart';
-import '../../library/data/sqlite_subtitle_track_store.dart';
 import '../../subtitles/domain/subtitle_models.dart';
-import '../../subtitles/domain/subtitle_timeline.dart';
 import '../domain/learning_document.dart';
 import '../domain/learning_document_codec.dart';
 import '../domain/learning_source.dart';
-import '../learning_content_repository.dart';
+import '../domain/learning_content_repository.dart';
+import 'learning_revision_validator_store.dart';
 
 final class SqliteLearningContentRepository
     implements LearningContentRepository, LearningChangeFeed {
@@ -30,6 +29,8 @@ final class SqliteLearningContentRepository
   final bool Function() _isCurrent;
   final int Function() _nowMs;
   final _validator = const LearningContentValidator();
+  LearningRevisionValidatorStore get _validatorStore =>
+      LearningRevisionValidatorStore(_scope, _db, validator: _validator);
   @override
   Stream<void> get changes => _db
       .tableUpdates(
@@ -74,33 +75,7 @@ final class SqliteLearningContentRepository
   Future<
     ({LearningSource source, SubtitleTrack english, SubtitleTrack? chinese})?
   >
-  _binding(String materialId) async {
-    final tracks = await SqliteSubtitleTrackStore(
-      _scope,
-      _db,
-    ).listSubtitleTracks(materialId);
-    SubtitleTrack? english, chinese;
-    for (final track in tracks.where((t) => t.isSelected)) {
-      final lang = track.languageTag.toLowerCase().split('-').first;
-      if (lang == 'en') {
-        if (english != null) {
-          throw const FormatException('ambiguousEnglishTrack');
-        }
-        english = track;
-      } else if (lang == 'zh') {
-        if (chinese != null) {
-          throw const FormatException('ambiguousChineseTrack');
-        }
-        chinese = track;
-      }
-    }
-    if (english == null) return null;
-    return (
-      source: LearningSource.fromTracks(english, chinese: chinese),
-      english: english,
-      chinese: chinese,
-    );
-  }
+  _binding(String materialId) => _validatorStore.binding(materialId);
 
   static const _revisionColumns = '''
     d.owner_id, d.material_id, d.document_id, d.generation_key, d.imported_at_ms,
@@ -551,62 +526,8 @@ final class SqliteLearningContentRepository
     return _revision((await _row(materialId))!);
   }, write: true);
 
-  Future<LearningContentSnapshot> _snapshot(QueryRow row) async {
-    final revision = _revision(row);
-    final bytes = utf8.encode(row.read<String>('payload_json'));
-    late final LearningJson payload;
-    try {
-      payload = _validator.decode(bytes);
-      if (canonicalLearningDocumentId(payload) != revision.documentId) {
-        throw const LearningValidationException(
-          'payloadHashMismatch',
-          'document',
-        );
-      }
-    } on LearningValidationException {
-      return LearningContentSnapshot(
-        revision: revision,
-        availability: LearningAvailability.invalid,
-      );
-    }
-    LearningContentSnapshot unavailable(LearningAvailability state) =>
-        LearningContentSnapshot(
-          revision: revision,
-          availability: state,
-          payload: payload,
-        );
-    try {
-      final binding = await _binding(revision.materialId);
-      if (binding == null) {
-        return unavailable(LearningAvailability.missingSubtitle);
-      }
-      final freshness = _validator.freshness(payload, binding.source);
-      if (freshness != LearningFreshness.current) {
-        return unavailable(LearningAvailability.values.byName(freshness.name));
-      }
-      final validated = _validator.validate(bytes, binding.source);
-      if (validated.generationKey != revision.generationKey) {
-        return LearningContentSnapshot(
-          revision: revision,
-          availability: LearningAvailability.invalid,
-        );
-      }
-      return LearningContentSnapshot(
-        revision: revision,
-        availability: LearningAvailability.current,
-        payload: validated.json,
-        validated: validated,
-        englishOffsetMs: binding.english.offsetMs,
-        englishTrackId: binding.english.id,
-        englishTrackRevision: binding.english.revision,
-        timeline: SubtitleTimeline(binding.english, binding.chinese),
-      );
-    } on FormatException {
-      return unavailable(LearningAvailability.invalid);
-    } on LearningValidationException {
-      return unavailable(LearningAvailability.invalid);
-    }
-  }
+  Future<LearningContentSnapshot> _snapshot(QueryRow row) =>
+      _validatorStore.snapshot(row);
 
   @override
   Future<LearningContentSnapshot?> current(String materialId) =>

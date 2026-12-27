@@ -1,8 +1,9 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/db/account_database_providers.dart';
+import '../../core/account/account_scope_providers.dart';
 import 'data/sqlite_learning_content_repository.dart';
-import 'learning_content_repository.dart';
+import 'domain/learning_content_repository.dart';
 
 final learningContentRepositoryProvider =
     FutureProvider.autoDispose<LearningContentRepository>((ref) async {

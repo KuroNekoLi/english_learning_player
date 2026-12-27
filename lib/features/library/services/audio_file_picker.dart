@@ -3,7 +3,7 @@ import 'dart:convert';
 import 'package:crypto/crypto.dart';
 import 'package:file_selector/file_selector.dart';
 
-import '../domain/audio_import_source.dart';
+import '../../../core/files/audio_import_source.dart';
 
 abstract interface class AudioFilePicker {
   Future<List<AudioImportSource>> pickMediaFiles();

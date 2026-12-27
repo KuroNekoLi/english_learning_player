@@ -1,15 +1,14 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../../../core/db/account_database_providers.dart';
-import '../../../core/db/account_scope.dart';
+import '../../../core/account/account_scope_providers.dart';
 import '../../../core/design_system/editorial_components.dart';
 import '../../../core/design_system/editorial_tokens.dart';
 import '../../sync/firebase_sync_view_model.dart';
 import '../cloud_material_retrieval_view_model.dart';
 import '../domain/cloud_material_criteria.dart';
 import '../library_view_model.dart';
-import '../material_repository.dart';
+import '../domain/material_repository.dart';
 import 'cloud_material_results_page.dart';
 import 'cloud_material_retrieval_components.dart';
 

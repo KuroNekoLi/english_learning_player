@@ -6,11 +6,11 @@ const {getFirestore}=require('firebase-admin/firestore');
 const {getStorage}=require('firebase-admin/storage');
 const {initializeTestEnvironment,assertFails}=require('@firebase/rules-unit-testing');
 const {ref:storageRef,getBytes,uploadBytes}=require('firebase/storage');
-const {createContentStorage}=require('../../firebase-functions/content-storage.cjs');
-const {installFence}=require('../../firebase-functions/content-publication-fence.cjs');
-const {publishFencedCandidate}=require('../../firebase-functions/content-vnext.cjs');
-const {searchVocabulary}=require('../../firebase-functions/vocabulary-query.cjs');
-const {resolveVocabularySegment}=require('../../firebase-functions/vocabulary-segment.cjs');
+const {createContentStorage}=require('../../firebase-functions/src/content/content-storage.cjs');
+const {installFence}=require('../../firebase-functions/src/content/content-publication-fence.cjs');
+const {publishFencedCandidate}=require('../../firebase-functions/src/content/content-vnext.cjs');
+const {searchVocabulary}=require('../../firebase-functions/src/content/vocabulary-query.cjs');
+const {resolveVocabularySegment}=require('../../firebase-functions/src/content/vocabulary-segment.cjs');
 const projectId='demo-elp-content-vnext',bucketName=projectId+'.appspot.com';
 for(const k of ['FIRESTORE_EMULATOR_HOST','FIREBASE_STORAGE_EMULATOR_HOST']){
  if(!/^127\.0\.0\.1:\d+$/.test(process.env[k]||'')||process.env.GCLOUD_PROJECT!==projectId)throw Error('DEMO_EMULATOR_REQUIRED');

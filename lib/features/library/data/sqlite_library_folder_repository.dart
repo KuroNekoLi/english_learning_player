@@ -3,11 +3,11 @@ import 'dart:convert';
 import 'package:drift/drift.dart';
 import 'package:uuid/uuid.dart';
 
-import '../../../core/db/account_scope.dart';
+import '../../../core/account/account_scope.dart';
 import '../../../core/db/local_database.dart';
 import '../domain/library_change.dart';
 import '../domain/library_structure.dart';
-import '../library_folder_repository.dart';
+import '../domain/library_folder_repository.dart';
 import 'sqlite_library_changes.dart';
 
 final class SqliteLibraryFolderRepository implements LibraryFolderRepository {

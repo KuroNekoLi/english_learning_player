@@ -1,9 +1,9 @@
 import 'package:uuid/uuid.dart';
 
 import '../../dictionary/domain/saved_dictionary_word.dart';
-import '../../listening_edition/edition_view_model.dart';
-import '../../listening_edition/news/news_catalog.dart';
-import '../../listening_edition/news/vocabulary.dart';
+import '../../listening_edition/providers/edition_view_model.dart';
+import '../../listening_edition/domain/news_catalog.dart';
+import '../../listening_edition/domain/vocabulary.dart';
 import '../domain/fsrs_scheduler.dart';
 import '../domain/review_models.dart';
 import '../data/review_repository.dart';

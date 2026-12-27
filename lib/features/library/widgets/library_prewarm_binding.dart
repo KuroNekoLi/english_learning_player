@@ -4,7 +4,7 @@ import '../../player/playback_prewarm_provider.dart';
 import '../../player/player_view_model.dart';
 import '../../player/recent_playback_provider.dart';
 import '../../player/services/playback_prewarm_coordinator.dart';
-import '../material_repository.dart';
+import '../domain/material_repository.dart';
 
 /// Page-owned dependencies; the reusable material list does not require a
 /// Riverpod container when speculative playback is unavailable.

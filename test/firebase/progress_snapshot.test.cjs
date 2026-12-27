@@ -5,7 +5,7 @@ const { test } = require('node:test');
 const {
   applyProgressSnapshot,
   createProgressSnapshotProjector,
-} = require('../../firebase-functions/progress-snapshot.cjs');
+} = require('../../firebase-functions/src/sync_v3/schemas/progress-snapshot.cjs');
 
 const FieldValue = { serverTimestamp: () => 'server-time' };
 const empty = () => ({ schemaVersion: 1, epoch: 1, revision: 0, highWater: 0, entries: [] });

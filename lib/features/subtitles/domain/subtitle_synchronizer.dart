@@ -4,7 +4,7 @@ import 'subtitle_time.dart';
 /// Resolves half-open cue intervals with O(log n + overlapping cues) lookups.
 final class SubtitleSynchronizer {
   SubtitleSynchronizer({required List<SubtitleCue> cues, this.offsetMs = 0})
-    : _cues = List.unmodifiable(_sort(cues)) {
+    : _cues = List.unmodifiable(sortSubtitleCuesByStart(cues)) {
     var maximumEnd = -1;
     for (final cue in _cues) {
       if (cue.endMs > maximumEnd) maximumEnd = cue.endMs;
@@ -51,12 +51,4 @@ final class SubtitleSynchronizer {
     });
     return active.first;
   }
-
-  static List<SubtitleCue> _sort(List<SubtitleCue> cues) =>
-      cues.toList()..sort((a, b) {
-        final byStart = a.startMs.compareTo(b.startMs);
-        if (byStart != 0) return byStart;
-        final byEnd = a.endMs.compareTo(b.endMs);
-        return byEnd != 0 ? byEnd : a.id.compareTo(b.id);
-      });
 }

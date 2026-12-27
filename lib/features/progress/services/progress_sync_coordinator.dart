@@ -1,8 +1,8 @@
-import '../../../core/db/account_scope.dart';
+import '../../../core/account/account_scope.dart';
 import '../../../core/firebase/firebase_sync_log.dart';
 import '../../../core/sync/sync_contracts.dart';
 import '../../../core/sync/progress_policy.dart';
-import '../data/progress_repository.dart';
+import '../domain/progress_repository.dart';
 import '../domain/progress_models.dart';
 
 abstract interface class ProgressSyncTransport {

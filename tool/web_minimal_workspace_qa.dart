@@ -6,8 +6,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:english_learning_player/features/learning/domain/learning_session.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:english_learning_player/core/design_system/editorial_theme.dart';
-import 'package:english_learning_player/core/db/account_scope.dart';
-import 'package:english_learning_player/core/db/account_database_providers.dart';
+import 'package:english_learning_player/core/account/account_scope.dart';
+import 'package:english_learning_player/core/account/account_scope_providers.dart';
 import 'package:english_learning_player/core/audio/audio_engine.dart';
 import 'package:english_learning_player/core/audio/audio_engine_provider.dart';
 import 'package:english_learning_player/core/audio/audio_media_session_provider.dart';
@@ -15,7 +15,7 @@ import 'package:english_learning_player/core/audio/speech_playback.dart';
 import 'package:english_learning_player/features/bookmarks/bookmark_dependencies.dart';
 import 'package:english_learning_player/features/progress/progress_dependencies.dart';
 import 'package:english_learning_player/features/progress/domain/progress_models.dart';
-import 'package:english_learning_player/features/library/material_repository.dart';
+import 'package:english_learning_player/features/library/domain/material_repository.dart';
 import 'package:english_learning_player/features/library/library_dependencies.dart';
 import 'package:english_learning_player/features/subtitles/domain/subtitle_models.dart';
 import 'package:english_learning_player/features/player/player_dependencies.dart';
@@ -32,7 +32,7 @@ import 'package:english_learning_player/features/learning_content/domain/learnin
 import 'package:english_learning_player/features/learning_content/domain/learning_notes.dart';
 import 'package:english_learning_player/features/learning_content/domain/personal_learning.dart';
 import 'package:english_learning_player/features/learning_content/personal_learning_view_model.dart';
-import 'package:english_learning_player/features/learning_content/learning_content_repository.dart';
+import 'package:english_learning_player/features/learning_content/domain/learning_content_repository.dart';
 import 'package:english_learning_player/features/learning_content/learning_playback_dependencies.dart';
 import 'package:english_learning_player/features/learning_content/learning_notes_view_model.dart';
 

@@ -1,7 +1,7 @@
 'use strict';
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
-const {createWriterMaintenance}=require('../../firebase-functions/sync-writer-maintenance.cjs');
+const {createWriterMaintenance}=require('../../firebase-functions/src/shared/writer-maintenance.cjs');
 class HttpsError extends Error {constructor(code,message){super(message);this.code=code;}}
 test('writer maintenance denies callable mutations and skips retention before side effects',async()=>{
   let frozen=false,calls=0;

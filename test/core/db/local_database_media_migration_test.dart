@@ -2,11 +2,12 @@ import 'dart:io';
 
 import 'package:drift/drift.dart' show driftRuntimeOptions;
 import 'package:english_learning_player/core/db/account_database_service.dart';
-import 'package:english_learning_player/core/db/account_scope.dart';
+import 'package:english_learning_player/core/account/account_scope.dart';
 import 'package:english_learning_player/core/files/app_media_store.dart';
 import 'package:english_learning_player/core/sync/sync_contracts.dart';
+import 'package:english_learning_player/features/subtitles/data/sqlite_standalone_subtitle_file_store.dart';
 import 'package:english_learning_player/features/library/data/sqlite_material_repository.dart';
-import 'package:english_learning_player/features/library/domain/audio_import_source.dart';
+import 'package:english_learning_player/core/files/audio_import_source.dart';
 import 'package:english_learning_player/features/library/services/audio_import_service.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -235,7 +236,13 @@ void main() {
       });
 
       expect((await repository.listMaterials()).single.id, material.id);
-      expect(await repository.listStandaloneSubtitleFiles(), isEmpty);
+      expect(
+        await SqliteStandaloneSubtitleFileStore(
+          scope,
+          database,
+        ).listStandaloneSubtitleFiles(),
+        isEmpty,
+      );
       expect(
         await database.customSelect('PRAGMA foreign_key_check').get(),
         isEmpty,
