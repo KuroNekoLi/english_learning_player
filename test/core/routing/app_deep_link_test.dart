@@ -3,18 +3,9 @@ import 'package:flutter_test/flutter_test.dart';
 
 void main() {
   test('parses supported deep link paths and sanitizes ref', () {
-    expect(
-      AppDeepLink.parseRouteName('/').kind,
-      AppDeepLinkKind.today,
-    );
-    expect(
-      AppDeepLink.parseRouteName('/today?ref=digest').refSource,
-      'digest',
-    );
-    expect(
-      AppDeepLink.parseRouteName('/review').kind,
-      AppDeepLinkKind.review,
-    );
+    expect(AppDeepLink.parseRouteName('/').kind, AppDeepLinkKind.today);
+    expect(AppDeepLink.parseRouteName('/today?ref=digest').refSource, 'digest');
+    expect(AppDeepLink.parseRouteName('/review').kind, AppDeepLinkKind.review);
     expect(
       AppDeepLink.parseRouteName('/privacy').kind,
       AppDeepLinkKind.privacy,
@@ -33,47 +24,51 @@ void main() {
     expect(challenge.hasMaterialTarget, isTrue);
     expect(
       challenge.canonicalUri().toString(),
-      'https://elp.kuroneki.uk/challenge/orig_abc-123?ref=share_challenge',
+      'https://english-learning-player-auth.web.app/challenge/orig_abc-123?ref=share_challenge',
     );
     expect(
       challenge.shareUri().toString(),
-      'https://elp.kuroneki.uk/s/challenge/orig_abc-123?ref=share_challenge',
+      'https://english-learning-player-auth.web.app/#/challenge/orig_abc-123?ref=share_challenge',
     );
 
     final shared = AppDeepLink.parseRouteName(
       '/s/challenge/orig_abc-123?ref=share_challenge',
     );
     expect(shared, challenge);
+    expect(AppDeepLink.parse(challenge.shareUri()), challenge);
 
     final podcast = AppDeepLink.parseRouteName('/podcast/orig_1');
     expect(podcast.kind, AppDeepLinkKind.podcast);
-    expect(podcast.canonicalUri().toString(), 'https://elp.kuroneki.uk/podcast/orig_1');
+    expect(
+      podcast.canonicalUri().toString(),
+      'https://english-learning-player-auth.web.app/podcast/orig_1',
+    );
 
     final news = AppDeepLink.parseRouteName('/news/bbc_123');
     expect(news.kind, AppDeepLinkKind.news);
     expect(news.materialId, 'bbc_123');
   });
 
-  test('rejects unsafe material ids, unsafe ref values, and unknown routes', () {
-    expect(
-      AppDeepLink.parseRouteName('/podcast/../secret').kind,
-      AppDeepLinkKind.today,
-    );
-    expect(
-      AppDeepLink.parseRouteName('/challenge/bad!id').kind,
-      AppDeepLinkKind.today,
-    );
-    expect(
-      AppDeepLink.parseRouteName('/today?ref=<script>').refSource,
-      isNull,
-    );
-    expect(
-      AppDeepLink.parseRouteName('/unknown/path/extra').kind,
-      AppDeepLinkKind.today,
-    );
-    expect(
-      AppDeepLink.parseRouteName(null).kind,
-      AppDeepLinkKind.today,
-    );
-  });
+  test(
+    'rejects unsafe material ids, unsafe ref values, and unknown routes',
+    () {
+      expect(
+        AppDeepLink.parseRouteName('/podcast/../secret').kind,
+        AppDeepLinkKind.today,
+      );
+      expect(
+        AppDeepLink.parseRouteName('/challenge/bad!id').kind,
+        AppDeepLinkKind.today,
+      );
+      expect(
+        AppDeepLink.parseRouteName('/today?ref=<script>').refSource,
+        isNull,
+      );
+      expect(
+        AppDeepLink.parseRouteName('/unknown/path/extra').kind,
+        AppDeepLinkKind.today,
+      );
+      expect(AppDeepLink.parseRouteName(null).kind, AppDeepLinkKind.today);
+    },
+  );
 }

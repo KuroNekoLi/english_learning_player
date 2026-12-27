@@ -20,7 +20,6 @@ import 'listening_guide.dart';
 import 'listening_picks.dart';
 import 'pick_view.dart';
 import 'commuter_hero_card.dart';
-import 'commuter_onboarding_card.dart';
 import 'guest_sign_in_sheet.dart';
 import 'shared_newsroom_client.dart';
 import 'news_view_model.dart';
@@ -215,13 +214,6 @@ class _FrontState extends ConsumerState<FrontView> with WidgetsBindingObserver {
               pairs.where(a.matchesPair).length == 1,
         )
         .firstOrNull;
-    final dueCount = journal.saved
-        .where(
-          (key) =>
-              RegExp(r'^(story-[-]?\d+-.+|vocab/)').hasMatch(key) &&
-              journal.due(key, DateTime.now()),
-        )
-        .length;
     final teasers = widget.signedIn
         ? const <NewsTeaser>[]
         : ref.watch(publicNewsTeasersProvider);
@@ -235,10 +227,8 @@ class _FrontState extends ConsumerState<FrontView> with WidgetsBindingObserver {
         }
       });
     }
-    void promptSignIn() => showGuestSignInSheet(
-      context,
-      onSignIn: () => widget.select(6),
-    );
+    void promptSignIn() =>
+        showGuestSignInSheet(context, onSignIn: () => widget.select(6));
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -251,16 +241,14 @@ class _FrontState extends ConsumerState<FrontView> with WidgetsBindingObserver {
               : const [],
           change: chooseDay,
         ),
-        CommuterHeroCard(
-          rows: widget.rows,
-          signedIn: widget.signedIn,
-          dueCount: dueCount,
-          onOpenReview: () => widget.select(1),
-          onSignIn: promptSignIn,
-        ),
-        if (widget.signedIn) ?widget.habitBanner,
-        if (widget.signedIn && !journal.onboardingDone)
-          const CommuterOnboardingCard(),
+        if (!issue.archive && lane == ListeningLane.edition)
+          CommuterHeroCard(
+            rows: widget.rows,
+            signedIn: widget.signedIn,
+            onSignIn: promptSignIn,
+          ),
+        if (widget.signedIn && !issue.archive && lane == ListeningLane.edition)
+          ?widget.habitBanner,
         if (lead != null) LaneBar(lane, chooseLane),
         if (bannerMatch != null)
           _RevisitBanner(
@@ -289,7 +277,7 @@ class _FrontState extends ConsumerState<FrontView> with WidgetsBindingObserver {
           if (teasers.isNotEmpty) ...[
             Padding(
               padding: const EdgeInsets.symmetric(vertical: 12),
-              child: Text('今日新聞預告（登入免費聽）', style: context.serif(22)),
+              child: Text('今日新聞預告', style: context.serif(22)),
             ),
             for (final teaser in teasers) ...[
               const Divider(height: 1),
@@ -307,7 +295,7 @@ class _FrontState extends ConsumerState<FrontView> with WidgetsBindingObserver {
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                 ),
-                trailing: const Icon(Icons.lock_outline_rounded, size: 18),
+                trailing: const Icon(Icons.chevron_right_rounded, size: 18),
                 onTap: promptSignIn,
               ),
             ],

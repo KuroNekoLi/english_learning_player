@@ -47,9 +47,10 @@ String buildShareCaption({
   bool isPublicOriginal = false,
 }) {
   final lines = <String>[
-    isPublicOriginal ? '🎧 30 秒通勤盲聽挑戰：$title' : '📰 今天通勤 5 分鐘精聽：$title',
-    for (final item in highlights.take(3))
-      if (item.trim().isNotEmpty) '• ${item.trim()}',
+    isPublicOriginal ? '聽一句英文，猜猜他們在說什麼？　$title' : '今天一起聽新聞　$title',
+    for (final item in highlights.take(isPublicOriginal ? 1 : 3))
+      if (item.trim().isNotEmpty)
+        '• ${isPublicOriginal ? item.split(' — ').first : item.trim()}',
     isPublicOriginal ? '免登入點開就能直接聽：$url' : '登入免費聽完整雙語報導：$url',
   ];
   return lines.join('\n');
@@ -106,17 +107,17 @@ class _ShareCardSheetState extends ConsumerState<_ShareCardSheet> {
     await Clipboard.setData(ClipboardData(text: text));
     ref.read(analyticsServiceProvider).record(AnalyticsEvent.shareLinkCopied);
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(message)),
-    );
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(message)));
   }
 
   Future<void> _exportPng() async {
     if (_exporting) return;
     setState(() => _exporting = true);
     try {
-      final boundary = _boundaryKey.currentContext?.findRenderObject()
-          as RenderRepaintBoundary?;
+      final boundary =
+          _boundaryKey.currentContext?.findRenderObject()
+              as RenderRepaintBoundary?;
       if (boundary == null) return;
       final image = await boundary.toImage(pixelRatio: 2.0);
       final data = await image.toByteData(format: ui.ImageByteFormat.png);
@@ -269,11 +270,13 @@ class _EditorialStudyCard extends StatelessWidget {
             const SizedBox(height: 14),
             const Divider(height: 1, color: Color(0xFFD8D2C6)),
             const SizedBox(height: 12),
-            for (final line in highlights)
+            for (final line in highlights.take(isPublicOriginal ? 1 : 3))
               Padding(
                 padding: const EdgeInsets.only(bottom: 6),
                 child: Text(
-                  '• $line',
+                  isPublicOriginal
+                      ? '聽聽看，${line.split(' — ').first} 在這裡是什麼意思？'
+                      : '• $line',
                   style: const TextStyle(
                     fontSize: 14,
                     height: 1.45,
@@ -286,7 +289,7 @@ class _EditorialStudyCard extends StatelessWidget {
           Row(
             children: [
               const Text(
-                AppDeepLink.canonicalHost,
+                'ELP Newsroom',
                 style: TextStyle(
                   fontSize: 12,
                   fontWeight: FontWeight.w600,

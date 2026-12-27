@@ -156,14 +156,12 @@ class Revisit extends ConsumerWidget {
           runSpacing: 12,
           children: [
             Text(
-              lines.isEmpty
-                  ? '把沒聽懂的那一句留下來。'
-                  : '${todo.length} 句待練　·　${lines.length - todo.length} 句已掌握',
+              lines.isEmpty ? '把沒聽懂的那一句留下來。' : '收藏的句子　${lines.length}',
               style: Theme.of(context).textTheme.headlineSmall,
             ),
             if (lines.isNotEmpty)
               ActionButton(
-                todo.isEmpty ? '全部再練一次' : '開始複習',
+                todo.isEmpty ? '全部再練一次' : '逐句回聽',
                 Icons.play_arrow,
                 () => pushNews(context, ref, RecallPage(queue)),
               ),

@@ -197,8 +197,41 @@ class _ReaderState extends ConsumerState<ReaderPage> {
       });
     }
     final compact = MediaQuery.sizeOf(context).width < 690 || context.largeType;
+    Future<void> gap() async {
+      if (whole &&
+          ref.read(playerViewModelProvider).playback?.playing == true) {
+        await player.togglePlayback();
+      }
+      if (!mounted || !context.mounted) return;
+      await pushNews(context, ref, GapPage(a, active));
+      if (mounted && whole && !_owns(ref.read(playerViewModelProvider))) {
+        await _open();
+      }
+    }
+
+    void video() => launchUrl(
+      Uri.https('www.youtube.com', '/watch', {
+        'v': a.video,
+        't': '${a.starts[active] ~/ 1000}s',
+      }),
+    );
+    void share() => showShareCardSheet(
+      context,
+      title: a.story.title,
+      subtitle: [
+        if (a.publisher.isNotEmpty) a.publisher,
+        a.duration,
+      ].join(' · '),
+      highlights: [
+        for (final n in a.notes.take(3))
+          n.meaning.isEmpty ? n.term : '${n.term} — ${n.meaning}',
+      ],
+      shareUrl: buildArticleShareUri(a, challenge: a.feature != null),
+      isPublicOriginal: a.podcast && (a.issue?.analysis?.isSynthetic ?? false),
+    );
     return Scaffold(
       appBar: AppBar(
+        titleSpacing: compact ? 2 : null,
         leading: IconButton(
           tooltip: '返回',
           onPressed: () => Navigator.pop(context),
@@ -206,8 +239,8 @@ class _ReaderState extends ConsumerState<ReaderPage> {
         ),
         title: Text(
           a.story.title,
-          style: context.serif(22),
-          maxLines: 1,
+          style: context.serif(compact ? 17 : 22, height: 1.2),
+          maxLines: compact && !context.largeType ? 2 : 1,
           overflow: TextOverflow.ellipsis,
         ),
         actions: [
@@ -221,54 +254,38 @@ class _ReaderState extends ConsumerState<ReaderPage> {
                 unawaited(_play(i));
               },
             ),
-          TextButton(
-            onPressed: () async {
-              if (whole &&
-                  ref.read(playerViewModelProvider).playback?.playing == true) {
-                await player.togglePlayback();
-              }
-              if (!mounted || !context.mounted) return;
-              await pushNews(context, ref, GapPage(a, active));
-              if (mounted &&
-                  whole &&
-                  !_owns(ref.read(playerViewModelProvider))) {
-                await _open();
-              }
-            },
-            child: const Text('原句填空'),
-          ),
-          if (a.video.isNotEmpty)
-            IconButton(
-              tooltip: a.issue == null
-                  ? '在 YouTube 開啟原片'
-                  : '在 YouTube 開啟原片　${a.issue!.original}',
-              icon: const Icon(Icons.open_in_new),
-              onPressed: () => launchUrl(
-                Uri.https('www.youtube.com', '/watch', {
-                  'v': a.video,
-                  't': '${a.starts[active] ~/ 1000}s',
-                }),
-              ),
-            ),
-          IconButton(
-            tooltip: '分享挑戰與學習卡',
-            icon: const Icon(Icons.share_outlined),
-            onPressed: () => showShareCardSheet(
-              context,
-              title: a.story.title,
-              subtitle: [
-                if (a.publisher.isNotEmpty) a.publisher,
-                a.duration,
-              ].join(' · '),
-              highlights: [
-                for (final n in a.notes.take(3))
-                  n.meaning.isEmpty ? n.term : '${n.term} — ${n.meaning}',
+          if (compact)
+            PopupMenuButton<String>(
+              tooltip: '更多播放工具',
+              onSelected: (key) {
+                if (key == 'gap') gap();
+                if (key == 'video') video();
+                if (key == 'share') share();
+              },
+              itemBuilder: (_) => [
+                const PopupMenuItem(value: 'gap', child: Text('原句填空')),
+                if (a.video.isNotEmpty)
+                  const PopupMenuItem(
+                    value: 'video',
+                    child: Text('在 YouTube 開啟原片'),
+                  ),
+                const PopupMenuItem(value: 'share', child: Text('分享挑戰與學習卡')),
               ],
-              shareUrl: buildArticleShareUri(a, challenge: a.feature != null),
-              isPublicOriginal:
-                  a.podcast && (a.issue?.analysis?.isSynthetic ?? false),
+            )
+          else ...[
+            TextButton(onPressed: gap, child: const Text('原句填空')),
+            if (a.video.isNotEmpty)
+              IconButton(
+                tooltip: '在 YouTube 開啟原片',
+                icon: const Icon(Icons.open_in_new),
+                onPressed: video,
+              ),
+            IconButton(
+              tooltip: '分享挑戰與學習卡',
+              icon: const Icon(Icons.share_outlined),
+              onPressed: share,
             ),
-          ),
+          ],
           SaveButton(a.story.key),
         ],
       ),
@@ -533,6 +550,12 @@ class _ReaderState extends ConsumerState<ReaderPage> {
                               .serif(small ? 20 : 23, height: 1.35)
                               .copyWith(letterSpacing: -.3),
                           coordinator: dictionary,
+                          contextNotes: {
+                            for (final note in a.notes.where(
+                              (n) => n.index == i,
+                            ))
+                              note.term: note.meaning,
+                          },
                           highlightPhrase: focused ? line.phrase : '',
                           phraseStyle: TextStyle(
                             backgroundColor: context.ink.wordHighlight,

@@ -1,3 +1,4 @@
+import 'package:english_learning_player/features/listening_edition/news/daily_lesson.dart';
 import 'package:english_learning_player/core/db/account_database_providers.dart';
 import 'package:english_learning_player/core/db/account_scope.dart';
 import 'package:english_learning_player/features/dictionary/dictionary_dependencies.dart';
@@ -119,6 +120,47 @@ Article _podcast({
 }
 
 void main() {
+  test('short lesson respects identity, audio hashes, release time and time budget', () {
+    final news = _news(materialId: 'bbc_src1');
+    final pod = _podcast(
+      sourceMaterialId: 'bbc_src1',
+      sourceAudioSha: news.issue!.audioSha256,
+      sourceSubSha: news.issue!.subtitleSha256,
+      availableFrom: '2026-12-25T00:00:00Z',
+    );
+    List<DailyMoment> plan(
+      Article source, {
+      bool signed = true,
+      int day = 26,
+    }) => dailyLesson(
+      [source, pod],
+      signedIn: signed,
+      pace: 'balanced',
+      minutes: 5,
+      now: DateTime.utc(2026, 12, day),
+    );
+    final paired = plan(news);
+    expect(paired.single.news!.article, news);
+    expect(paired.single.scene.article, pod);
+    expect(momentSeconds(paired.single), lessThanOrEqualTo(300));
+    final answers = listeningChoices(paired.single.scene);
+    expect(answers.toSet().length, answers.length);
+    expect(answers, contains(paired.single.scene.clip.line.chinese));
+    expect(
+      plan(
+        news,
+        signed: false,
+      ).every((m) => m.news == null && m.scene.article.podcast),
+      isTrue,
+    );
+    expect(plan(news, day: 24).every((m) => m.news == null), isTrue);
+    expect(
+      plan(_news(materialId: 'bbc_src1', audioSha: 'f' * 64))
+          .every((m) => m.news == null),
+      isTrue,
+    );
+  });
+
   test('pairing requires an attested term on both sides, never and then', () {
     Article side(int id, String term, String heading) {
       final raw = example(id)

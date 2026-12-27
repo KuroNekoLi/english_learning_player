@@ -8,7 +8,8 @@ import '../auth/data/firebase_identity_session.dart';
 import '../auth/firebase_session_controller.dart';
 import '../dictionary/dictionary_dependencies.dart';
 import '../listening_edition/edition_view_model.dart';
-import '../listening_edition/news/commuter_playlist.dart';
+import '../../core/audio/audio_engine_provider.dart';
+import 'domain/listening_meter.dart';
 import '../listening_edition/news/news_view_model.dart';
 import '../sync/data/firebase_sync_session_native.dart'
     if (dart.library.js_interop) '../sync/data/firebase_sync_session_web.dart'
@@ -18,6 +19,26 @@ import 'domain/fsrs_scheduler.dart';
 import 'domain/review_models.dart';
 import 'services/review_cloud_sync.dart';
 import 'services/review_legacy_backfill.dart';
+
+// Own the subscription independently of dashboard rebuilds and page changes.
+final listeningProgressProvider = Provider.autoDispose<void>((ref) {
+  ref.watch(accountScopeProvider);
+  final meter = ListeningMeter();
+  final clock = Stopwatch()..start();
+  final sub = ref.watch(audioEngineProvider).snapshots.listen((event) {
+    final delta = meter.sample(event, clock.elapsedMilliseconds);
+    if (delta == null || !ref.mounted) return;
+    unawaited(
+      ref
+          .read(reviewDashboardProvider.notifier)
+          .recordListening(
+            addSeconds: delta.seconds,
+            articleCompleted: delta.finished,
+          ),
+    );
+  });
+  ref.onDispose(() => unawaited(sub.cancel()));
+});
 
 final class ReviewDashboardState {
   const ReviewDashboardState({
@@ -60,21 +81,12 @@ final reviewDashboardProvider =
       ReviewDashboardNotifier.new,
     );
 
-final class ReviewDashboardNotifier extends AsyncNotifier<ReviewDashboardState> {
+final class ReviewDashboardNotifier
+    extends AsyncNotifier<ReviewDashboardState> {
   String? _syncStatus;
 
   @override
   Future<ReviewDashboardState> build() async {
-    ref.listen<CommuterQueueState>(commuterQueueProvider, (prev, next) {
-      if (prev != null && next.completedCount > prev.completedCount) {
-        unawaited(
-          recordListening(
-            addSeconds: next.lastCompletedSeconds,
-            articleCompleted: true,
-          ),
-        );
-      }
-    });
     final scope = ref.watch(accountScopeProvider);
     final repo = await ref.watch(reviewRepositoryProvider.future);
     final journal = ref.watch(editionProvider);
@@ -104,7 +116,9 @@ final class ReviewDashboardNotifier extends AsyncNotifier<ReviewDashboardState> 
     final due = await repo.dueCards(now);
     final days = await repo.recentHabitDays();
     final logs = await repo.listLogs(limit: 120);
-    final weekAgo = now.subtract(const Duration(days: 7)).millisecondsSinceEpoch;
+    final weekAgo = now
+        .subtract(const Duration(days: 7))
+        .millisecondsSinceEpoch;
     final weekLogs = logs.where((l) => l.reviewedAtMs >= weekAgo).toList();
     final accuracy = weekLogs.isEmpty
         ? null
@@ -144,7 +158,12 @@ final class ReviewDashboardNotifier extends AsyncNotifier<ReviewDashboardState> 
       goalMinutes: journal.dailyMinutesGoal,
       readOnly: readOnly,
     );
-    await _emitDailyGoalIfNewlyCompleted(repo, journal.dailyMinutesGoal, now, prevDone);
+    await _emitDailyGoalIfNewlyCompleted(
+      repo,
+      journal.dailyMinutesGoal,
+      now,
+      prevDone,
+    );
     ref.invalidateSelf();
     unawaited(syncNow());
   }
@@ -157,9 +176,15 @@ final class ReviewDashboardNotifier extends AsyncNotifier<ReviewDashboardState> 
   ) async {
     if (prevDone) return;
     final days = await repo.recentHabitDays();
-    final after = computeHabitStreak(days, now, defaultGoalMinutes: goalMinutes);
+    final after = computeHabitStreak(
+      days,
+      now,
+      defaultGoalMinutes: goalMinutes,
+    );
     if (after.completedToday) {
-      ref.read(analyticsServiceProvider).record(AnalyticsEvent.dailyGoalComplete);
+      ref
+          .read(analyticsServiceProvider)
+          .record(AnalyticsEvent.dailyGoalComplete);
     }
   }
 
@@ -170,6 +195,10 @@ final class ReviewDashboardNotifier extends AsyncNotifier<ReviewDashboardState> 
     if (addSeconds <= 0 && !articleCompleted) return;
     final scope = ref.read(accountScopeProvider);
     final repo = await ref.read(reviewRepositoryProvider.future);
+    if (!ref.mounted ||
+        ref.read(accountScopeProvider).ownerId != scope.ownerId) {
+      return;
+    }
     final journal = ref.read(editionProvider);
     final session = ref.read(_reviewSyncSessionProvider);
     final readOnly = session?.uid != null && scope.cloudUid != scope.ownerId;
@@ -182,7 +211,12 @@ final class ReviewDashboardNotifier extends AsyncNotifier<ReviewDashboardState> 
       goalMinutes: journal.dailyMinutesGoal,
       readOnly: readOnly,
     );
-    await _emitDailyGoalIfNewlyCompleted(repo, journal.dailyMinutesGoal, now, prevDone);
+    await _emitDailyGoalIfNewlyCompleted(
+      repo,
+      journal.dailyMinutesGoal,
+      now,
+      prevDone,
+    );
     ref.invalidateSelf();
   }
 
@@ -204,7 +238,8 @@ final class ReviewDashboardNotifier extends AsyncNotifier<ReviewDashboardState> 
       uid: uid,
       readOnly: readOnly,
       isCurrent: () =>
-          ref.mounted && ref.read(accountScopeProvider).ownerId == scope.ownerId,
+          ref.mounted &&
+          ref.read(accountScopeProvider).ownerId == scope.ownerId,
     );
     _syncStatus = res.available
         ? '已同步（${res.pushed}/${res.pulled}）'

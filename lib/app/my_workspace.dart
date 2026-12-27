@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../core/db/account_database_providers.dart';
+import '../features/listening_edition/news/commuter_onboarding_card.dart';
 import '../features/auth/data/firebase_identity_session.dart';
 import '../features/auth/delete_account_dialog.dart';
 import '../features/auth/firebase_session_controller.dart';
@@ -143,12 +144,7 @@ class MyWorkspace extends ConsumerWidget {
                     children: [
                       if (signedIn)
                         TextButton(
-                          onPressed: () {
-                            ref
-                                .read(editionProvider.notifier)
-                                .reopenOnboarding();
-                            select(ShellTab.today);
-                          },
+                          onPressed: () => showCommuterPreferences(context),
                           child: const Text('調整通勤偏好'),
                         ),
                       TextButton.icon(
@@ -191,7 +187,7 @@ class MyWorkspace extends ConsumerWidget {
                   ),
                   title: Text('每日通勤提醒', style: context.serif(20)),
                   subtitle: Text(
-                    '每天 ${reminder.formattedTime} 提醒打開 5 分鐘日報（本機設定，預設關閉）',
+                    '預計每天 ${reminder.formattedTime} 提醒。目前僅儲存偏好，尚未開放通知。',
                     style: context.meta,
                   ),
                   value: reminder.enabled,
@@ -213,7 +209,7 @@ class MyWorkspace extends ConsumerWidget {
                   ),
                   title: Text('每日 5 分鐘通勤電子報', style: context.serif(20)),
                   subtitle: Text(
-                    '每天上午 ${digest.hourTaipei}:00 寄出今日精選與第一句連結（預設關閉）',
+                    '預計每天上午 ${digest.hourTaipei}:00 寄送。目前僅儲存偏好，尚未開放寄送。',
                     style: context.meta,
                   ),
                   value: digest.enabled,

@@ -1,23 +1,11 @@
 /// Pure Dart deep-link parser & canonical URL builder for ELP across Web,
 /// iOS Universal Links, Android App Links, and macOS.
-enum AppDeepLinkKind {
-  today,
-  review,
-  podcast,
-  challenge,
-  news,
-  privacy,
-  terms,
-}
+enum AppDeepLinkKind { today, review, podcast, challenge, news, privacy, terms }
 
 final class AppDeepLink {
-  const AppDeepLink({
-    required this.kind,
-    this.materialId,
-    this.refSource,
-  });
+  const AppDeepLink({required this.kind, this.materialId, this.refSource});
 
-  static const canonicalHost = 'elp.kuroneki.uk';
+  static const canonicalHost = 'english-learning-player-auth.web.app';
   static final _idPattern = RegExp(r'^[A-Za-z0-9_-]{1,128}$');
   static final _refPattern = RegExp(r'^[A-Za-z0-9_-]{1,48}$');
 
@@ -27,14 +15,21 @@ final class AppDeepLink {
 
   /// Parses an incoming URL or route URI, falling back safely to [AppDeepLinkKind.today].
   static AppDeepLink parse(Uri uri) {
+    if (uri.path == '/' && uri.fragment.startsWith('/')) {
+      final route = Uri.tryParse(uri.fragment);
+      if (route != null && !route.hasAuthority && !route.hasFragment) {
+        uri = route;
+      }
+    }
     final rawSegments = uri.pathSegments.where((s) => s.isNotEmpty).toList();
     final segments =
         rawSegments.length >= 2 && rawSegments.first.toLowerCase() == 's'
         ? rawSegments.sublist(1)
         : rawSegments;
     final refRaw = uri.queryParameters['ref'];
-    final refSource =
-        refRaw != null && _refPattern.hasMatch(refRaw) ? refRaw : null;
+    final refSource = refRaw != null && _refPattern.hasMatch(refRaw)
+        ? refRaw
+        : null;
 
     if (segments.isEmpty) {
       return AppDeepLink(kind: AppDeepLinkKind.today, refSource: refSource);
@@ -103,7 +98,8 @@ final class AppDeepLink {
           kind == AppDeepLinkKind.news);
 
   /// Stable key for one-shot consumption inside widgets.
-  String get identityKey => '${kind.name}:${materialId ?? ''}:${refSource ?? ''}';
+  String get identityKey =>
+      '${kind.name}:${materialId ?? ''}:${refSource ?? ''}';
 
   /// Canonical HTTPS URL for sharing, SEO, and Universal/App Links.
   Uri canonicalUri({String host = canonicalHost}) {
@@ -112,14 +108,8 @@ final class AppDeepLink {
       AppDeepLinkKind.review => const ['review'],
       AppDeepLinkKind.privacy => const ['privacy'],
       AppDeepLinkKind.terms => const ['terms'],
-      AppDeepLinkKind.podcast => [
-        'podcast',
-        ?materialId,
-      ],
-      AppDeepLinkKind.challenge => [
-        'challenge',
-        ?materialId,
-      ],
+      AppDeepLinkKind.podcast => ['podcast', ?materialId],
+      AppDeepLinkKind.challenge => ['challenge', ?materialId],
       AppDeepLinkKind.news => ['news', ?materialId],
     };
     return Uri(
@@ -130,15 +120,12 @@ final class AppDeepLink {
     );
   }
 
-  /// Shareable URL routed through `/s/**` so social crawlers receive dynamic
-  /// OG tags while real browsers redirect cleanly to the SPA route.
+  /// Flutter Web uses fragment routing. A bare path opens the home page
+  /// on the hosted app, even when Hosting rewrites it to index.html.
   Uri shareUri({String host = canonicalHost}) {
-    if (!hasMaterialTarget) return canonicalUri(host: host);
-    return Uri(
-      scheme: 'https',
-      host: host,
-      pathSegments: ['s', kind.name, materialId!],
-      queryParameters: refSource == null ? null : {'ref': refSource!},
+    final route = canonicalUri(host: host);
+    return Uri.https(host, '/').replace(
+      fragment: route.hasQuery ? '${route.path}?${route.query}' : route.path,
     );
   }
 

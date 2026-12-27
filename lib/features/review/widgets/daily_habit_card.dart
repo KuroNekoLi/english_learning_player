@@ -25,67 +25,57 @@ class DailyHabitCard extends ConsumerWidget {
     if (data == null) return const SizedBox.shrink();
     final streak = data.streak;
     final today = streak.today;
-    final mins = (today.listeningSeconds / 60).floor();
-    final goal = today.goalMinutes;
-
-    return Container(
-      margin: const EdgeInsets.only(bottom: 18),
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-      decoration: BoxDecoration(
-        color: context.ink.background,
-        border: Border.all(color: Theme.of(context).dividerColor),
-      ),
+    if (today.listeningSeconds == 0 &&
+        today.articlesDone == 0 &&
+        today.reviewsDone == 0 &&
+        streak.streakDays == 0) {
+      return const SizedBox.shrink();
+    }
+    final seconds = today.listeningSeconds;
+    final elapsed = seconds < 60
+        ? '$seconds 秒'
+        : '${seconds ~/ 60} 分 ${seconds % 60} 秒';
+    final status = [
+      if (today.goalCompleted) '今日目標已達成' else '已聽 $elapsed',
+      if (streak.streakDays > 0) '連續 ${streak.streakDays} 天',
+      if (streak.freezeUsedThisWeek) '護盾保護中',
+    ];
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Wrap(
             alignment: WrapAlignment.spaceBetween,
             crossAxisAlignment: WrapCrossAlignment.center,
-            spacing: 12,
-            runSpacing: 6,
             children: [
               Text(
-                '今日 $goal 分鐘通勤任務',
-                style: context.serif(18),
-              ),
-              Text(
-                [
-                  '連續 ${streak.streakDays} 天',
-                  if (streak.freezeUsedThisWeek)
-                    '護盾保護中'
-                  else
-                    '每週 1 次護盾',
-                ].join(' · '),
+                status.join(' · '),
                 style: context.meta.copyWith(color: context.ink.primary),
+              ),
+              TextButton(
+                onPressed: onOpenReview,
+                child: Text(
+                  data.dueCount > 0 ? '待複習 ${data.dueCount} 張' : '複習紀錄',
+                ),
               ),
             ],
           ),
-          const SizedBox(height: 10),
           LinearProgressIndicator(
             value: today.completionFraction,
-            minHeight: 4,
+            minHeight: 3,
             backgroundColor: Theme.of(context).dividerColor,
             color: context.ink.primary,
           ),
-          const SizedBox(height: 10),
-          Wrap(
-            spacing: 12,
-            runSpacing: 6,
-            children: [
-              _TaskChip(
-                done: today.reviewsDone >= 3,
-                label: '複習 ${today.reviewsDone}/3 詞',
-                onTap: onOpenReview,
-              ),
-              _TaskChip(
-                done: today.articlesDone >= 1,
-                label: '聽完 ${today.articlesDone}/1 篇',
-              ),
-              _TaskChip(
-                done: mins >= goal,
-                label: '聽力 $mins/$goal 分鐘',
-              ),
-            ],
+          const SizedBox(height: 8),
+          Text(
+            [
+              if (today.goalCompleted) '已聽 $elapsed',
+              '目標 ${today.goalMinutes} 分鐘',
+              if (today.articlesDone > 0) '聽完 ${today.articlesDone} 篇',
+              if (today.reviewsDone > 0) '複習 ${today.reviewsDone} 張',
+            ].join('　·　'),
+            style: context.meta,
           ),
           RatingPromptBanner(
             streakDays: streak.streakDays,
@@ -94,36 +84,6 @@ class DailyHabitCard extends ConsumerWidget {
         ],
       ),
     );
-  }
-}
-
-class _TaskChip extends StatelessWidget {
-  const _TaskChip({required this.done, required this.label, this.onTap});
-  final bool done;
-  final String label;
-  final VoidCallback? onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final child = Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Icon(
-          done ? Icons.check_circle_rounded : Icons.radio_button_unchecked,
-          size: 16,
-          color: done ? context.ink.primary : context.ink.textSecondary,
-        ),
-        const SizedBox(width: 6),
-        Text(
-          label,
-          style: context.meta.copyWith(
-            color: done ? context.ink.textPrimary : context.ink.textSecondary,
-          ),
-        ),
-      ],
-    );
-    if (onTap == null) return child;
-    return InkWell(onTap: onTap, child: child);
   }
 }
 
@@ -136,6 +96,16 @@ class ReviewCenterHeader extends ConsumerWidget {
     final async = ref.watch(reviewDashboardProvider);
     final data = async.asData?.value;
     if (data == null) return const SizedBox.shrink();
+    if (data.totalCards == 0) {
+      return Align(
+        alignment: Alignment.centerRight,
+        child: TextButton.icon(
+          onPressed: () => ref.read(reviewDashboardProvider.notifier).syncNow(),
+          icon: const Icon(Icons.sync_rounded, size: 18),
+          label: Text(data.syncStatus ?? '同步其他裝置的進度'),
+        ),
+      );
+    }
     final entitlement = ref.watch(userEntitlementProvider).asData?.value;
     final accuracyLabel = data.weeklyAccuracy == null
         ? '尚無本週紀錄'
@@ -151,12 +121,12 @@ class ReviewCenterHeader extends ConsumerWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          const Overline('FSRS-5　 /　 智慧間隔複習'),
+          const Overline('今天的複習'),
           const SizedBox(height: 6),
           Text(
             data.dueCount > 0
                 ? '今日到期 ${data.dueCount} 張 · 約 ${data.estimatedMinutes} 分鐘'
-                : '今天到期卡片已清空',
+                : '今天的複習都完成了',
             style: context.serif(22),
           ),
           const SizedBox(height: 6),
@@ -180,11 +150,12 @@ class ReviewCenterHeader extends ConsumerWidget {
             children: [
               if (data.dueCount > 0)
                 ActionButton(
-                  '開始 FSRS 複習',
+                  '開始今日複習',
                   Icons.play_arrow_rounded,
                   () => Navigator.of(context).push(
                     MaterialPageRoute<void>(
-                      builder: (_) => FsrsReviewPage(initialQueue: data.dueQueue),
+                      builder: (_) =>
+                          FsrsReviewPage(initialQueue: data.dueQueue),
                     ),
                   ),
                 ),

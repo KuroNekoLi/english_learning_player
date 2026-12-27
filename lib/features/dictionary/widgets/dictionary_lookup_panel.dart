@@ -15,10 +15,12 @@ final class DictionaryLookupPanel extends ConsumerStatefulWidget {
     super.key,
     required this.word,
     required this.onClose,
+    this.contextualMeaning,
     this.originalContext,
   });
   final String word;
   final VoidCallback onClose;
+  final String? contextualMeaning;
   final OriginalWordContext? originalContext;
 
   @override
@@ -67,7 +69,24 @@ final class _DictionaryLookupPanelState
             ),
           ],
         ),
+        if (widget.contextualMeaning case final note?)
+          Flexible(
+            flex: 2,
+            child: SingleChildScrollView(
+              child: Padding(
+                padding: const EdgeInsets.only(bottom: 10, right: 8),
+                child: Text(
+                  '本句用法　$note',
+                  style: TextStyle(
+                    color: Theme.of(context).colorScheme.primary,
+                    height: 1.55,
+                  ),
+                ),
+              ),
+            ),
+          ),
         Flexible(
+          flex: 3,
           child: FutureBuilder<Word>(
             future: _lookup,
             builder: (context, snapshot) {

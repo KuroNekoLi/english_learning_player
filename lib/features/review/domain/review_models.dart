@@ -155,9 +155,10 @@ final class DailyHabitActivity {
   double get completionFraction {
     final listenFrac = (listeningSeconds / (goalMinutes.clamp(5, 15) * 60))
         .clamp(0.0, 1.0);
-    final reviewFrac = (reviewsDone / 3).clamp(0.0, 1.0);
-    final articleFrac = (articlesDone / 1).clamp(0.0, 1.0);
-    return ((listenFrac + reviewFrac + articleFrac) / 3.0).clamp(0.0, 1.0);
+    final reviews = (reviewsDone / 5).clamp(0.0, 1.0);
+    final combined = articlesDone > 0 ? (reviewsDone / 3).clamp(0.0, 1.0) : 0.0;
+    final best = combined > reviews ? combined : reviews;
+    return listenFrac > best ? listenFrac : best;
   }
 }
 
@@ -212,7 +213,8 @@ HabitStreakSummary computeHabitStreak(
       continue;
     }
     final week = _isoWeekKey(cursor);
-    final prevDay = byDay[localDayKey(cursor.subtract(const Duration(days: 1)))];
+    final prevDay =
+        byDay[localDayKey(cursor.subtract(const Duration(days: 1)))];
     if (!freezeByWeek.contains(week) &&
         streak > 0 &&
         prevDay != null &&

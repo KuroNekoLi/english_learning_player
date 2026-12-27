@@ -26,12 +26,7 @@ Article _article({
     'B1',
     'Teaser',
     const [line],
-    (
-      cue: 0,
-      options: const ['a', 'b'],
-      answer: 0,
-      reason: 'reason',
-    ),
+    (cue: 0, options: const ['a', 'b'], answer: 0, reason: 'reason'),
   );
   final issue = IssueInfo({
     'kind': podcast ? 'podcast' : 'news',
@@ -61,11 +56,11 @@ void main() {
     );
     expect(
       buildArticleShareUri(orig, challenge: true).toString(),
-      'https://elp.kuroneki.uk/s/challenge/orig_123?ref=share_challenge',
+      'https://english-learning-player-auth.web.app/#/challenge/orig_123?ref=share_challenge',
     );
     expect(
       buildArticleShareUri(orig, challenge: false).toString(),
-      'https://elp.kuroneki.uk/s/podcast/orig_123?ref=share_podcast',
+      'https://english-learning-player-auth.web.app/#/podcast/orig_123?ref=share_podcast',
     );
 
     final news = _article(
@@ -75,13 +70,15 @@ void main() {
     );
     expect(
       buildArticleShareUri(news, challenge: true).toString(),
-      'https://elp.kuroneki.uk/s/news/bbc_999?ref=share_news',
+      'https://english-learning-player-auth.web.app/#/news/bbc_999?ref=share_news',
     );
 
     final caption = buildShareCaption(
       title: 'Coffee Deal',
       highlights: ['walk through — 順過一次'],
-      url: Uri.parse('https://elp.kuroneki.uk/challenge/orig_123'),
+      url: Uri.parse(
+        'https://english-learning-player-auth.web.app/#/challenge/orig_123',
+      ),
       isPublicOriginal: true,
     );
     expect(caption, contains('免登入點開就能直接聽'));
@@ -124,7 +121,7 @@ void main() {
                   subtitle: 'ELP Original · 02:00',
                   highlights: const ['cut corners — 偷工減料'],
                   shareUrl: Uri.parse(
-                    'https://elp.kuroneki.uk/challenge/orig_1?ref=share_challenge',
+                    'https://english-learning-player-auth.web.app/#/challenge/orig_1?ref=share_challenge',
                   ),
                   isPublicOriginal: true,
                 ),
@@ -145,7 +142,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(
       clipboardText,
-      'https://elp.kuroneki.uk/challenge/orig_1?ref=share_challenge',
+      'https://english-learning-player-auth.web.app/#/challenge/orig_1?ref=share_challenge',
     );
     expect(events, contains(AnalyticsEvent.shareLinkCopied));
   });
