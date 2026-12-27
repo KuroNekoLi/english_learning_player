@@ -238,10 +238,14 @@ final class FirebaseSyncV3Transport
       ...rows,
     });
     final folders = {for (final f in catalog.folders) f['id']: f};
-    final roots = catalog.folders.where((f) => f['parentId'] == null).toList();
-    if (folders.isNotEmpty &&
-        (roots.length != 1 || roots.single['name'] != '英文學習')) {
-      invalidV3();
+    if (s.domain.isPlatform) {
+      final roots = catalog.folders
+          .where((f) => f['parentId'] == null)
+          .toList();
+      if (folders.isNotEmpty &&
+          (roots.length != 1 || roots.single['name'] != '英文學習')) {
+        invalidV3();
+      }
     }
     for (final f in catalog.folders) {
       final visited = <Object?>{f['id']};

@@ -1,11 +1,16 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:drift/native.dart';
 import 'package:english_learning_player/core/account/account_scope.dart';
 import 'package:english_learning_player/core/db/local_database.dart';
+import 'package:english_learning_player/core/firebase/firebase_endpoint.dart';
 import 'package:english_learning_player/core/sync/sync_contracts.dart';
+import 'package:english_learning_player/features/auth/data/firebase_identity_session.dart';
 import 'package:english_learning_player/features/library/data/sqlite_library_changes.dart';
 import 'package:english_learning_player/features/library/data/sqlite_material_repository.dart';
+import 'package:english_learning_player/features/sync/data/firebase_documents.dart';
+import 'package:english_learning_player/features/sync/data/firebase_sync_v3_transport.dart';
 import 'package:english_learning_player/features/sync/data/sqlite_sync_v3_store.dart';
 import 'package:english_learning_player/features/sync/data/sync_diagnostics.dart';
 import 'package:english_learning_player/features/sync/domain/account_snapshot.dart';
@@ -415,4 +420,245 @@ void main() {
       expect(transport.queriedDomains, [SyncV3Domain.platformCatalog]);
     },
   );
+
+  group('FirebaseSyncV3Transport catalog root validation', () {
+    const uid = 'acct_catalog_root';
+
+    Map<String, Object?> folder(
+      String id,
+      String name, {
+      String? parentId,
+    }) => {
+      'id': id,
+      'name': name,
+      'parentId': parentId,
+      'libraryFields': const <String, Object?>{},
+    };
+
+    FirebaseSyncV3Transport makeTransport(
+      SyncV3Domain domain,
+      List<Map<String, Object?>> folders,
+    ) {
+      final statePath = domain.isPlatform
+          ? 'platformCatalog/v1/syncV3/catalogState'
+          : 'users/$uid/syncV3/catalogState';
+      final stateDoc = <String, Object?>{
+        'protocolVersion': 3,
+        'domain': 'catalog',
+        'generation': 1,
+        'revision': 1,
+        'retentionFloor': 0,
+        'snapshotGeneration': 1,
+        'ready': true,
+        'partitionCount': 1,
+      };
+      final snapshotDoc = <String, Object?>{
+        'protocolVersion': 3,
+        'domain': 'catalog',
+        'generation': 1,
+        'partitionCount': 1,
+        'index': 0,
+        'snapshot': {
+          'schemaVersion': 1,
+          'epoch': 1,
+          'revision': 1,
+          'highWater': 1,
+          'folders': folders,
+          'materials': const <Object?>[],
+          'standaloneSubtitles': const <Object?>[],
+          'tombstones': const <Object?>[],
+        },
+      };
+      final endpoint = FirebaseEndpoint(
+        project: 'demo-elp-sync',
+        apiKey: 'demo-key',
+        bucket: 'demo-elp-sync.appspot.com',
+        emulatorHost: 'localhost',
+      );
+      final session = _FakeIdentitySession(uid);
+      final http = _FakeFirestoreHttp({
+        statePath: stateDoc,
+        '$statePath/snapshots/g1-p00': snapshotDoc,
+      });
+      return FirebaseSyncV3Transport(
+        documents: FirebaseDocuments(endpoint, session, http),
+        uid: uid,
+        checkConsent: () async {},
+      );
+    }
+
+    Future<SyncV3Baseline> fetchBaseline(
+      SyncV3Domain domain,
+      List<Map<String, Object?>> folders,
+    ) async {
+      final transport = makeTransport(domain, folders);
+      final state = await transport.state(domain);
+      return transport.baseline(state);
+    }
+
+    test(
+      'private catalog baseline allows multiple custom root folders and children',
+      () async {
+        final baseline = await fetchBaseline(SyncV3Domain.catalog, [
+          folder('root_a', '青商辯論'),
+          folder('root_b', '中文辯論'),
+          folder('child_b1', '裁判學', parentId: 'root_b'),
+        ]);
+        final snapshot = baseline.payload as AccountSnapshot;
+        expect(
+          snapshot.folders.map((f) => f['id']),
+          containsAll(['root_a', 'root_b', 'child_b1']),
+        );
+      },
+    );
+
+    test(
+      'private catalog baseline rejects missing parentId and parent cycles',
+      () async {
+        await expectLater(
+          () => fetchBaseline(SyncV3Domain.catalog, [
+            folder('orphan', '孤立資料夾', parentId: 'missing_parent'),
+          ]),
+          throwsA(
+            isA<SyncFailure>().having(
+              (e) => e.code,
+              'code',
+              'invalid_sync_v3_record',
+            ),
+          ),
+        );
+        await expectLater(
+          () => fetchBaseline(SyncV3Domain.catalog, [
+            folder('cycle_a', 'A', parentId: 'cycle_b'),
+            folder('cycle_b', 'B', parentId: 'cycle_a'),
+          ]),
+          throwsA(
+            isA<SyncFailure>().having(
+              (e) => e.code,
+              'code',
+              'invalid_sync_v3_record',
+            ),
+          ),
+        );
+      },
+    );
+
+    test(
+      'platform catalog baseline accepts single 英文學習 root',
+      () async {
+        final baseline = await fetchBaseline(SyncV3Domain.platformCatalog, [
+          folder('root', '英文學習'),
+          folder('child', 'BBC', parentId: 'root'),
+        ]);
+        final snapshot = baseline.payload as AccountSnapshot;
+        expect(snapshot.folders.length, 2);
+      },
+    );
+
+    test(
+      'platform catalog baseline rejects non-英文學習 root and multiple roots',
+      () async {
+        await expectLater(
+          () => fetchBaseline(SyncV3Domain.platformCatalog, [
+            folder('root', '其他根目錄'),
+          ]),
+          throwsA(
+            isA<SyncFailure>().having(
+              (e) => e.code,
+              'code',
+              'invalid_sync_v3_record',
+            ),
+          ),
+        );
+        await expectLater(
+          () => fetchBaseline(SyncV3Domain.platformCatalog, [
+            folder('root_a', '英文學習'),
+            folder('root_b', '其他'),
+          ]),
+          throwsA(
+            isA<SyncFailure>().having(
+              (e) => e.code,
+              'code',
+              'invalid_sync_v3_record',
+            ),
+          ),
+        );
+      },
+    );
+  });
+}
+
+final class _FakeIdentitySession implements FirebaseIdentitySession {
+  const _FakeIdentitySession(this.uid);
+
+  @override
+  final String uid;
+
+  @override
+  String get cloudUid => uid;
+
+  @override
+  bool get isReadOnly => false;
+
+  @override
+  Future<SyncIdentity?> currentIdentity() async => SyncIdentity(uid);
+
+  @override
+  Future<String> tokenFor(String expectedUid) async => 'fake-token';
+}
+
+final class _FakeFirestoreHttp extends FirebaseHttp {
+  _FakeFirestoreHttp(this.documents) : super.platform();
+
+  final Map<String, Map<String, Object?>> documents;
+
+  static Map<String, Object?> _encodeValue(Object? value) => switch (value) {
+    null => {'nullValue': null},
+    final bool v => {'booleanValue': v},
+    final int v => {'integerValue': v.toString()},
+    final String v => {'stringValue': v},
+    final List<Object?> v => {
+      'arrayValue': {
+        'values': [for (final item in v) _encodeValue(item)],
+      },
+    },
+    final Map<String, Object?> v => {
+      'mapValue': {
+        'fields': {
+          for (final entry in v.entries) entry.key: _encodeValue(entry.value),
+        },
+      },
+    },
+    _ => throw ArgumentError('Unsupported value: $value'),
+  };
+
+  @override
+  Future<FirebaseResponse> send(
+    String method,
+    Uri uri, {
+    Future<String> Function()? authorization,
+    String? contentType,
+    Map<String, String> headers = const {},
+    List<int>? bytes,
+    Stream<List<int>>? body,
+    int? length,
+  }) async {
+    final segments = uri.pathSegments;
+    final idx = segments.indexOf('documents');
+    final relPath = segments.skip(idx + 1).join('/');
+    final doc = documents[relPath];
+    if (doc == null) {
+      return FirebaseResponse(404, const Stream.empty());
+    }
+    final payload = jsonEncode({
+      'name': segments.skip(1).join('/'),
+      'fields': {
+        for (final entry in doc.entries) entry.key: _encodeValue(entry.value),
+      },
+    });
+    return FirebaseResponse(200, Stream.value(utf8.encode(payload)));
+  }
+
+  @override
+  void close() {}
 }
